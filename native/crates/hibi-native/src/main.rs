@@ -1,4 +1,5 @@
 mod commands;
+mod editor_find;
 mod palette;
 mod prefs;
 mod preview;
@@ -60,6 +61,7 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .span_styles(preview.spacing)
         .strikes(preview.strikes)
         .line_fills(preview.fills)
+        .text_highlights(editor_find::highlights(s, index, kit))
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
             s.notes[index].reparse(&s.parser);
@@ -73,7 +75,7 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         editor = editor.line_widget(gap.at, gap.height, preview::gap_widget(gap, theme));
     }
 
-    col()
+    let document = col()
         .key("document")
         .grow(1.0)
         .min_w(0.0)
@@ -91,7 +93,13 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
                 .py(metrics::SPACE_6)
                 .children(workspace::notice(s, index, theme, kit))
                 .child(editor),
-        )
+        );
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .children(editor_find::bar(s, index, kit))
+        .child(document)
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -221,6 +229,7 @@ fn app(state: State) -> App<State> {
             ("settings-light", |s| settings_scene(s, Mode::Light)),
             ("settings-dark", |s| settings_scene(s, Mode::Dark)),
             ("preview", preview::showcase),
+            ("editor-find", editor_find::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),
             ("preview-list", |s| preview::showcase_at(s, "- [x] A fin")),

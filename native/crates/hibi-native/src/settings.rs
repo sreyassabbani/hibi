@@ -136,6 +136,7 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
     if s.ui.open {
         s.focus_active(tx);
     } else {
+        s.find.hide();
         s.ui.open = true;
         tx.blur();
     }

@@ -161,6 +161,20 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
         ),
         command(
+            "find-in-document",
+            "View",
+            "Find in Document…",
+            "mod+f",
+            guarded!(crate::editor_find::open),
+        ),
+        command(
+            "find-and-replace",
+            "View",
+            "Find and Replace…",
+            "mod+alt+f",
+            guarded!(crate::editor_find::open_replace),
+        ),
+        command(
             "command-palette",
             "View",
             "Command Palette…",
@@ -187,6 +201,9 @@ pub fn menu() -> impl Iterator<Item = MenuItem<State>> {
 }
 
 pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::editor_find::on_key(s, event, tx) {
+        return true;
+    }
     let Some(c) = COMMANDS.iter().find(|c| c.chord.matches_tx(event, tx)) else {
         return false;
     };
