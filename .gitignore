@@ -5,6 +5,7 @@ src/useraddons/
 out/
 /release/
 test-results/
+/.scratch/blank-tail-native-*/
 /docs/*
 !/docs/ai-agents/
 !/docs/licenses/
