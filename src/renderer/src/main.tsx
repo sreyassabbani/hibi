@@ -2673,17 +2673,31 @@ function App() {
     }
   }
 
+  // Closing the shown tab hands typing to the document shown in its place,
+  // instead of leaving focus on the removed tab or the page.
+  function focusAfterClose(tabId: string | null | undefined) {
+    if (
+      !tabId ||
+      focusUnsafe.current ||
+      blankTabsStore.snapshot().activeId ||
+      addonViews.snapshot().activeTab
+    )
+      return
+    requestAnimationFrame(() => focusEditor({ preventScroll: true }))
+  }
+
   // A waiting close runs only while all of its tabs are still open.
   function closeTabs(ids: string[], preferred?: string): void {
     if (busyRef.current) {
       wait(`close ${ids}`, (go) => go && closeTabs(ids, preferred))
       return
     }
+    const closesShown = ids.includes(currentDocument.current?.tabId ?? '')
     if (ids.concat(preferred ?? []).every(tabOpen))
       void applyDocumentOperation(
         () => window.hibi.closeDocumentTabs(ids, preferred),
         false,
-      )
+      ).then((tabId) => closesShown && focusAfterClose(tabId))
   }
 
   // A key's move is worked out when it runs, so each press moves one place.
@@ -2824,7 +2838,7 @@ function App() {
         else
           void applyDocumentOperation(() =>
             window.hibi.closeDocumentTab(target.id),
-          )
+          ).then(focusAfterClose)
         break
       }
       case 'back':

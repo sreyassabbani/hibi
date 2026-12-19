@@ -205,6 +205,8 @@ test('startup catalog stays within the main byte budget and leaves notices and a
   // Control+Shift+Tab command dispatch, and focus recovery adds 1,345 bytes.
   // Targeted blank-tab consumption, closeAddonTab reconciliation, busy/focusUnsafe
   // tab-switch guards, and focus-recovery pane reveal add 1,067 bytes.
+  // Refocusing the editor after closing the shown tab, keeping sidebar views
+  // out of the tab strip, and the development prop-diff guard add 231 bytes.
   const bytes = initial.reduce((sum, chunk) => sum + chunk.bytes, 0)
   assert.ok(
     bytes <=
@@ -258,6 +260,7 @@ test('startup catalog stays within the main byte budget and leaves notices and a
         2953 +
         1345 +
         1067 +
+        231 +
         obsidianPluginCatalogBytes,
     `startup catalog grew to ${bytes} bytes`,
   )
