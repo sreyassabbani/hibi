@@ -8,6 +8,7 @@ use rune::{TextEdit, Tx, Waker};
 use rune_kit::shell::{TabDragState, TabReorder};
 
 use crate::EDITOR;
+use crate::palette::Palette;
 use crate::prefs::Prefs;
 use crate::settings::Ui;
 use crate::workspace::{Autosave, Workspace};
@@ -124,6 +125,7 @@ pub struct State {
     pub recent: Vec<PathBuf>,
     pub autosave: Autosave,
     pub waker: Option<Waker>,
+    pub palette: Palette,
 }
 
 impl State {
@@ -145,6 +147,7 @@ impl State {
             recent: Vec::new(),
             autosave: Autosave::default(),
             waker: None,
+            palette: Palette::default(),
         };
         if let Some(path) = path {
             s.open_file(path)?;

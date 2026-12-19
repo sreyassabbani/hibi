@@ -1,4 +1,5 @@
 mod commands;
+mod palette;
 mod prefs;
 mod preview;
 mod session;
@@ -122,6 +123,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
+    } else {
+        palette::overlay(s, cx, theme, &kit, &mut overlays);
     }
     rune_kit::root(base, overlays)
 }
@@ -184,6 +187,15 @@ fn app(state: State) -> App<State> {
             ("samples", State::samples),
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
+            ("palette", |s| {
+                s.samples();
+                palette::show(s, palette::Mode::QuickOpen);
+                palette::set_query(s, "n");
+            }),
+            ("commands", |s| {
+                s.samples();
+                palette::show(s, palette::Mode::Commands);
+            }),
             ("light", |s| {
                 s.ui.forced = Some(DEFAULT_LIGHT);
                 s.samples();

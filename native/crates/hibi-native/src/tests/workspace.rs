@@ -523,3 +523,29 @@ fn the_sidebar_keeps_its_slide_and_session_list_without_a_workspace() {
         Some(FileDialogKind::Save)
     );
 }
+
+#[test]
+fn quick_open_finds_workspace_files_that_are_not_open_yet() {
+    let dir = fixture();
+    let mut rt = open(&dir, false);
+    rt.key(KeyEvent {
+        key: Key::Command('p'),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+    type_text(&mut rt, "gamma");
+    let name = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("palette-name-0"))
+        .and_then(|e| e.text.clone());
+    assert_eq!(name.as_deref(), Some("Gamma.txt"));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(DT);
+    let i = rt.state.active_note().expect("Gamma opens in a tab");
+    assert_eq!(rt.state.notes[i].edit.text, "gamma");
+    assert!(rt.state.workspace_files().iter().all(|f| !f.contains(".git")));
+}

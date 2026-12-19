@@ -1,0 +1,613 @@
+//! Quick open and the command palette: one centered overlay with a query field and ranked rows.
+//!
+//! The Electron reference is `src/renderer/src/{PaletteFrame,FileFinder,CommandPalette}.tsx` and the
+//! `.command-*` rules in `styles.css`. Ranking is `hibi_semantics::fuzzy`, a port of Hibi's matcher.
+//!
+//! # Repointing quick open at the workspace
+//!
+//! Quick open knows nothing about where files come from. Two functions are the whole seam:
+//!
+//! - [`quick_open_items`] lists the candidates. Each [`Item`] carries a slash-separated `path`
+//!   (the last component is the name, the rest is shown as the directory) and the handle
+//!   [`open_item`] needs to open it.
+//! - [`open_item`] opens one chosen item in a tab.
+//!
+//! Today both work on `State::notes`. When notes become workspace files, change those two
+//! functions and the [`Item::note`] field; nothing else here reads `State::notes`.
+
+use std::ops::Range;
+
+use hibi_semantics::fuzzy::{Match, Target, fuzzy_match, rank_targets, utf16_to_byte_ranges};
+use hibi_theme::{Colors, metrics, type_scale};
+use rune::{
+    Cx, El, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row,
+    spacer, text, text_input,
+};
+use rune_kit::{IconButton, Keybind, KeybindMetrics, Kit, glyphs, headless};
+
+use crate::session::{Origin, State, Tab};
+use crate::{SANS, UI, color, commands};
+
+const QUERY: &str = "palette-query";
+const RESULTS: &str = "palette-results";
+const MAX_FILE_RESULTS: usize = 60;
+const WIDTH: f32 = 560.0;
+const LIST_HEIGHT: f32 = 368.0;
+const ROW_HEIGHT: f32 = 38.0;
+/// `.command-search` padding in Electron: 12px 14px.
+const SEARCH_PAD: (f32, f32) = (12.0, 14.0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    QuickOpen,
+    Commands,
+}
+
+/// One quick-open candidate. See the module docs for how to repoint it.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// Slash-separated; the last component is the file name.
+    pub path: String,
+    /// Whether the file is open in a tab, which ranks it higher and tags the row.
+    pub open: bool,
+    /// How recently the file was used, 0 being the latest.
+    pub recent: Option<u32>,
+    pub source: Source,
+}
+
+/// What choosing a quick-open row opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A file in the workspace, by its slash-separated path from the workspace root.
+    File(String),
+    /// A session note outside the workspace: a draft, a sample or a file opened with ⌘O.
+    Note(usize),
+}
+
+/// The files quick open searches: every note in the workspace, then session notes outside it.
+pub fn quick_open_items(s: &State) -> Vec<Item> {
+    let root = s.workspace.as_ref().map(|ws| ws.root.as_path());
+    let in_workspace = |i: usize| match (&s.notes[i].origin, root) {
+        (Origin::File(path), Some(root)) => path.starts_with(root),
+        _ => false,
+    };
+    let open_file = |rel: &str| {
+        let path = root.map(|root| root.join(rel));
+        s.tabs.iter().any(|tab| match tab {
+            Tab::Note(i) => matches!(
+                (&s.notes[*i].origin, &path),
+                (Origin::File(p), Some(path)) if p == path
+            ),
+            Tab::Blank(_) => false,
+        })
+    };
+    let files = s.workspace_files().into_iter().map(|rel| Item {
+        open: open_file(&rel),
+        recent: None,
+        source: Source::File(rel.clone()),
+        path: rel,
+    });
+    let notes = (0..s.notes.len())
+        .filter(|&i| !in_workspace(i))
+        .map(|i| Item {
+            path: s.notes[i].title.clone(),
+            open: s.tabs.contains(&Tab::Note(i)),
+            recent: None,
+            source: Source::Note(i),
+        });
+    files.chain(notes).collect()
+}
+
+/// Opens a chosen item in a tab, reusing a blank tab or an existing tab for the same file.
+pub fn open_item(s: &mut State, item: &Item, tx: &mut Tx) {
+    match &item.source {
+        Source::File(rel) => s.open_workspace_file(rel, tx),
+        Source::Note(i) => {
+            s.open_note(*i);
+            s.focus_active(tx);
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Action {
+    Open(Item),
+    /// An index into `commands::all()`.
+    Run(usize),
+}
+
+#[derive(Clone)]
+struct Entry {
+    /// What the matcher sees: a path for files, the label for commands.
+    path: String,
+    open: bool,
+    recent: Option<u32>,
+    action: Action,
+}
+
+pub struct Palette {
+    mode: Option<Mode>,
+    pub query: TextEdit,
+    entries: Vec<Entry>,
+    targets: Vec<Target>,
+    results: Vec<(usize, Match)>,
+    pub selected: usize,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            mode: None,
+            query: TextEdit::new(""),
+            entries: Vec::new(),
+            targets: Vec::new(),
+            results: Vec::new(),
+            selected: 0,
+        }
+    }
+}
+
+impl Palette {
+    pub fn is_open(&self) -> bool {
+        self.mode.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn mode(&self) -> Option<Mode> {
+        self.mode
+    }
+
+    /// The ranked rows, best first: each row's path and its matched UTF-16 spans.
+    #[cfg(test)]
+    pub fn rows(&self) -> impl Iterator<Item = (&str, &Match)> {
+        self.results
+            .iter()
+            .map(|(i, m)| (self.entries[*i].path.as_str(), m))
+    }
+
+    fn start(&mut self, mode: Mode, entries: Vec<Entry>) {
+        self.mode = Some(mode);
+        self.query = TextEdit::new("");
+        self.targets = entries
+            .iter()
+            .map(|e| Target::new(&e.path).open_tab(e.open).recency(e.recent))
+            .collect();
+        self.entries = entries;
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
+        self.selected = 0;
+        let query = self.query.text.as_str();
+        self.results = match self.mode {
+            // Commands keep their menu order until there is a query to rank by.
+            Some(Mode::Commands) if query.trim().is_empty() => (0..self.entries.len())
+                .filter_map(|i| Some((i, fuzzy_match("", &self.targets[i])?)))
+                .collect(),
+            Some(Mode::Commands) => rank_targets(query, &self.targets, usize::MAX),
+            _ => rank_targets(query, &self.targets, MAX_FILE_RESULTS),
+        };
+    }
+
+    fn step(&mut self, delta: isize) {
+        let n = self.results.len() as isize;
+        if n > 0 {
+            self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
+        }
+    }
+}
+
+fn open(s: &mut State, mode: Mode, tx: &mut Tx) {
+    if s.confirm_quit {
+        return;
+    }
+    if s.palette.mode == Some(mode) {
+        close(s, tx);
+        return;
+    }
+    show(s, mode);
+    tx.focus(QUERY, false);
+}
+
+/// Fills and shows the palette without moving focus, for `open` and for scenes.
+pub fn show(s: &mut State, mode: Mode) {
+    let entries = match mode {
+        Mode::QuickOpen => quick_open_items(s)
+            .into_iter()
+            .map(|item| Entry {
+                path: item.path.clone(),
+                open: item.open,
+                recent: item.recent,
+                action: Action::Open(item),
+            })
+            .collect(),
+        Mode::Commands => commands::all()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.id != "command-palette")
+            .map(|(i, c)| Entry {
+                path: c.label.to_owned(),
+                open: false,
+                recent: None,
+                action: Action::Run(i),
+            })
+            .collect(),
+    };
+    s.palette.start(mode, entries);
+}
+
+/// Types `query` into the open palette, as a scene or a test would.
+pub fn set_query(s: &mut State, query: &str) {
+    s.palette.query = TextEdit::new(query);
+    s.palette.refilter();
+}
+
+pub fn quick_open(s: &mut State, tx: &mut Tx) {
+    open(s, Mode::QuickOpen, tx);
+}
+
+pub fn command_palette(s: &mut State, tx: &mut Tx) {
+    open(s, Mode::Commands, tx);
+}
+
+/// Closes the palette and puts focus back where the person was typing.
+pub fn close(s: &mut State, tx: &mut Tx) {
+    s.palette.mode = None;
+    s.focus_active(tx);
+}
+
+fn accept(s: &mut State, index: usize, tx: &mut Tx) {
+    let Some(action) = s
+        .palette
+        .results
+        .get(index)
+        .map(|(i, _)| s.palette.entries[*i].action.clone())
+    else {
+        return;
+    };
+    close(s, tx);
+    match action {
+        Action::Open(item) => open_item(s, &item, tx),
+        Action::Run(i) => (commands::all()[i].run)(s, tx),
+    }
+}
+
+fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let last = s.palette.results.len().saturating_sub(1);
+    match event.key {
+        Key::Down => s.palette.step(1),
+        Key::Up => s.palette.step(-1),
+        Key::Home => s.palette.selected = 0,
+        Key::End => s.palette.selected = last,
+        Key::Escape => {
+            close(s, tx);
+            return true;
+        }
+        _ => return false,
+    }
+    tx.scroll_into_view_in(RESULTS, row_key(s.palette.selected));
+    true
+}
+
+fn row_key(index: usize) -> String {
+    format!("palette-row-{index}")
+}
+
+/// The matched ranges to mark in a row, as byte ranges of the file name and of the directory.
+pub fn highlights(path: &str, m: &Match) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let (dir, name) = split_path(path);
+    let dir_units = dir.encode_utf16().count();
+    let in_dir: Vec<_> = m
+        .spans
+        .iter()
+        .filter(|&&(start, _)| start < dir_units)
+        .map(|&(start, end)| (start, end.min(dir_units)))
+        .collect();
+    (
+        utf16_to_byte_ranges(name, &m.name_spans),
+        utf16_to_byte_ranges(dir, &in_dir),
+    )
+}
+
+/// Electron shows the directory only when the path has a slash after its first character.
+fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(slash) if slash > 0 => (&path[..slash], &path[slash + 1..]),
+        Some(slash) => ("", &path[slash + 1..]),
+        None => ("", path),
+    }
+}
+
+fn marked(
+    label: &str,
+    marks: &[Range<usize>],
+    style: TextStyle,
+    ink: rune::Color,
+    accent: rune::Color,
+) -> El {
+    let spans = marks
+        .iter()
+        .map(|r| {
+            let mut span = Span::new(r.start, r.end).weight(600.0);
+            span.color = Some(accent);
+            span
+        })
+        .collect::<Vec<_>>();
+    if spans.is_empty() {
+        text(label.to_owned()).font(style).color(ink).truncate()
+    } else {
+        rich(label.to_owned(), spans)
+            .font(style)
+            .color(ink)
+            .truncate()
+    }
+}
+
+/// `mod+alt+left` as keycaps: `⌘ ⌥ ←`.
+fn key_caps(key: &str) -> Vec<String> {
+    key.split('+')
+        .map(|part| {
+            match part {
+                "mod" => "⌘",
+                "alt" => "⌥",
+                "shift" => "⇧",
+                "ctrl" => "⌃",
+                "left" => "←",
+                "right" => "→",
+                "up" => "↑",
+                "down" => "↓",
+                "enter" => "↵",
+                "escape" => "esc",
+                other => return other.to_uppercase(),
+            }
+            .to_owned()
+        })
+        .collect()
+}
+
+fn keycaps(keys: &[&str], k: &Kit) -> El {
+    Keybind::new(keys).build(k)
+}
+
+fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
+    let palette = &s.palette;
+    let (index, m) = &palette.results[position];
+    let entry = &palette.entries[*index];
+    let (dir, name) = split_path(&entry.path);
+    let (name_marks, dir_marks) = highlights(&entry.path, m);
+    let (ink, muted, accent) = (color(theme.ink), color(theme.muted), color(theme.accent));
+    let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
+    let selected = position == palette.selected;
+
+    let mut copy = col().grow(1.0).min_w(0.0).child(
+        marked(name, &name_marks, UI.lh(20.0), ink, accent).key(format!("palette-name-{position}")),
+    );
+    if !dir.is_empty() {
+        copy = copy.child(
+            marked(dir, &dir_marks, small, muted, accent).key(format!("palette-dir-{position}")),
+        );
+    }
+    let mut line = row()
+        .key(row_key(position))
+        .role("option")
+        .label(entry.path.clone())
+        .a11y_selected(selected)
+        .w_full()
+        .min_h(ROW_HEIGHT)
+        .px(10.0)
+        .py(7.0)
+        .gap(10.0)
+        .center_y()
+        .radius(metrics::RADIUS_CONTROL)
+        .preserve_focus_on_press(true)
+        .on_press(move |s: &mut State, tx: &mut Tx| accept(s, position, tx))
+        .on_pointer_move(move |s: &mut State, _| {
+            if s.palette.selected != position {
+                s.palette.selected = position;
+            }
+        })
+        .child(
+            icon(&glyphs::FILE_TEXT, metrics::ICON_SIZE)
+                .color(muted)
+                .a11y_hidden(),
+        )
+        .child(copy);
+    if selected {
+        line = line.fill(color(theme.active));
+    }
+    match &entry.action {
+        Action::Open(item) if item.open => {
+            line = line.child(text("Open").font(small).color(muted));
+        }
+        Action::Run(i) => {
+            let command = &commands::all()[i.to_owned()];
+            line = line.child(text(command.menu).font(small).color(muted));
+            if !command.key.is_empty() {
+                let caps = key_caps(command.key);
+                let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
+                line = line.child(keycaps(&caps, k));
+            }
+        }
+        Action::Open(_) => {}
+    }
+    line
+}
+
+fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
+    let (label, placeholder, close_label) = match s.palette.mode {
+        Some(Mode::Commands) => (
+            "Search commands",
+            "Search commands…",
+            "Close command palette",
+        ),
+        _ => ("Search files", "Open file…", "Close quick open"),
+    };
+    let muted = color(theme.muted);
+    let field = text_input(
+        &s.palette.query,
+        TextStyle::new(type_scale::HEADING, 400.0)
+            .family(SANS)
+            .lh(26.0),
+    )
+    .key(QUERY)
+    .label(label)
+    .single_line()
+    .grow(1.0)
+    .color(color(theme.ink))
+    .caret_color(color(theme.caret))
+    .selection_color(color(theme.selection))
+    .placeholder(placeholder, muted)
+    .on_edit(|s: &mut State| &mut s.palette.query)
+    .on_input_change(|s: &mut State, _| s.palette.refilter())
+    .on_input_key(on_key)
+    .on_submit(|s: &mut State, tx: &mut Tx| accept(s, s.palette.selected, tx));
+    row()
+        .key("palette-search")
+        .w_full()
+        .px(SEARCH_PAD.1)
+        .py(SEARCH_PAD.0)
+        .gap(10.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], color(theme.border))
+        .child(
+            icon(&glyphs::SEARCH, metrics::ICON_SIZE)
+                .color(muted)
+                .a11y_hidden(),
+        )
+        .child(field)
+        .child(
+            IconButton::new(k.glyph.close)
+                .label(close_label)
+                .build(k)
+                .key("palette-close")
+                .help("Close (Escape)")
+                .preserve_focus_on_press(true)
+                .on_press(close),
+        )
+}
+
+fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
+    let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
+    let hint = |keys: &[&str], label: &str| {
+        row()
+            .gap(metrics::SPACE_1)
+            .center_y()
+            .child(
+                row()
+                    .gap(3.0)
+                    .children(keys.iter().map(|key| keycaps(&[*key], k))),
+            )
+            .child(text(label.to_owned()).font(small).color(color(theme.muted)))
+    };
+    row()
+        .key("palette-footer")
+        .w_full()
+        .px(SEARCH_PAD.1)
+        .py(8.0)
+        .gap(metrics::SPACE_4)
+        .center_y()
+        .border_sides([1.0, 0.0, 0.0, 0.0], color(theme.border))
+        .child(hint(&["↑", "↓"], "Navigate"))
+        .child(hint(
+            &["↵"],
+            if s.palette.mode == Some(Mode::Commands) {
+                "Run"
+            } else {
+                "Open"
+            },
+        ))
+        .child(spacer())
+        .child(hint(&["esc"], "Close"))
+}
+
+/// Pushes the palette's scrim and panel into `overlays` while it is open.
+pub fn overlay(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
+    let Some(mode) = s.palette.mode else { return };
+    let mut k = kit.clone();
+    k.metrics.keybind = Some(KeybindMetrics {
+        height: metrics::KEY_HEIGHT,
+        padding_x: 5.0,
+        border_width: 1.0,
+        ..KeybindMetrics::kit(&k)
+    });
+
+    let mut list = col()
+        .key("palette-list")
+        .w_full()
+        .padding(metrics::MENU_PADDING);
+    for position in 0..s.palette.results.len() {
+        list = list.child(result_row(s, position, theme, &k));
+    }
+    let results = col()
+        .key(RESULTS)
+        .w_full()
+        .max_h(LIST_HEIGHT)
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .role("listbox")
+        .label(if mode == Mode::Commands {
+            "Commands"
+        } else {
+            "Files"
+        })
+        .child(list);
+
+    let muted = color(theme.muted);
+    let empty = s.palette.results.is_empty().then(|| {
+        text(match mode {
+            Mode::Commands => "No commands found.",
+            Mode::QuickOpen if s.palette.entries.is_empty() => "Open a workspace to search files.",
+            Mode::QuickOpen => "No files found.",
+        })
+        .font(UI)
+        .color(muted)
+        .key("palette-empty")
+        .role("status")
+        .px(16.0)
+        .pt(8.0)
+        .pb(16.0)
+    });
+
+    let mut panel = col()
+        .w_full()
+        .max_w(WIDTH)
+        .shrink()
+        .min_h(0.0)
+        .radius(metrics::RADIUS_POPOVER)
+        .clip_rounded(metrics::RADIUS_POPOVER)
+        .fill(color(theme.background))
+        .border(1.0, color(theme.border))
+        .token_motion(k.motion.overlay)
+        .child(search_row(s, theme, &k))
+        .child(results);
+    if let Some(empty) = empty {
+        panel = panel.child(empty);
+    }
+    let panel = k.elevate(panel.child(footer(s, theme, &k)), &k.elevation.overlay);
+
+    // Electron anchors the palette at max(48px, 12vh) from the top, so the field stays put as the
+    // list grows and shrinks.
+    let window_height = cx.layout_size("content").map_or(720.0, |size| {
+        size[1] + crate::TITLEBAR_HEIGHT + metrics::STATUS_BAR_HEIGHT
+    });
+    let top = (window_height * 0.12).max(48.0);
+    headless::Dialog::new("palette")
+        .open(true)
+        .label(if mode == Mode::Commands {
+            "Command palette"
+        } else {
+            "Quick open"
+        })
+        .scrim(el().fill(k.c.scrim).token_motion(k.motion.overlay))
+        .layer_box(col().px(16.0).pt(top).items_center())
+        .content(panel)
+        .on_close_tx(close)
+        .build(overlays);
+}
+
+#[cfg(test)]
+#[path = "palette_tests.rs"]
+mod tests;
