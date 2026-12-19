@@ -251,3 +251,91 @@ test('modified link clicks, note/settings history, and file-menu remote imports'
     ),
   )
 })
+
+test('Shift+Enter follows links under cursor in formatted and source views', {
+  timeout: 40000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-shift-enter-'))
+  await writeFile(join(root, 'a.md'), '[next](b.md)\n\nplain text')
+  await writeFile(join(root, 'b.md'), '# second\n\n[back](a.md)')
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 })
+    })
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  await waitForFormattedEditor(app, page)
+  page.setDefaultTimeout(6000)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await app.evaluate(
+    ({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [path],
+      })
+      dialog.showMessageBox = async () => ({ response: 1 })
+    },
+    join(root, 'a.md'),
+  )
+  await pressShortcut(app, `${mod}+o`)
+  const waitName = async (name) => {
+    await waitForAsync(
+      page,
+      async (name) => (await window.hibi.getDocument()).name === name,
+      name,
+    )
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.app').getAttribute('aria-busy') === 'false',
+    )
+  }
+  await waitName('a.md')
+
+  // Formatted view: cursor at index 0 of [next](b.md) follows link on Shift+Enter.
+  const formatted = page.getByRole('textbox', { name: /document editor/i })
+  await formatted.click()
+  await page.keyboard.press(`${mod}+ArrowUp`)
+  await page.keyboard.press('Shift+Enter')
+  await waitName('b.md')
+
+  // Source view: cursor at index 0 of [back](a.md) follows link on Shift+Enter.
+  await pressShortcut(app, `${mod}+Shift+\\`)
+  const source = page.getByRole('textbox', { name: /markdown editor/i })
+  await source.waitFor()
+  await source.click()
+  await page.keyboard.press(`${mod}+ArrowDown`)
+  await page.keyboard.press(
+    process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home',
+  )
+  await page.keyboard.press('Shift+Enter')
+  await waitName('a.md')
+
+  // Source view: cursor at index 0 of [next](b.md) follows markdown link on Shift+Enter.
+  await source.click()
+  await page.keyboard.press(`${mod}+ArrowUp`)
+  await page.keyboard.press('Shift+Enter')
+  await waitName('b.md')
+
+  // Back in a.md, Shift+Enter on plain text inserts a newline instead of navigating.
+  await pressShortcut(app, `${mod}+[`)
+  await waitName('a.md')
+  await source.click()
+  await page.keyboard.press(`${mod}+ArrowDown`)
+  await page.keyboard.press(
+    process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home',
+  )
+  await page.keyboard.press('Shift+Enter')
+  assert.equal(
+    (await page.evaluate(() => window.hibi.getDocument())).name,
+    'a.md',
+  )
+  assert.match(
+    (await page.evaluate(() => window.hibi.getDocument())).markdown,
+    /\n\n\nplain text$/,
+  )
+})

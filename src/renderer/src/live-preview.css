@@ -82,6 +82,36 @@
 .hibi-formatted .cm-line.hibi-lp-list-ordered {
   list-style-type: decimal;
 }
+/* Focused list prefixes sit in the item's indent gutter with zero net advance
+   so the item's text, checkboxes, and wrapped lines stay anchored in place. */
+/* Outranks `.hibi-lp-marker`'s 0.8em, which would give the collapsed indent
+   a width and shift the focused item's text right. */
+.hibi-formatted .hibi-lp-marker.hibi-lp-list-indent {
+  font-size: 0;
+  letter-spacing: 0;
+  tab-size: 0;
+  white-space: pre;
+}
+.hibi-formatted .hibi-lp-list-mark {
+  display: inline-block;
+  width: calc(1.5 * var(--text-editor));
+  margin-left: calc(-1.5 * var(--text-editor));
+  text-align: right;
+  white-space: pre;
+}
+.hibi-formatted .hibi-lp-list-quote {
+  display: inline-block;
+  width: var(--hibi-quote-width, 21px);
+  margin-left: calc(
+    -1 *
+    (var(--hibi-quote-width, 21px) + 1.5 * var(--text-editor))
+  );
+  text-align: right;
+  white-space: pre;
+}
+.hibi-formatted .hibi-lp-list-mark-quoted {
+  margin-left: 0;
+}
 .hibi-formatted .cm-line.hibi-lp-quote {
   color: var(--syntax-quote);
 }

@@ -3468,3 +3468,134 @@ test('multi-line input over select-all keeps the first block of a note not parse
     { covered: false, handled: false, text: 'x\ny' },
   )
 })
+
+test('focusing a list item keeps its text, checkbox, and wrapped lines anchored horizontally', async () => {
+  const result = await harness.evaluate(async () => {
+    const doc = [
+      'anchor',
+      '- alpha',
+      '  - beta',
+      '    - gamma',
+      '1. one',
+      '10. ten',
+      '> - quoted',
+      '- [ ] task',
+      `- ${'wrap '.repeat(30).trim()}`,
+    ].join('\n')
+    await window.livePreview.mount(
+      doc,
+      { width: 420, height: 600 },
+      { editable: true },
+    )
+    const view = window.livePreview.view()
+    const textX = (needle) => {
+      const walker = document.createTreeWalker(
+        view.contentDOM,
+        NodeFilter.SHOW_TEXT,
+      )
+      while (walker.nextNode()) {
+        const node = walker.currentNode
+        const index = node.textContent.indexOf(needle)
+        if (index < 0) continue
+        const range = document.createRange()
+        range.setStart(node, index)
+        range.setEnd(node, index + 1)
+        return range.getBoundingClientRect().left
+      }
+      return null
+    }
+    const lineLefts = (needle) => {
+      const walker = document.createTreeWalker(
+        view.contentDOM,
+        NodeFilter.SHOW_TEXT,
+      )
+      while (walker.nextNode()) {
+        const node = walker.currentNode
+        const index = node.textContent.indexOf(needle)
+        if (index < 0) continue
+        const range = document.createRange()
+        range.setStart(node, index)
+        range.setEnd(node, node.textContent.length)
+        return [...range.getClientRects()].map((rect) => rect.left)
+      }
+      return null
+    }
+    const checkboxX = () =>
+      document.querySelector('.hibi-lp-task')?.getBoundingClientRect().left ??
+      null
+
+    const measureAt = (needle, fn) => {
+      view.dispatch({ selection: { anchor: 0 } })
+      const unfocused = fn()
+      const at = doc.indexOf(needle) + needle.length
+      view.dispatch({ selection: { anchor: at } })
+      const focused = fn()
+      return { unfocused, focused }
+    }
+
+    const alpha = measureAt('alpha', () => textX('alpha'))
+    const beta = measureAt('beta', () => textX('beta'))
+    const gamma = measureAt('gamma', () => textX('gamma'))
+    const one = measureAt('one', () => textX('one'))
+    const ten = measureAt('ten', () => textX('ten'))
+    const quoted = measureAt('quoted', () => textX('quoted'))
+    const taskBox = measureAt('task', checkboxX)
+    const wrapped = measureAt('wrap wrap', () => lineLefts('wrap wrap'))
+
+    // Verify posAtCoords on focused list item text resolves accurately.
+    const alphaAt = doc.indexOf('alpha')
+    const alphaCoords = view.coordsAtPos(alphaAt + 2)
+    view.dispatch({ selection: { anchor: alphaAt + 2 } })
+    const posFromCoords = alphaCoords
+      ? view.posAtCoords({
+          x: alphaCoords.left + 1,
+          y: (alphaCoords.top + alphaCoords.bottom) / 2,
+        })
+      : null
+
+    return {
+      alpha,
+      beta,
+      gamma,
+      one,
+      ten,
+      quoted,
+      taskBox,
+      wrapped,
+      alphaAt,
+      posFromCoords,
+    }
+  })
+
+  for (const [name, pair] of Object.entries({
+    alpha: result.alpha,
+    beta: result.beta,
+    gamma: result.gamma,
+    one: result.one,
+    ten: result.ten,
+    quoted: result.quoted,
+    taskBox: result.taskBox,
+  })) {
+    assert.ok(pair.unfocused !== null, `${name} unfocused missing`)
+    assert.ok(pair.focused !== null, `${name} focused missing`)
+    assert.ok(
+      Math.abs(pair.unfocused - pair.focused) < 0.5,
+      `${name} shifted horizontally: unfocused=${pair.unfocused}, focused=${pair.focused}`,
+    )
+  }
+
+  assert.ok(result.wrapped.unfocused.length >= 2, 'expected wrapped lines')
+  assert.ok(
+    Math.abs(result.wrapped.unfocused[0] - result.wrapped.focused[0]) < 0.5,
+    `wrapped first line shifted: ${result.wrapped.unfocused[0]} vs ${result.wrapped.focused[0]}`,
+  )
+  assert.ok(
+    Math.abs(result.wrapped.focused[0] - result.wrapped.focused[1]) < 0.5,
+    `wrapped lines misaligned when focused: ${result.wrapped.focused[0]} vs ${result.wrapped.focused[1]}`,
+  )
+  assert.ok(
+    result.posFromCoords !== null &&
+      Math.abs(result.posFromCoords - (result.alphaAt + 2)) <= 1,
+    `posAtCoords drifted: ${result.posFromCoords} vs ${result.alphaAt + 2}`,
+  )
+})

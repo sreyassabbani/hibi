@@ -1784,9 +1784,9 @@ export function SourceEditor({
           else node = node.parent
         return links.includes(node.name) ? node : null
       }
-      // The formatted view also looks after the position, where a table cell
-      // gives the start of the link clicked in it.
-      const node = linkAt(-1) ?? (formatted ? linkAt(1) : null)
+      // Look after the position as well so cursor-start links and table cell
+      // clicks resolve cleanly in both Formatted and Source views.
+      const node = linkAt(-1) ?? linkAt(1)
       if (!node) {
         let parent = tree(view.state).resolveInner(position, -1)
         while (parent.parent) {
@@ -2180,15 +2180,27 @@ export function SourceEditor({
           ),
           formatted
             ? []
-            : keymap.of([
-                // Like Enter, a Tab the open list declines (it just opened, or its
-                // item keeps Tab) does what it would without the list.
-                {
-                  key: 'Tab',
-                  run: (view) => indentSource(view, indentMore),
-                  shift: (view) => indentSource(view, indentLess),
-                },
-              ]),
+            : [
+                Prec.high(
+                  keymap.of([
+                    {
+                      key: 'Shift-Enter',
+                      run: (view) =>
+                        view.state.selection.main.empty &&
+                        followLink(view, view.state.selection.main.head),
+                    },
+                  ]),
+                ),
+                keymap.of([
+                  // Like Enter, a Tab the open list declines (it just opened, or its
+                  // item keeps Tab) does what it would without the list.
+                  {
+                    key: 'Tab',
+                    run: (view) => indentSource(view, indentMore),
+                    shift: (view) => indentSource(view, indentLess),
+                  },
+                ]),
+              ],
           // Table cells follow their links through the view's own resolution.
           formatted ? formattedFollowLink.of(followLink) : [],
           // Reference links render with the labels the reference worker resolves.

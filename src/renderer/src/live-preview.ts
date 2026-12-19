@@ -69,6 +69,7 @@ import {
   formattedBlockEdges,
   formattedContributions,
   formattedDocument,
+  formattedFollowLink,
   formattedLinkAttributes,
   formattedLiteral,
   formattedNodeViews,
@@ -1108,8 +1109,44 @@ function inline(
     // Quote markers, list markers and indentation before the line's
     // content, unless the layout field replaces the whole line.
     if (!replacedLine(layout, current)) {
-      if (showPrefix) syntax(at, Math.min(prefix, current.to), true)
-      else hideRange(at, Math.min(prefix, current.to))
+      if (showPrefix) {
+        const end = Math.min(prefix, current.to)
+        const listMark =
+          info.code === null &&
+          info.item &&
+          !loneMarker(doc, info.item) &&
+          doc.lineAt(info.item.from).from === at
+            ? info.item.getChild('ListMark')
+            : null
+        if (listMark) {
+          const quoteEnd =
+            info.quoteEnd !== null ? Math.min(info.quoteEnd, end) : at
+          const markStart = Math.min(listMark.from, end)
+          const quoted = quoteEnd > at && markStart < end
+          if (quoteEnd > at)
+            mark(
+              quoted
+                ? 'hibi-lp-marker hibi-lp-syntax hibi-lp-list-quote'
+                : 'hibi-lp-marker hibi-lp-syntax',
+              at,
+              quoteEnd,
+            )
+          if (markStart > quoteEnd)
+            mark(
+              'hibi-lp-marker hibi-lp-syntax hibi-lp-list-indent',
+              quoteEnd,
+              markStart,
+            )
+          if (end > markStart)
+            mark(
+              quoted
+                ? 'hibi-lp-marker hibi-lp-syntax hibi-lp-list-mark hibi-lp-list-mark-quoted'
+                : 'hibi-lp-marker hibi-lp-syntax hibi-lp-list-mark',
+              markStart,
+              end,
+            )
+        } else syntax(at, end, true)
+      } else hideRange(at, Math.min(prefix, current.to))
     }
     if (info.gap) info.style.push(`padding-top: ${info.gap}px`)
     decorations.push(
@@ -1274,6 +1311,7 @@ function containers(
 ) {
   if (!info.containers.length) return
   const widths: string[] = []
+  const quoteWidths: string[] = []
   const edges: [string, string][] | null = measure ? [] : null
   const depths = measure ? new Map<string, number>() : null
   const paint: string[] = []
@@ -1321,14 +1359,15 @@ function containers(
       }
       right += padding.right ?? 0
     }
-    widths.push(
+    const width =
       shape?.width ??
-        (container.name === 'Blockquote'
-          ? '21px'
-          : container.name === 'ListItem'
-            ? '1.5 * var(--text-editor)'
-            : '0px'),
-    )
+      (container.name === 'Blockquote'
+        ? '21px'
+        : container.name === 'ListItem'
+          ? '1.5 * var(--text-editor)'
+          : '0px')
+    if (container.name === 'Blockquote') quoteWidths.push(width)
+    widths.push(width)
     if (container.name === 'ListItem' && shape?.marker !== false)
       edges?.push([key, `calc(${widths.join(' + ')})`])
   }
@@ -1339,6 +1378,10 @@ function containers(
   if (right) info.style.push(`padding-right: ${right}px`)
   info.classes.push('hibi-lp-nested')
   info.style.push(`--hibi-indent: calc(${widths.join(' + ')})`)
+  if (quoteWidths.length && info.item && doc.lineAt(info.item.from).from === at)
+    info.style.push(
+      `--hibi-quote-width: ${quoteWidths.length === 1 ? quoteWidths[0] : `calc(${quoteWidths.join(' + ')})`}`,
+    )
   if (paint.length) {
     info.classes.push('hibi-lp-painted')
     info.style.push(`--hibi-paint: ${paint.join(', ')}`)
@@ -2609,9 +2652,15 @@ export function livePreview(
         },
         {
           key: 'Shift-Enter',
-          run: run((view) =>
-            lineBreak(view.state, syntax.editTree(view.state)),
-          ),
+          run: (view) =>
+            (view.state.selection.main.empty &&
+              view.state.facet(formattedFollowLink)?.(
+                view,
+                view.state.selection.main.head,
+              )) ||
+            run((view) => lineBreak(view.state, syntax.editTree(view.state)))(
+              view,
+            ),
         },
         {
           key: 'Backspace',
