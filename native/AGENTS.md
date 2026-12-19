@@ -1,0 +1,89 @@
+# Working on the native port
+
+These rules apply to everything under `native/`. They extend the repository's
+[development instructions](../docs/ai-agents/AGENTS.md); where the two differ
+for native work, follow this file.
+
+## What counts as done
+
+A feature is done when someone can use it in the running app, not when its
+library compiles.
+
+1. **Test the whole interaction headlessly.** Add a test to
+   `crates/hibi-native/src/tests.rs`, or a test module next to the feature, that
+   drives the app through `Runtime`: click, type and use shortcuts the way a
+   person would, then check the state and the rendered elements. Look at how
+   the existing tests use `rt.click`, `rt.key`, `rt.ime`, `rt.elements()` and
+   `settle`.
+2. **Look at it.** Capture the state you built with `--snap` and open the PNG.
+   Add a `scenes` entry in `main.rs` when no existing scene reaches it.
+   Compare the result with the Electron app's styles in `../src`.
+3. **Say what you didn't check.** A headless runtime can't open native dialogs
+   or watch real file timing, and screenshots can't show motion or cursor shape.
+   List anything that still needs a check in the live Mac window.
+4. **Never hand back code that doesn't compile.** The last thing you run before
+   reporting is the full native test suite, and your report quotes its result
+   line.
+
+## Building
+
+Run every Cargo command from `native/` through the shared Rust environment:
+
+```sh
+devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release -p hibi-native
+```
+
+- `.cargo/config.toml` and `Cargo.lock` are ignored by Git. In a new worktree,
+  copy both from `/Users/sreysus/workflow/hibi/native/` before building. The
+  config points Rune at the local checkout and shares one build directory, so
+  Rune compiles once for every checkout.
+- Builds from several checkouts wait for each other on that shared directory.
+  "Blocking waiting for file lock" is normal. Wait; don't start a second
+  build directory.
+- Use the release profile for tests and captures. Our crates rebuild in
+  seconds; Rune is already built.
+- Native-only changes run the native checks above, not `npm run check`. If you
+  change `native/tools/*.mjs`, also run `npm run lint`.
+- Pipe-filtered output hides failures. Check Cargo's exit status or the
+  `test result:` line, not just the absence of errors.
+
+## Use Rune and Rune Kit first
+
+Rune is pinned, but its source is at `/Users/sreysus/workflow/hibi-perf/spike/rune`.
+Before writing a widget, search `crates/rune-kit-core/src/shell`,
+`crates/rune-kit-core/src/controls` and `examples/` for one that exists. Rune
+Kit already has a tab strip, sidebar rows, trees, dialogs, menus, palettes and
+text inputs. Style them with Hibi's tokens through `shell::kit`, instead of
+building buttons out of rows.
+
+## Where behavior comes from
+
+- The Electron app in `../src` is the reference for behavior, wording and
+  styling. Read the matching component and its CSS before building a feature.
+  The [user guide](https://docs.hibi.garden/) says how features should work.
+- Hibi's design tokens live in `crates/hibi-theme`. Use them rather than
+  literal sizes and colors.
+- When the owner's call differs from Electron, the owner wins. Record each
+  difference under "Native design rules" below.
+
+## Native design rules
+
+- A selected row or tab stays selected through hover, press and pointer exit.
+- Sidebar rows sit inset from the sidebar edges with `RADIUS_CONTROL`
+  corners. Electron's rows run edge to edge; native deliberately doesn't.
+- Controls in bars and headers are icon buttons with tooltips, not text.
+- The title bar keeps even spacing around the macOS traffic lights.
+- Nothing flashes the window background during motion. Keep panes mounted
+  and animate their size or clip.
+- Use the system file and folder pickers for opening files and folders.
+
+## Working beside other agents
+
+- Several agents may work at once, each in its own worktree. Put a feature in
+  its own module, and keep changes to shared files (`main.rs`, `session.rs`,
+  `shell.rs` and `commands.rs`) small, so changes merge cleanly.
+- Register shortcuts and menu items through `commands.rs`, so the menu and the
+  key handler stay in step.
+- Commit complete work on your branch with a message like
+  `native/<area>: <what changed>`. Keep user notes and private files out of
+  commits.
