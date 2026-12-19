@@ -7,8 +7,10 @@ use hibi_workspace::Recents;
 use rune::{TextEdit, Tx, Waker};
 use rune_kit::shell::{TabDragState, TabReorder};
 
+use crate::EDITOR;
+use crate::prefs::Prefs;
+use crate::settings::Ui;
 use crate::workspace::{Autosave, Workspace};
-use crate::{DEFAULT_THEME, EDITOR};
 
 pub const DEMO: &str = "# Field notes\n\n## A quieter desk\n\nKeep ideas close to where you find them. Start a paragraph, mark something **important**, or leave yourself a *small reminder*.\n\n## Next steps\n\n- Read the [Hibi guide](https://docs.hibi.garden/)\n- Try an inline command such as `git status`\n- Add a sentence to [[Reading list]]\n\n> Writing is a way of paying attention.\n";
 pub const READING: &str = "# Reading list\n\n- The Shape of Design\n- A Pattern Language\n- The Practice of Everyday Life\n";
@@ -113,7 +115,7 @@ pub struct State {
     next_blank: usize,
     pub sidebar: bool,
     pub source: bool,
-    pub theme: &'static str,
+    pub ui: Ui,
     pub error: Option<String>,
     pub confirm_quit: bool,
     pub workspace: Option<Workspace>,
@@ -135,7 +137,7 @@ impl State {
             drag: TabDragState::new(),
             sidebar: true,
             source: false,
-            theme: DEFAULT_THEME,
+            ui: Ui::load(Prefs::default_path()),
             error: None,
             confirm_quit: false,
             workspace: None,
@@ -238,8 +240,16 @@ impl State {
         self.active = Some(tab);
     }
 
+    /// Reads preferences from `path` instead of the default location.
+    pub fn with_prefs(mut self, path: Option<PathBuf>) -> Self {
+        self.ui = Ui::load(path);
+        self
+    }
+
     pub fn focus_active(&mut self, tx: &mut Tx) {
         self.error = None;
+        // Going anywhere in the notes leaves Settings.
+        self.ui.open = false;
         if let Some(tab) = self.active {
             tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
         }

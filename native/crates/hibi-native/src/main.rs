@@ -1,7 +1,12 @@
 mod commands;
+mod prefs;
 mod preview;
 mod session;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
 mod shell;
+mod status;
 #[cfg(test)]
 mod tests;
 mod workspace;
@@ -9,7 +14,7 @@ mod workspace;
 use std::path::Path;
 use std::process::ExitCode;
 
-use hibi_theme::{Colors, DEFAULT_DARK, DEFAULT_LIGHT, Rgba8, metrics, type_scale};
+use hibi_theme::{Colors, DEFAULT_DARK, DEFAULT_LIGHT, Mode, Rgba8, metrics, type_scale};
 use rune::{
     App, AppSpec, CloseResponse, Color, Cx, El, Family, FontSmoothing, QuitResponse, ScrollSpec,
     TextStyle, Tx, col, text_input,
@@ -80,12 +85,18 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let scheme = hibi_theme::colorscheme(s.theme).expect("bundled colorscheme");
+    // Follow the system live: `system_dark` changes mark the view dirty, so this reruns.
+    let scheme = s.ui.scheme(cx.system_dark());
     let theme = &scheme.colors;
     let kit = shell::kit(scheme);
-    let body = match s.active_note() {
-        Some(i) => document(s, i, theme, &kit),
-        None => shell::welcome(s, theme),
+    let mut overlays = Vec::new();
+    let body = if s.ui.open {
+        settings::screen(s, scheme, &kit, &mut overlays)
+    } else {
+        match s.active_note() {
+            Some(i) => document(s, i, theme, &kit),
+            None => shell::welcome(s, theme),
+        }
     };
 
     let base = col()
@@ -94,8 +105,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Handle document shortcuts before the text field interprets modified arrows.
         .on_key_preview(commands::on_key)
         .fill(color(theme.background))
-        .child(shell::header(s, cx, theme, &kit))
-        .child(
+        .child(shell::header(s, cx, theme, &kit));
+    let base = if s.ui.open {
+        base.child(body)
+    } else {
+        base.child(
             rune::row()
                 .key("content")
                 .w_full()
@@ -104,8 +118,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(shell::sidebar(s, theme, &kit))
                 .child(body),
         )
-        .child(shell::footer(s, theme));
-    let mut overlays = Vec::new();
+        .child(shell::footer(s, theme))
+    };
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
     }
@@ -137,13 +151,21 @@ fn main() -> ExitCode {
     }
     if let Ok(id) = std::env::var("HIBI_THEME") {
         if let Some(scheme) = hibi_theme::colorscheme(&id) {
-            state.theme = scheme.id;
+            state.ui.forced = Some(scheme.id);
         } else {
-            eprintln!("Hibi: Unknown theme {id:?}, using {DEFAULT_THEME}.");
+            eprintln!("Hibi: Unknown theme {id:?}, using your saved colorscheme.");
         }
     }
     app(state).run();
     ExitCode::SUCCESS
+}
+
+/// The Settings screen over the sample notes with default preferences, whatever is saved.
+fn settings_scene(s: &mut State, mode: Mode) {
+    s.ui = settings::Ui::new(prefs::Prefs::default());
+    s.ui.prefs.mode = mode;
+    s.ui.open = true;
+    s.samples();
 }
 
 fn app(state: State) -> App<State> {
@@ -153,19 +175,25 @@ fn app(state: State) -> App<State> {
         families: (type_scale::FONT_UI, type_scale::FONT_MONO),
         on_key: Some(commands::on_key),
         setup: Some(State::attach_waker),
-        poll: Some(State::poll),
+        poll: Some(|s, now, tx| {
+            // Settings keeps the window frame in step; the workspace drains file changes and autosaves.
+            let synced = settings::poll(s, now, tx);
+            s.poll(now, tx) || synced
+        }),
         scenes: &[
             ("samples", State::samples),
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
             ("light", |s| {
-                s.theme = DEFAULT_LIGHT;
+                s.ui.forced = Some(DEFAULT_LIGHT);
                 s.samples();
             }),
             ("dark", |s| {
-                s.theme = DEFAULT_DARK;
+                s.ui.forced = Some(DEFAULT_DARK);
                 s.samples();
             }),
+            ("settings-light", |s| settings_scene(s, Mode::Light)),
+            ("settings-dark", |s| settings_scene(s, Mode::Dark)),
         ],
         ..AppSpec::without_init("Hibi Native", (1050.0, 720.0), view)
     };

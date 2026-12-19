@@ -13,7 +13,7 @@ use rune_kit::{
 use crate::{
     EDITOR, SANS, State, TITLEBAR_HEIGHT, UI, color, commands,
     session::{Origin, Tab},
-    workspace,
+    status, workspace,
 };
 
 static PANEL: Icon = Icon {
@@ -467,7 +467,40 @@ pub fn welcome(s: &State, theme: &Colors) -> El {
     body
 }
 
+/// Electron's status bar: pills that flow from the left on the editor background. The one item
+/// native has so far is the word-count addon's, plus the note's location on the right.
 pub fn footer(s: &State, theme: &Colors) -> El {
+    let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(15.4);
+    let mut bar = row()
+        .key("statusbar")
+        .w_full()
+        .h(metrics::STATUS_BAR_HEIGHT)
+        .px(metrics::SPACE_2)
+        .gap(metrics::SPACE_2)
+        .center_y()
+        .fill(color(theme.background));
+    if let Some(i) = s.active_note() {
+        let counts = s.ui.counter.borrow_mut().count(i, &s.notes[i].edit.text);
+        bar = bar.child(
+            row()
+                .key("word-count")
+                .role("status")
+                .help(status::TOOLTIP)
+                .min_h(22.0)
+                .px(metrics::SPACE_2)
+                .py(2.0)
+                .center_y()
+                .radius(metrics::RADIUS_CONTROL)
+                .border(1.0, color(theme.border))
+                .fill(color(theme.surface))
+                .child(
+                    text(status::label(counts))
+                        .key("word-count-label")
+                        .font(small)
+                        .color(color(theme.muted)),
+                ),
+        );
+    }
     let (label, ink) = if let Some(error) = &s.error {
         (error.clone(), color(theme.status_danger))
     } else {
@@ -478,24 +511,22 @@ pub fn footer(s: &State, theme: &Colors) -> El {
             color(theme.muted),
         )
     };
-    row()
-        .key("status")
-        .w_full()
-        .h(metrics::STATUS_BAR_HEIGHT)
-        .px(metrics::SPACE_3)
-        .gap(metrics::SPACE_3)
-        .center_y()
-        .fill(color(theme.surface))
+    bar.child(spacer())
         .child(
             text(label)
-                .font(UI)
+                .key("status-detail")
+                .font(small)
                 .color(ink)
                 .truncate()
                 .shrink()
-                .grow(1.0)
                 .min_w(0.0),
         )
-        .child(text(save_state(s)).font(UI).color(color(theme.muted)))
+        .child(
+            text(save_state(s))
+                .key("save-state")
+                .font(small)
+                .color(color(theme.muted)),
+        )
 }
 
 fn save_state(s: &State) -> &'static str {

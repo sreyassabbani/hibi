@@ -1,0 +1,200 @@
+//! Appearance, preferences and the status bar, driven through `Runtime` like a person would.
+
+use std::path::{Path, PathBuf};
+
+use hibi_theme::{Colors, Mode};
+use rune::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime};
+
+use crate::session::DEMO;
+use crate::{State, app, color, prefs, status};
+
+const DT: f64 = 1.0 / 60.0;
+
+fn temp_prefs(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hibi-native-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join("Hibi Native/preferences.json")
+}
+
+fn cleanup(path: &Path) {
+    let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+}
+
+/// A runtime on the sample notes whose preferences live at `path`, following a dark system.
+fn with_prefs(path: &Path) -> Runtime<State> {
+    let mut state = State::load(None).unwrap().with_prefs(Some(path.to_owned()));
+    state.samples();
+    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn command(rt: &mut Runtime<State>, key: char) {
+    rt.key(KeyEvent {
+        key: Key::Command(key),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+}
+
+fn fill(rt: &Runtime<State>, key: &str) -> Option<Color> {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key}"))
+        .effective_fill
+}
+
+fn colors(id: &str) -> Colors {
+    hibi_theme::colorscheme(id).unwrap().colors
+}
+
+/// The title bar, sidebar, editor and status bar all paint this scheme.
+fn assert_notes_paint(rt: &Runtime<State>, id: &str) {
+    let c = colors(id);
+    assert_eq!(
+        fill(rt, "toolbar"),
+        Some(color(c.surface)),
+        "{id} title bar"
+    );
+    assert_eq!(
+        fill(rt, "sidebar-slot"),
+        Some(color(c.sidebar)),
+        "{id} sidebar"
+    );
+    assert_eq!(
+        fill(rt, "document"),
+        Some(color(c.background)),
+        "{id} editor"
+    );
+    assert_eq!(
+        fill(rt, "statusbar"),
+        Some(color(c.background)),
+        "{id} status bar"
+    );
+}
+
+fn choose(rt: &mut Runtime<State>, select: &str, id: &str) {
+    rt.click(&format!("{select}-trigger"));
+    rt.frame(DT);
+    rt.click(&format!("{select}-option-{id}"));
+    rt.frame(DT);
+}
+
+#[test]
+fn settings_open_with_the_shortcut_and_choosing_a_scheme_recolors_everything() {
+    let path = temp_prefs("recolor");
+    let mut rt = with_prefs(&path);
+    assert_notes_paint(&rt, "catppuccin-frappe");
+
+    command(&mut rt, ',');
+    assert!(rt.state.ui.open);
+    let c = colors("catppuccin-frappe");
+    assert_eq!(fill(&rt, "toolbar"), Some(color(c.surface)));
+    assert_eq!(fill(&rt, "settings-sidebar"), Some(color(c.sidebar)));
+    assert_eq!(fill(&rt, "settings-content"), Some(color(c.background)));
+    assert_eq!(fill(&rt, "appearance-group"), Some(color(c.surface)));
+
+    // Another dark scheme recolors the title bar, the settings screen and, once back, the notes.
+    choose(&mut rt, "dark-scheme", "catppuccin-mocha");
+    let c = colors("catppuccin-mocha");
+    assert_eq!(fill(&rt, "toolbar"), Some(color(c.surface)));
+    assert_eq!(fill(&rt, "settings-sidebar"), Some(color(c.sidebar)));
+    assert_eq!(fill(&rt, "settings-content"), Some(color(c.background)));
+    rt.click("settings-back");
+    assert!(!rt.state.ui.open);
+    assert_notes_paint(&rt, "catppuccin-mocha");
+
+    // Choosing Light and a light scheme switches the whole window in the same frame.
+    command(&mut rt, ',');
+    rt.click("mode-light");
+    rt.frame(DT);
+    assert_eq!(
+        fill(&rt, "settings-content"),
+        Some(color(colors("hibi-light").background))
+    );
+    choose(&mut rt, "light-scheme", "catppuccin-latte");
+    rt.click("settings-back");
+    assert_notes_paint(&rt, "catppuccin-latte");
+    assert_eq!(rt.state.ui.prefs.mode, Mode::Light);
+    cleanup(&path);
+}
+
+#[test]
+fn following_the_system_reacts_to_appearance_changes() {
+    let path = temp_prefs("system");
+    let mut rt = with_prefs(&path);
+    assert_notes_paint(&rt, "catppuccin-frappe");
+    rt.set_system_dark(false);
+    rt.frame(DT);
+    assert_notes_paint(&rt, "hibi-light");
+    rt.set_system_dark(true);
+    rt.frame(DT);
+    assert_notes_paint(&rt, "catppuccin-frappe");
+
+    // An explicit mode ignores the system.
+    command(&mut rt, ',');
+    rt.click("mode-light");
+    rt.set_system_dark(true);
+    rt.frame(DT);
+    rt.click("settings-back");
+    assert_notes_paint(&rt, "hibi-light");
+    rt.set_system_dark(false);
+    command(&mut rt, ',');
+    rt.click("mode-dark");
+    rt.click("settings-back");
+    assert_notes_paint(&rt, "catppuccin-frappe");
+    cleanup(&path);
+}
+
+#[test]
+fn preferences_survive_a_restart_and_tests_never_use_the_real_file() {
+    assert!(prefs::Prefs::default_path().is_none());
+    let path = temp_prefs("restart");
+    let mut rt = with_prefs(&path);
+    command(&mut rt, ',');
+    rt.click("mode-dark");
+    choose(&mut rt, "dark-scheme", "nord");
+    rt.click("mode-light");
+    choose(&mut rt, "light-scheme", "vscode-light");
+    assert!(path.exists());
+    drop(rt);
+
+    // A second runtime reading the same file starts with the same appearance.
+    let mut rt = with_prefs(&path);
+    assert_eq!(rt.state.ui.prefs.mode, Mode::Light);
+    assert_notes_paint(&rt, "vscode-light");
+    command(&mut rt, ',');
+    rt.click("mode-dark");
+    rt.click("settings-back");
+    assert_notes_paint(&rt, "nord");
+    cleanup(&path);
+}
+
+#[test]
+fn word_and_character_counts_follow_typing() {
+    let path = temp_prefs("counts");
+    let mut rt = with_prefs(&path);
+    let label = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("word-count-label"))
+            .and_then(|e| e.text.clone())
+            .expect("word count label")
+    };
+    let before = hibi_semantics::count_text(DEMO);
+    assert_eq!(label(&rt), status::label(before));
+    rt.click("file-0");
+    rt.ime(Ime::Commit("one two three ".into()));
+    rt.frame(DT);
+    let text = rt.state.notes[0].edit.text.clone();
+    let after = hibi_semantics::count_text(&text);
+    assert_eq!(after.words, before.words + 3);
+    assert_eq!(label(&rt), status::label(after));
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("in memory")))
+    );
+    cleanup(&path);
+}
