@@ -1,11 +1,44 @@
-# Hibi native port: plan (awaiting your go-ahead)
+# Hibi native port
 
-Branch `native-port`, cut from `dev` at `1a937d7f`. Nothing is implemented yet.
+Branch `native-port`, cut from `dev` at `1a937d7f`.
+
+## Runnable editor prototype
+
+From `native/` in this checkout, run:
+
+```nu
+devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo run --release -p hibi-native
+```
+
+The prototype opens two sample notes. Set `HIBI_NOTE` to a UTF-8 Markdown file path
+to open an additional note. Edits are held in memory for the session.
+
+The source and live-preview modes share a Rune text model and its undo history.
+The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian
+extensions and conceals supported markers outside the active line. For now it
+covers headings, emphasis, inline code, inline links, wikilinks, and unordered
+list markers. The title bar, tabs, sidebar, and theme tokens are implemented.
+Their layout and transition parity still need verification against Electron.
+
+The new document crate has a versioned, immutable UTF-16 rope with TypeScript
+oracle tests. The prototype still uses Rune's text model. The semantics crate
+ports outline label formatting and text counting over parsed input. Extracting
+headings and rendered text and connecting them to the editor are still pending.
+
+A release-mode timing sample on a 5,930-byte copied note ran 200 alternating
+inserts and backspaces. Headless input dispatch and CPU frame work took
+13.88 ms median and 14.90 ms at p95. This excludes operating-system event
+delivery, GPU presentation, and display latency. To reproduce, set `HIBI_NOTE`
+and run:
+
+```nu
+devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release -p hibi-native typing_cpu_sample -- --ignored --nocapture
+```
 
 ## Decisions (2026-12-19)
 
 - **Framework:** Rune. **Platform:** macOS first.
-- **Test notes:** your vaults (`~/workflow/thoughts`, `math-3012`), read locally and never committed.
+- **Test notes:** synthetic fixtures and local read-only copies of selected notes.
 - **The initial port changes no UI.** Same layout, colors, fonts, interactions, transitions and easing curves. Parity is the acceptance bar, not "close enough".
 - **Dropped:** Electron, the Playwright suite as a runner, Obsidian plugins/themes, the addon SDK, Mermaid.
 - **Must keep:** KaTeX output and LaTeX macro/package compatibility, Typst, and a CodeMirror-grade editor core.
