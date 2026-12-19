@@ -360,6 +360,33 @@ test('a selected nested list item highlights from its marker without hiding its 
   )
   assert.ok(alpha > 0 && alpha < 0.25, `highlight ${color}`)
   await page.keyboard.press('Escape')
+
+  // The drag image keeps list markers in view and nested lines indented.
+  await hover('parent')
+  const transfer = await page.evaluateHandle(() => new DataTransfer())
+  await handle.dispatchEvent('dragstart', { dataTransfer: transfer })
+  const image = await page.evaluate(() => {
+    const image = [...document.body.children].find(
+      (el) => el.style.top === '-10000px',
+    )
+    const lines = [...image.children]
+    return {
+      gutter: Number.parseFloat(image.style.paddingLeft),
+      lefts: lines.map((line) => Number.parseFloat(line.style.marginLeft)),
+      display: lines.map((line) => line.style.display),
+    }
+  })
+  await handle.dispatchEvent('dragend', { dataTransfer: transfer })
+  assert.ok(image.gutter > 0, JSON.stringify(image))
+  assert.equal(image.lefts.length, 3, JSON.stringify(image))
+  assert.ok(
+    image.lefts[0] < image.lefts[1] && image.lefts[1] < image.lefts[2],
+    JSON.stringify(image),
+  )
+  assert.ok(
+    image.display.every((d) => d === 'list-item'),
+    JSON.stringify(image),
+  )
 })
 
 test('enabling block drag in an open note keeps task checkboxes clickable', {

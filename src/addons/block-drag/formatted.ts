@@ -999,10 +999,17 @@ function dragImage(view: EditorView, block: SyntaxNode) {
   const image = document.createElement('div')
   image.style.cssText = 'position: absolute; top: -10000px; left: 0'
   const to = Math.min(block.to, view.viewport.to)
+  // Lines keep their indents relative to the block's first line, and a list's
+  // markers, drawn outside their lines, keep a gutter inside the image.
+  let base: number | null = null
+  if (block.name === 'ListItem')
+    image.style.paddingLeft = `${1.5 * Number.parseFloat(getComputedStyle(view.contentDOM).fontSize)}px`
   for (let pos = Math.max(block.from, view.viewport.from); pos <= to; ) {
     const line = view.lineBlockAt(pos)
     const element = line.height > 0.5 && lineElement(view, line.from)
     if (element) {
+      const left = element.getBoundingClientRect().left
+      base ??= left
       const clone = element.cloneNode(true) as HTMLElement
       const targets = [clone, ...clone.getElementsByTagName('*')]
       ;[element, ...element.getElementsByTagName('*')].forEach(
@@ -1015,6 +1022,7 @@ function dragImage(view: EditorView, block: SyntaxNode) {
         },
       )
       clone.style.margin = '0'
+      clone.style.marginLeft = `${Math.max(0, left - base)}px`
       clone.style.paddingTop = '0'
       image.append(clone)
     }
