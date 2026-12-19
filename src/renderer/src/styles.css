@@ -2090,7 +2090,7 @@ button.ui-button.blank-tab-action {
 }
 .command-results {
   position: relative;
-  padding: 6px;
+  padding: var(--menu-padding);
   max-height: min(368px, calc(100vh - max(48px, 12vh) - 116px));
   overflow-y: auto;
 }
@@ -2107,7 +2107,7 @@ button.ui-button.blank-tab-action {
 }
 .command-selection {
   position: absolute;
-  inset: 0 6px auto;
+  inset: 0 var(--menu-padding) auto;
   pointer-events: none;
   background: var(--active);
   border-radius: var(--radius-control);

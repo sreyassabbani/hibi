@@ -140,12 +140,7 @@ test('hovered task handles leave checkboxes clickable in plain and nested contai
         doc.replace('- [ ] second', '- [x] second'),
       doc,
     )
-    assert.equal(
-      await page
-        .getByRole('menuitem', { name: 'Move block down', exact: true })
-        .count(),
-      0,
-    )
+    assert.equal(await page.getByRole('menu').count(), 0)
   }
 })
 test('alert and footnote handles sit at zero indent while highlights follow the actual content offset', {
@@ -179,11 +174,11 @@ test('alert and footnote handles sit at zero indent while highlights follow the 
       )
     })
     assert.ok(
-      Math.abs(handle.x + handle.width - columnLeft) <= 1,
+      Math.abs(handle.x + handle.width - (columnLeft - 12)) <= 1,
       JSON.stringify({ name, handle, columnLeft }),
     )
     assert.ok(
-      Math.abs(highlight.x - box.x) <= 1,
+      Math.abs(highlight.x - (box.x - 8)) <= 1,
       JSON.stringify({ name, highlight, box }),
     )
   }
@@ -217,7 +212,7 @@ test('nested heading handles sit at zero indent and follow the rendered text lin
       )
     })
     assert.ok(
-      Math.abs(handle.x + handle.width - columnLeft) <= 1,
+      Math.abs(handle.x + handle.width - (columnLeft - 12)) <= 1,
       JSON.stringify({ name, handle, columnLeft }),
     )
     assert.ok(
@@ -225,7 +220,7 @@ test('nested heading handles sit at zero indent and follow the rendered text lin
       JSON.stringify({ name, handle, box }),
     )
     assert.ok(
-      Math.abs(highlight.x - box.x) <= 1,
+      Math.abs(highlight.x - (box.x - 8)) <= 1,
       JSON.stringify({ name, highlight, box }),
     )
   }
@@ -271,31 +266,30 @@ test('block highlight activates when the menu opens or during drag, and clears o
     'none',
   )
 
-  // Clicking the handle opens the menu and sets data-active="true".
+  // Clicking the handle selects the block without opening a menu or outline.
   const handle = page.locator('.rich-pane:not([inert]) .block-drag-handle')
   await handle.click()
-  await page
-    .getByRole('menuitem', { name: 'Move block up', exact: true })
-    .waitFor()
+  assert.equal(await page.getByRole('menu').count(), 0)
   assert.equal(await highlight.getAttribute('data-active'), 'true')
+  assert.equal(
+    await highlight.evaluate((el) => getComputedStyle(el).boxShadow),
+    'none',
+  )
 
-  // Closing the menu via Escape clears the active highlight.
+  // Pressing Escape clears the active highlight.
   await page.keyboard.press('Escape')
-  await page
-    .getByRole('menuitem', { name: 'Move block up', exact: true })
-    .waitFor({ state: 'hidden' })
-  assert.equal(await highlight.getAttribute('data-active'), 'false')
+  await waitForAsync(
+    page,
+    () =>
+      document
+        .querySelector('.rich-pane:not([inert]) .block-drag-highlight')
+        ?.getAttribute('data-active') === 'false',
+  )
 
-  // Re-opening and clicking outside clears the active highlight too.
+  // Re-selecting and clicking outside clears the active highlight too.
   await handle.click()
-  await page
-    .getByRole('menuitem', { name: 'Move block up', exact: true })
-    .waitFor()
   assert.equal(await highlight.getAttribute('data-active'), 'true')
   await page.mouse.click(5, 5)
-  await page
-    .getByRole('menuitem', { name: 'Move block up', exact: true })
-    .waitFor({ state: 'hidden' })
   await waitForAsync(
     page,
     () =>
@@ -313,6 +307,59 @@ test('block highlight activates when the menu opens or during drag, and clears o
   await handle.dispatchEvent('dragend', { dataTransfer: transfer })
   assert.equal(await highlight.isVisible(), false)
   assert.equal(await highlight.getAttribute('data-active'), 'false')
+})
+
+test('a selected nested list item highlights from its marker without hiding its text', {
+  timeout: 60000,
+}, async () => {
+  const doc = '- parent\n\t- child item\n\t\t- deepest\n'
+  await open('nested-highlight.md', doc, 'child item')
+  const line = await hover('child item')
+  const handle = page.locator('.rich-pane:not([inert]) .block-drag-handle')
+  await handle.click()
+  const highlight = page.locator(
+    '.rich-pane:not([inert]) .block-drag-highlight',
+  )
+  assert.equal(await highlight.getAttribute('data-active'), 'true')
+  const geometry = await line.evaluate((el) => {
+    const range = document.createRange()
+    const text = [...el.childNodes].find((node) =>
+      node.textContent.includes('child'),
+    )
+    range.selectNodeContents(text ?? el)
+    const textLeft = range.getBoundingClientRect().left
+    const highlight = document
+      .querySelector('.rich-pane:not([inert]) .block-drag-highlight')
+      .getBoundingClientRect()
+    const font = Number.parseFloat(
+      getComputedStyle(el.closest('.cm-content')).fontSize,
+    )
+    return { textLeft, highlightLeft: highlight.left, font }
+  })
+  // The marker's gutter is inside the highlight, not cut off at the text.
+  assert.ok(
+    Math.abs(
+      geometry.highlightLeft - (geometry.textLeft - 1.5 * geometry.font),
+    ) <= 1,
+    JSON.stringify(geometry),
+  )
+  // The highlight is drawn over the text, so its fill must let the text through.
+  await page.waitForFunction(() => {
+    const el = document.querySelector(
+      '.rich-pane:not([inert]) .block-drag-highlight',
+    )
+    return el.getAnimations().length === 0
+  })
+  const color = await highlight.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  )
+  const alpha = Number(
+    color.match(/\/\s*([\d.]+)\s*\)$/)?.[1] ??
+      color.match(/rgba\([^)]*,\s*([\d.]+)\)$/)?.[1] ??
+      1,
+  )
+  assert.ok(alpha > 0 && alpha < 0.25, `highlight ${color}`)
+  await page.keyboard.press('Escape')
 })
 
 test('enabling block drag in an open note keeps task checkboxes clickable', {

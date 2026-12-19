@@ -69,7 +69,8 @@
   --space-6: 32px;
   --radius-control: 6px;
   --radius-round: 999px;
-  --radius-popover: var(--radius-control);
+  --menu-padding: var(--space-1);
+  --radius-popover: calc(var(--radius-control) + var(--menu-padding) + 1px);
   --radius-panel: var(--radius-control);
   --radius-pill: var(--radius-control);
   --control-height: 28px;

@@ -63,13 +63,13 @@
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: var(--space-1);
+  padding: var(--menu-padding);
   width: max-content;
   min-width: 180px;
   max-width: calc(100vw - 16px);
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-popover);
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 8px 24px var(--overlay);
@@ -94,11 +94,13 @@
   width: 100%;
   padding: var(--space-1) var(--space-2);
   justify-content: flex-start;
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
-.toolbar-menu .ui-button:focus-visible {
-  background: var(--active);
-  outline-offset: -2px;
+.toolbar-menu .ui-button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+  outline: none;
 }
 @starting-style {
   .toolbar-menu:popover-open {

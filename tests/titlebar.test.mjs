@@ -59,7 +59,24 @@ test('macOS sidebar controls clear the native window buttons at different zoom l
   await toggle.click()
   await page.getByRole('separator', { name: /^resize sidebar$/i }).press('Home')
   await sidebar.getByRole('button', { name: /^sidebar views$/i }).click()
-  await page.getByRole('menu', { name: /^sidebar views$/i }).waitFor()
+  const menu = page.getByRole('menu', { name: /^sidebar views$/i })
+  await menu.waitFor()
+  const radii = await menu.evaluate((el) => {
+    const item = el.querySelector('.ui-menu-item')
+    const ms = getComputedStyle(el)
+    const is = getComputedStyle(item)
+    return {
+      outer: Number.parseFloat(ms.borderTopLeftRadius),
+      border: Number.parseFloat(ms.borderTopWidth),
+      padding: Number.parseFloat(ms.paddingTop),
+      inner: Number.parseFloat(is.borderTopLeftRadius),
+    }
+  })
+  assert.ok(radii.outer > radii.inner, JSON.stringify(radii))
+  assert.ok(
+    Math.abs(radii.outer - radii.border - radii.padding - radii.inner) <= 0.5,
+    JSON.stringify(radii),
+  )
 })
 
 test('titlebar keeps actions minimal, blocks scrolled content, and persists toast settings', async (t) => {

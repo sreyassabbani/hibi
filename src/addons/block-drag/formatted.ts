@@ -22,7 +22,6 @@ import {
   formattedPrefix,
   formattedSyntaxTree,
 } from '../../renderer/src/formatted-contributions.ts'
-import type { MenuApi } from '../api'
 
 /*
  * Block dragging in the CodeMirror formatted view. A handle follows the block
@@ -33,7 +32,6 @@ import type { MenuApi } from '../api'
 
 /** What the formatted handle shares with the addon. */
 export type BlockDragHost = {
-  menus: MenuApi
   /** A formatted view gained focus, so the move commands act on it. */
   focus: (view: EditorView) => void
   /** A formatted view closed. */
@@ -1033,8 +1031,7 @@ class BlockHandle {
   /** The block the handle moves. */
   target: Block | null = null
   dragged: Block | null = null
-  menu: { close: () => void } | undefined
-  menuOpen = false
+  selected = false
   image: HTMLElement | null = null
   frame = 0
   pointer: { x: number; y: number } | null = null
@@ -1055,8 +1052,8 @@ class BlockHandle {
     highlight.hidden = true
     handle.type = 'button'
     handle.className = 'block-drag-handle'
-    handle.setAttribute('aria-label', 'Drag block or open block actions')
-    handle.dataset.tooltip = 'Drag to move · click for block actions'
+    handle.setAttribute('aria-label', 'Drag block')
+    handle.dataset.tooltip = 'Drag to move'
     handle.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>'
     handle.draggable = true
@@ -1074,12 +1071,13 @@ class BlockHandle {
     view.dom.addEventListener('dragover', this.dragover, true)
     view.dom.addEventListener('drop', this.dropped, true)
     view.dom.addEventListener('dragleave', this.dragleave)
-    handle.addEventListener('click', this.open)
+    handle.addEventListener('click', this.select)
+    handle.addEventListener('keydown', this.handleKeydown)
     handle.addEventListener('focus', this.syncHighlight)
     handle.addEventListener('blur', this.handleBlur)
     handle.addEventListener('dragstart', this.dragstart)
     handle.addEventListener('dragend', this.dragend)
-    document.addEventListener('toggle', this.menuToggle, true)
+    document.addEventListener('pointerdown', this.outsidePointer, true)
     if (view.hasFocus) host.focus(view)
   }
 
@@ -1094,6 +1092,7 @@ class BlockHandle {
         }
       this.target = map(this.target)
       this.dragged = map(this.dragged)
+      this.selected = false
       this.indicator.hidden = true
     }
     // The handle follows its block when the text or the layout changes.
@@ -1105,6 +1104,7 @@ class BlockHandle {
   }
 
   hide() {
+    this.selected = false
     this.handle.style.visibility = 'hidden'
     this.handle.style.pointerEvents = 'none'
     this.highlight.hidden = true
@@ -1122,36 +1122,29 @@ class BlockHandle {
     const visible = this.handle.style.visibility !== 'hidden'
     this.highlight.hidden = !visible
     this.highlight.dataset.active =
-      visible && (this.menuOpen || this.dragged !== null) ? 'true' : 'false'
+      visible && (this.selected || this.dragged !== null) ? 'true' : 'false'
   }
 
   readonly handleBlur = () => {
-    if (!this.menuOpen && !this.dragged && !this.view.dom.matches(':hover'))
+    if (!this.selected && !this.dragged && !this.view.dom.matches(':hover'))
       this.hide()
     else this.syncHighlight()
   }
 
-  readonly menuToggle = (event: Event) => {
-    if (!this.menuOpen) return
-    const target = event.target
-    if (
-      !(target instanceof Element) ||
-      !target.matches('.ui-menu[role="menu"]')
-    )
-      return
-    if ((event as ToggleEvent).newState === 'closed') {
-      this.menuOpen = false
-      this.syncHighlight()
-      queueMicrotask(() => {
-        if (
-          !this.menuOpen &&
-          !this.dragged &&
-          document.activeElement !== this.handle &&
-          !this.view.dom.matches(':hover')
-        )
-          this.hide()
-      })
-    }
+  readonly outsidePointer = (event: PointerEvent) => {
+    if (!this.selected || this.handle.contains(event.target as Node)) return
+    this.selected = false
+    if (!this.dragged && !this.view.dom.matches(':hover')) this.hide()
+    else this.syncHighlight()
+  }
+
+  readonly handleKeydown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    this.selected = false
+    this.syncHighlight()
+    this.view.focus()
   }
 
   /** A block in the view's tree now. */
@@ -1180,7 +1173,7 @@ class BlockHandle {
   readonly move = (event: MouseEvent) => {
     if (
       this.dragged ||
-      this.menuOpen ||
+      this.selected ||
       this.wrapper.contains(event.target as Node)
     )
       return
@@ -1197,7 +1190,7 @@ class BlockHandle {
   hover(x: number, y: number) {
     const { view } = this
     const tree = formattedSyntaxTree(view.state)
-    if (!tree || !editable(view) || this.dragged || this.menuOpen) return
+    if (!tree || !editable(view) || this.dragged || this.selected) return
     const text = column(view)
     if (x >= text.left) {
       if (document.activeElement !== this.handle) this.hide()
@@ -1241,16 +1234,32 @@ class BlockHandle {
     const base = view.dom.getBoundingClientRect()
     const text = column(view)
     const left = blockLeft(view, node)
+    const padX = 8
+    const padY = 2
+    const handleGap = 4
+    // A list item's marker sits in the gutter left of its text edge.
+    const marker =
+      node.name === 'ListItem'
+        ? 1.5 * Number.parseFloat(getComputedStyle(view.contentDOM).fontSize)
+        : padX
+    const highlightLeft = Math.max(4, left - base.left - marker)
+    const highlightRight = Math.min(
+      Math.max(highlightLeft, base.width - 4),
+      text.right - base.left + padX,
+    )
     return {
       handle: {
-        left: Math.max(4, text.left - base.left - this.handle.offsetWidth),
+        left: Math.max(
+          4,
+          text.left - base.left - padX - handleGap - this.handle.offsetWidth,
+        ),
         top: box.top - base.top,
       },
       highlight: {
-        left: left - base.left,
-        top: box.top - base.top,
-        width: Math.max(0, text.right - left),
-        height: Math.max(0, box.bottom - box.top),
+        left: highlightLeft,
+        top: box.top - base.top - padY,
+        width: Math.max(0, highlightRight - highlightLeft),
+        height: Math.max(0, box.bottom - box.top + padY * 2),
       },
     }
   }
@@ -1282,7 +1291,7 @@ class BlockHandle {
 
   readonly leave = (event: MouseEvent) => {
     if (
-      this.menuOpen ||
+      this.selected ||
       this.wrapper.contains(event.relatedTarget as Node) ||
       document.activeElement === this.handle
     )
@@ -1290,33 +1299,13 @@ class BlockHandle {
     this.hide()
   }
 
-  readonly open = () => {
+  readonly select = () => {
     const { view } = this
     const node = this.node(this.target)
     if (!editable(view) || !node) return
-    const block = { from: node.from, to: node.to, name: node.name }
-    const step = (direction: -1 | 1) => {
-      const tree = formattedSyntaxTree(view.state)
-      const current = tree && blockNode(tree, block)
-      return current && blockStep(view.state, tree, current, direction)
-    }
-    this.menu?.close()
-    this.menuOpen = true
+    this.selected = true
+    this.handle.focus({ preventScroll: true })
     this.syncHighlight()
-    this.menu = this.host.menus.open({
-      label: 'Block actions',
-      anchor: this.handle,
-      items: ([-1, 1] as const).map((direction) => ({
-        id: direction < 0 ? 'up' : 'down',
-        label: direction < 0 ? 'Move block up' : 'Move block down',
-        disabled: !step(direction),
-        onSelect: () => {
-          this.menuOpen = false
-          this.syncHighlight()
-          moveIn(view, step(direction))
-        },
-      })),
-    })
   }
 
   readonly dragstart = (event: DragEvent) => {
@@ -1332,6 +1321,7 @@ class BlockHandle {
       event.preventDefault()
       return
     }
+    this.selected = false
     this.dragged = { from: node.from, to: node.to, name: node.name }
     this.syncHighlight()
     this.image = dragImage(this.view, node)
@@ -1447,8 +1437,7 @@ class BlockHandle {
 
   destroy() {
     cancelAnimationFrame(this.frame)
-    this.menuOpen = false
-    this.menu?.close()
+    this.selected = false
     this.image?.remove()
     const { view } = this
     view.dom.removeEventListener('mousemove', this.move)
@@ -1457,9 +1446,11 @@ class BlockHandle {
     view.dom.removeEventListener('dragover', this.dragover, true)
     view.dom.removeEventListener('drop', this.dropped, true)
     view.dom.removeEventListener('dragleave', this.dragleave)
+    this.handle.removeEventListener('click', this.select)
+    this.handle.removeEventListener('keydown', this.handleKeydown)
     this.handle.removeEventListener('focus', this.syncHighlight)
     this.handle.removeEventListener('blur', this.handleBlur)
-    document.removeEventListener('toggle', this.menuToggle, true)
+    document.removeEventListener('pointerdown', this.outsidePointer, true)
     this.wrapper.remove()
     this.host.close(view)
   }

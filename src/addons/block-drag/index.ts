@@ -22,7 +22,6 @@ export default defineAddon({
         import('./formatted').then((module) => {
           step = module.formattedStep
           return module.blockDragContribution({
-            menus: context.menus,
             focus(view) {
               formatted = view
             },

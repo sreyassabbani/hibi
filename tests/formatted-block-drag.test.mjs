@@ -208,7 +208,7 @@ after(
 async function handles(targets) {
   const out = []
   for (const target of targets) {
-    await hover(target)
+    await hover(target, -6)
     const measured = await grip().evaluate((handle) => {
       const pane = handle.closest('.rich-pane').getBoundingClientRect()
       const rect = handle.getBoundingClientRect()
@@ -301,8 +301,11 @@ test('the formatted view’s handle keeps the rich view’s colors and its recor
         assert.ok(handle.box[1] > formatted[0].box[1], block)
         assert.deepEqual(handle.box.slice(2), formatted[0].box.slice(2), block)
       } else {
-        // Beside the block's first line, within a pixel of where it was recorded.
-        check(`${block} place`, handle.box, { tolerance: 1 })
+        // Beside the block's first line (shifted padX + handleGap = 12px left
+        // of the recorded column edge), within a pixel horizontally/vertically.
+        check(`${block} place`, [handle.box[0] + 12, ...handle.box.slice(1)], {
+          tolerance: 1,
+        })
       }
       assert.equal(handle.color, rich.color, block)
       assert.equal(handle.background, rich.background, block)
@@ -312,16 +315,20 @@ test('the formatted view’s handle keeps the rich view’s colors and its recor
       check(`${block} drawn`, handle.drawn.shape)
       check(`${block} ${scheme} paint`, handle.drawn.paint)
       if (block !== 'item' && block !== 'nested') {
-        check(`${block} parts`, handle.drawn.boxes, {
-          tolerance: 1,
-        })
+        check(
+          `${block} parts`,
+          handle.drawn.boxes.map(([x, ...rest]) => [x + 12, ...rest]),
+          {
+            tolerance: 1,
+          },
+        )
       }
     }
   }
   await applyPalette('hibi-light')
 })
 
-test('the handle moves blocks with its menu, by dragging and from the keyboard, one undo step each', {
+test('the handle selects and drags blocks, and commands move blocks, one undo step each', {
   timeout: 120000,
 }, async () => {
   // Hidden windows have no focus; the editor's own focus needs emulating.
@@ -331,13 +338,14 @@ test('the handle moves blocks with its menu, by dragging and from the keyboard, 
     await pressShortcut(app, `${mod}+z`)
     await saved(note)
   }
-  const menu = async (line, label, x) => {
-    await hover(line, x)
-    await grip().click()
-    await page.getByRole('menuitem', { name: label, exact: true }).click()
+  const command = async (line, label) => {
+    await page.locator(line).click()
+    await clickMenu(app, 'Command palette')
+    await page.getByRole('combobox', { name: 'Search commands' }).fill(label)
+    await page.getByRole('option', { name: new RegExp(label, 'i') }).click()
   }
   assert.equal(await markdown(), note)
-  await menu('.rich-pane .hibi-lp-h1', 'Move block down')
+  await command('.rich-pane .hibi-lp-h1', 'Move block down')
   await saved(
     note.replace(
       '# hello **world**\n\nsecond paragraph',
@@ -346,7 +354,7 @@ test('the handle moves blocks with its menu, by dragging and from the keyboard, 
   )
   await undo()
   // An item moves within its list; a numbered one keeps the numbers.
-  await menu(
+  await command(
     '.rich-pane .hibi-lp-list-item:has-text("first item")',
     'Move block down',
   )
@@ -357,7 +365,10 @@ test('the handle moves blocks with its menu, by dragging and from the keyboard, 
     ),
   )
   await undo()
-  await menu('.rich-pane .hibi-lp-list-item:has-text("three")', 'Move block up')
+  await command(
+    '.rich-pane .hibi-lp-list-item:has-text("three")',
+    'Move block up',
+  )
   await saved(note.replace('2. two\n3. three', '2. three\n3. two'))
   await undo()
 
@@ -452,17 +463,24 @@ test('the handle moves blocks with its menu, by dragging and from the keyboard, 
   await pressShortcut(app, `${mod}+z`)
   await saved(note)
 
-  // The handle is a labelled button: Enter opens its menu. In the zero-indent
-  // left margin beside a quote, the handle moves the quote.
+  // The handle is a labelled button: Enter toggles its block selection without
+  // opening a menu. In the zero-indent left margin beside a quote, it clears text.
   const quote = await hover('.rich-pane .cm-line:has-text("quoted text")')
   assert.ok((await grip().boundingBox()).x < quote.x - 30)
-  await page
-    .getByRole('button', { name: 'Drag block or open block actions' })
-    .focus()
+  await page.getByRole('button', { name: 'Drag block' }).focus()
   await page.keyboard.press('Enter')
-  const down = page.getByRole('menuitem', { name: 'Move block down' })
-  await down.focus()
-  await page.keyboard.press('Enter')
+  assert.equal(await page.getByRole('menu').count(), 0)
+  assert.equal(
+    await page
+      .locator('.rich-pane .block-drag-highlight')
+      .getAttribute('data-active'),
+    'true',
+  )
+  await page.keyboard.press('Escape')
+  await command(
+    '.rich-pane .cm-line:has-text("quoted text")',
+    'Move block down',
+  )
   await saved(
     note.replace(
       '> quoted text\n\n```js\nconst code = 1\n```',
@@ -519,11 +537,17 @@ test('in a long note the handle follows the block under the pointer and moves it
     Math.abs(handle.y - text.y - text.top) <= 1,
     `${handle.y} ${text.y}`,
   )
-  assert.ok(Math.abs(handle.x + handle.width - text.x) <= 1)
-  await grip().click()
+  assert.ok(Math.abs(handle.x + handle.width - (text.x - 12)) <= 1)
+  const highlight = await page
+    .locator('.rich-pane .block-drag-highlight')
+    .boundingBox()
+  assert.ok(Math.abs(highlight.x - (text.x - 8)) <= 1)
+  await page.locator(line).click()
+  await clickMenu(app, 'Command palette')
   await page
-    .getByRole('menuitem', { name: 'Move block down', exact: true })
-    .click()
+    .getByRole('combobox', { name: 'Search commands' })
+    .fill('Move block down')
+  await page.getByRole('option', { name: /move block down/i }).click()
   await waitForAsync(page, async () =>
     (await window.hibi.getDocument()).markdown.includes(
       'Paragraph 2501 with **bold** text.\n\nParagraph 2500 with',
@@ -571,24 +595,29 @@ test('native tab activates the caret block without hover and tall blocks keep th
     document.activeElement?.classList.contains('block-drag-handle'),
   )
   await page.keyboard.press('Enter')
-  await page
-    .getByRole('menuitem', { name: 'Move block up', exact: true })
-    .waitFor()
+  assert.equal(await page.getByRole('menu').count(), 0)
   assert.equal(
-    await page.evaluate(() => document.activeElement?.textContent),
-    'Move block up',
+    await page
+      .locator('.rich-pane .block-drag-highlight')
+      .getAttribute('data-active'),
+    'true',
   )
-  await page.keyboard.press('Enter')
-  await waitForAsync(page, async () =>
-    (await window.hibi.getDocument()).markdown.startsWith(
-      'keyboard second\n\n# keyboard first',
-    ),
-  )
+  await page.keyboard.press('Escape')
   assert.equal(
     await page.evaluate(() =>
       document.activeElement?.classList.contains('cm-content'),
     ),
     true,
+  )
+  await clickMenu(app, 'Command palette')
+  await page
+    .getByRole('combobox', { name: 'Search commands' })
+    .fill('Move block up')
+  await page.getByRole('option', { name: /move block up/i }).click()
+  await waitForAsync(page, async () =>
+    (await window.hibi.getDocument()).markdown.startsWith(
+      'keyboard second\n\n# keyboard first',
+    ),
   )
   await pressShortcut(app, `${mod}+z`)
   await waitForAsync(page, async () =>

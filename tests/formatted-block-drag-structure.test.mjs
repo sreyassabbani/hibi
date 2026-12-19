@@ -10,7 +10,7 @@ import {
   waitForAsync,
   waitForDocumentEditor,
 } from './electron.mjs'
-import { pressShortcut } from './keyboard.mjs'
+import { clickMenu, pressShortcut } from './keyboard.mjs'
 
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 let app, page, folder
@@ -62,20 +62,19 @@ async function open(name, doc, token) {
     .waitFor({ state: 'attached' })
   await page.locator('.rich-pane .cm-content[aria-readonly="false"]').waitFor()
 }
-async function menu(token) {
-  const line = page.locator('.rich-pane .cm-line', { hasText: token })
-  const box = await line.boundingBox()
-  const top = await line.evaluate(
-    (line) => Number.parseFloat(line.style.paddingTop) || 0,
-  )
-  await page.mouse.move(0, 0)
-  await page.mouse.move(box.x + 80, box.y + top + 14)
-  await page.waitForFunction(() => {
-    const handle = document.querySelector('.rich-pane .block-drag-handle')
-    return handle && getComputedStyle(handle).visibility === 'visible'
-  })
-  await page.locator('.rich-pane .block-drag-handle').click()
-  return page.getByRole('menuitem', { name: 'Move block down', exact: true })
+async function moveDown(token) {
+  await page.evaluate((token) => {
+    const content = document.querySelector('.rich-pane .cm-content')
+    const view = content.cmTile.root.view
+    const anchor = view.state.doc.toString().indexOf(token)
+    view.focus()
+    view.dispatch({ selection: { anchor } })
+  }, token)
+  await clickMenu(app, 'Command palette')
+  await page
+    .getByRole('combobox', { name: 'Search commands' })
+    .fill('Move block down')
+  await page.getByRole('option', { name: /move block down/i }).click()
 }
 const saved = (doc) =>
   waitForAsync(
@@ -90,7 +89,7 @@ test('quoted list moves preserve their following paragraph and do not grow blank
   const doc = '> - alpha item\n> - beta item\n>\n> after paragraph\n'
   await open('quote.md', doc, 'alpha item')
   for (let i = 0; i < 3; i++) {
-    await (await menu('alpha item')).click()
+    await moveDown('alpha item')
     const expected = '> - beta item\n> - alpha item\n>\n> after paragraph\n'
     await waitForAsync(
       page,
@@ -118,8 +117,7 @@ test('a move cannot absorb the paragraph following a quote', {
 }, async () => {
   const doc = '> quoted paragraph\n>\n> # heading\noutside paragraph\n'
   await open('lazy.md', doc, 'quoted paragraph')
-  assert.equal(await (await menu('quoted paragraph')).isEnabled(), false)
-  await page.keyboard.press('Escape')
+  await moveDown('quoted paragraph')
   await saved(doc)
   assert.equal(
     await page
@@ -134,8 +132,7 @@ test('list marker spacing cannot absorb the paragraph following the list', {
 }, async () => {
   const doc = '- narrow item\n-   wide item\n\n  note text\n'
   await open('list-tail.md', doc, 'narrow item')
-  assert.equal(await (await menu('narrow item')).isEnabled(), false)
-  await page.keyboard.press('Escape')
+  await moveDown('narrow item')
   await saved(doc)
 })
 
@@ -144,8 +141,7 @@ test('moving a later paragraph cannot turn earlier paragraphs into math', {
 }, async () => {
   const doc = '$$ a\n\nfirst paragraph\n\nmiddle paragraph\n\nm $$ x\n\nz $$\n'
   await open('math-lookahead.md', doc, 'm $$ x')
-  assert.equal(await (await menu('m $$ x')).isEnabled(), false)
-  await page.keyboard.press('Escape')
+  await moveDown('m $$ x')
   await saved(doc)
 })
 
@@ -154,19 +150,16 @@ test('moving a table delimiter cannot change the lazy list and quote above it', 
 }, async () => {
   const doc = '> a\n2. | b | c |\n>    | --- | - |\n>    # h\n'
   await open('table-lookahead.md', doc, '| --- | - |')
-  assert.equal(await (await menu('| --- | - |')).isEnabled(), false)
-  await page.keyboard.press('Escape')
+  await moveDown('| --- | - |')
   await saved(doc)
 })
 
-test('moving indented code below a list is disabled before source changes', {
+test('moving indented code below a list does not alter the document', {
   timeout: 60000,
 }, async () => {
   const doc = '    indented code\n\n- list item\n\nafter paragraph\n'
   await open('code.md', doc, 'indented code')
-  const down = await menu('indented code')
-  assert.equal(await down.isEnabled(), false)
-  await page.keyboard.press('Escape')
+  await moveDown('indented code')
   await saved(doc)
   assert.equal(
     await page

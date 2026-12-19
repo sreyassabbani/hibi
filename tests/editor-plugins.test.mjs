@@ -87,24 +87,37 @@ test('word counts and block dragging preserve drafts, formatting, undo, and plug
       name,
     )
   }
+  const hoverGutter = async (locator) => {
+    const { x, y } = await locator.evaluate((el) => {
+      const content = el.closest('.cm-content')
+      const columnLeft =
+        content.getBoundingClientRect().left +
+        Number.parseFloat(getComputedStyle(content).paddingLeft)
+      const box = el.getBoundingClientRect()
+      return { x: columnLeft - 30, y: (box.top + box.bottom) / 2 }
+    })
+    await page.mouse.move(0, 0)
+    await page.mouse.move(x, y)
+    await page.waitForFunction(() => {
+      const handle = document.querySelector('.rich-pane .block-drag-handle')
+      return handle && getComputedStyle(handle).visibility === 'visible'
+    })
+  }
   await waitForDocumentEditor(app, page)
   await count('0 words · 0 characters')
   await open('sample.md')
   await count('12 words · 85 characters')
-  await heading.hover()
+  await hoverGutter(heading)
   await grip.click()
-  await page
-    .getByRole('menuitem', { name: 'Move block down', exact: true })
-    .click()
-  assert.match(await read(), /^second paragraph\n\n# hello \*\*world\*\*/)
-  await rich.press(`${mod}+z`)
-  await waitForAsync(
-    page,
-    async (initial) => (await window.hibi.getDocument()).markdown === initial,
-    initial,
+  assert.equal(await page.getByRole('menu').count(), 0)
+  assert.equal(
+    await page
+      .locator('.rich-pane .block-drag-highlight')
+      .getAttribute('data-active'),
+    'true',
   )
 
-  await heading.hover()
+  await hoverGutter(heading)
   const target = page
     .locator('.rich-pane .cm-line')
     .filter({ hasText: 'last paragraph' })
@@ -124,12 +137,20 @@ test('word counts and block dragging preserve drafts, formatting, undo, and plug
     initial,
   )
 
-  await page.locator('.rich-pane .hibi-lp-list-item').first().hover()
-  await grip.click()
-  await page
-    .getByRole('menuitem', { name: 'Move block down', exact: true })
-    .click()
-  assert.match(await read(), /- second item\n- first item/)
+  const firstItem = page.locator('.rich-pane .hibi-lp-list-item').first()
+  const secondItem = page
+    .locator('.rich-pane .hibi-lp-list-item')
+    .filter({ hasText: 'second item' })
+  await hoverGutter(firstItem)
+  const secondBox = await secondItem.boundingBox()
+  await grip.dragTo(secondItem, {
+    targetPosition: { x: 20, y: secondBox.height - 2 },
+  })
+  await waitForAsync(page, async () =>
+    (await window.hibi.getDocument()).markdown.includes(
+      '- second item\n- first item',
+    ),
+  )
   await rich.press(`${mod}+z`)
   await waitForAsync(
     page,
