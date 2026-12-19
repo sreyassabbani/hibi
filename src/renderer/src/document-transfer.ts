@@ -30,10 +30,21 @@ type Source = {
 const sources = new WeakMap<DocumentState, Source>()
 const tabStates = new Map<string, Set<WeakRef<DocumentState>>>()
 
+// React's development build logs each re-render's prop changes by reading
+// every key of the previous props, which still hold the state of a tab that
+// just closed. A throw there aborts the commit and strands the next document,
+// so only that reader gets an empty source; production builds never diff.
+const reactPropDiff = () =>
+  import.meta.env?.DEV === true &&
+  /\badd(?:Object(?:Diff)?|Value)To(?:Properties)\b/.test(
+    new Error().stack ?? '',
+  )
+
 const sourceOf = (document: DocumentState) => {
   const source = sources.get(document)
-  if (!source) throw new StaleDocumentError('This tab is closed.')
-  return source
+  if (source) return source
+  if (reactPropDiff()) return null
+  throw new StaleDocumentError('This tab is closed.')
 }
 
 /** The source of a state whose tab is still open. */
@@ -50,11 +61,13 @@ export function sourceDocument(
     ...metadata,
     get markdown() {
       const source = sourceOf(document)
+      if (!source) return ''
       source.text ??= source.current.materialize()
       return source.text
     },
     get savedMarkdown() {
       const source = sourceOf(document)
+      if (!source) return ''
       source.savedText.value ??= source.saved.materialize()
       return source.savedText.value
     },
