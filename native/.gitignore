@@ -1,0 +1,5 @@
+/target/
+# Local-only overrides (e.g. patching Rune to a checkout for faster spikes).
+/.cargo/config.toml
+# Committed once the local Rune patch is gone; with it, the lock records a path.
+/Cargo.lock

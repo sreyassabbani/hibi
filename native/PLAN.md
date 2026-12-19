@@ -10,6 +10,26 @@ Branch `native-port`, cut from `dev` at `1a937d7f`. Nothing is implemented yet.
 - **Dropped:** Electron, the Playwright suite as a runner, Obsidian plugins/themes, the addon SDK, Mermaid.
 - **Must keep:** KaTeX output and LaTeX macro/package compatibility, Typst, and a CodeMirror-grade editor core.
 
+## Architecture decisions after Phase 0 (2026-12-19)
+
+Sources: `spike/RESULTS.md` and the research reports (`~/workflow/hibi-perf/research/`: `rune.md`, `editor-architecture.md`, `js-embed-typst.md`, `pixel-parity.md`).
+
+1. **Rune is confirmed for the shell.**
+   - Its Electron feature map covers windows, the custom titlebar with traffic lights at (12, 11), native menus, dialogs, the clipboard, drag and drop, updates and bundling.
+   - Layout and line breaking matched Chromium exactly in the spike.
+   - Text uses `FontSmoothing::WindfoilChromium`, which models Skia's text gamma. Two known gaps to close with a fork patch or an upstream issue: gamma for light text on dark backgrounds, and font fallback.
+2. **The editor is a custom viewport, not `rune-edit`'s `TextEdit`.**
+   - It's built on Rune's text layout and inline boxes, with a small Zed-style display map: hide/reveal syntax, inline atoms, block widgets, wrapping.
+   - One immutable rope snapshot is shared by both panes; each pane keeps its own selection, wrapping and geometry.
+   - Every mutation (typing, formatting commands, widget actions, IME commits) goes through one versioned transaction API: one source change, one history entry.
+   - `TextEdit` stays for small fields (find, rename, palette).
+   - Document-backed IME and VoiceOver get prototyped first; they're the riskiest part of the custom viewport.
+3. **Two parsers, each ported with its own fixtures.** Hibi uses Lezer for the formatted view's syntax and boundaries, and a customized Marked lexer for source semantics (outline, word count, references). Both are ported 1:1 to Rust, and their output is checked differentially against the TypeScript originals running in Node.
+4. **Storage:** Hibi's summarized piece-tree contract (UTF-16, normalized and UTF-8 offsets, CRLF seams, BOM, lone surrogates). Benchmark `crop` against Zed's standalone `gpui_sum_tree` as the index.
+5. **KaTeX and code highlighting:** one lazy `rquickjs` (QuickJS-ng) worker running Hibi's exact KaTeX and Lezer bundles. KaTeX output is drawn by a formula-specific native renderer (vertical lists, struts, rules, the KaTeX fonts), not a general CSS engine, and it's gated by a Chromium formula oracle at 0.5 px. Grammars load on demand. `katex-rs` and RaTeX get benchmarked later as JavaScript-free replacements behind the same oracle.
+6. **Typst:** the exact compiler fork Hibi bundles today, with SVG export drawn natively. It runs in a separate helper process that can be killed. Size is watched: today's Typst addon alone is bigger than 30 MB.
+7. **Binary size:** prune Rune's default features to what Hibi uses. The spike's 42 MB stripped binary includes media, PDF preview and spellcheck.
+
 ## Pixel parity: how "not a pixel changes" is enforced
 
 1. **Reference renderer: the Electron app itself.** A dump tool opens each corpus note at fixed sizes (1000×720 and the narrow breakpoints) and themes, and records:
