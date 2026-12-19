@@ -6,7 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics};
-use hibi_workspace::{Changes, Entry, Recents, Watcher, scan, write_atomic};
+use hibi_workspace::{
+    Changes, Entry, Recents, Watcher, scan, write_atomic, write_atomic_if_unchanged,
+};
 use rune::{El, FileDialogOptions, Tx, WakeKey, col, row, text};
 use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle, glyphs};
 
@@ -234,21 +236,27 @@ impl State {
     pub fn save_active(&mut self, tx: &mut Tx) {
         let Some(i) = self.active_note() else { return };
         if matches!(self.notes[i].origin, Origin::File(_)) {
-            self.write_note(i);
+            self.write_note(i, false);
         } else {
             self.save_as(i, tx);
         }
     }
 
     /// Writes a file-backed note and marks it saved. Failures keep the text and say why.
-    fn write_note(&mut self, i: usize) -> bool {
+    fn write_note(&mut self, i: usize, automatic: bool) -> bool {
         let note = &mut self.notes[i];
         let Origin::File(path) = &note.origin else {
             return false;
         };
         let text = note.edit.text.clone();
-        match write_atomic(path, &text) {
-            Ok(()) => {
+        // Only an explicit save after the notice can replace a version we did not write.
+        let expected = match (automatic, note.conflict) {
+            (false, Some(Conflict::Missing)) => None,
+            _ => Some(note.original.as_str()),
+        };
+        let result = write_atomic_if_unchanged(path, &text, expected);
+        match result {
+            Ok(true) => {
                 note.original = text;
                 note.conflict = None;
                 note.edited_at = None;
@@ -256,6 +264,7 @@ impl State {
                 self.error = None;
                 true
             }
+            Ok(false) => self.sync_from_disk(i),
             Err(err) => {
                 note.edited_at = None;
                 note.save_failed = true;
@@ -263,7 +272,7 @@ impl State {
                     "Couldn’t save {}. Your text is still here. {err}",
                     note.title
                 ));
-                false
+                true
             }
         }
     }
@@ -288,11 +297,6 @@ impl State {
         if path.extension().is_none() {
             path.set_extension("md");
         }
-        let text = self.notes[i].edit.text.clone();
-        if let Err(err) = write_atomic(&path, &text) {
-            self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
-            return;
-        }
         let path = path.canonicalize().unwrap_or(path);
         let taken = self
             .notes
@@ -306,6 +310,12 @@ impl State {
             ));
             return;
         }
+        let text = self.notes[i].edit.text.clone();
+        if let Err(err) = write_atomic(&path, &text) {
+            self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
+            return;
+        }
+        let path = path.canonicalize().unwrap_or(path);
         let note = &mut self.notes[i];
         note.title = path
             .file_name()
@@ -363,7 +373,7 @@ impl State {
             }
             let since = *note.edited_at.get_or_insert(now);
             if now - since >= delay {
-                saved |= self.write_note(i);
+                saved |= self.write_note(i, true);
             } else {
                 next = Some(next.map_or(since + delay, |n| n.min(since + delay)));
             }

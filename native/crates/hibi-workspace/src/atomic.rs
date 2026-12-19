@@ -9,6 +9,26 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// are flushed to disk, and then renamed over it. The target keeps its permissions. A failure
 /// leaves the original untouched and removes the temporary file. The parent folder must exist.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    write(path, text, Expect::Any).map(|_| ())
+}
+
+/// Replaces a file only if its bytes still match the saved version, or creates a file that
+/// is expected to be missing. The check runs after staging the bytes, just before the rename.
+pub fn write_atomic_if_unchanged(
+    path: &Path,
+    text: &str,
+    expected: Option<&str>,
+) -> io::Result<bool> {
+    write(path, text, expected.map_or(Expect::Missing, Expect::Text))
+}
+
+enum Expect<'a> {
+    Any,
+    Missing,
+    Text(&'a str),
+}
+
+fn write(path: &Path, text: &str, expected: Expect<'_>) -> io::Result<bool> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     let parent = parent.unwrap_or(Path::new("."));
@@ -22,28 +42,38 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     let mode = fs::metadata(path).ok().map(|m| m.permissions());
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
         file.write_all(text.as_bytes())?;
         if let Some(mode) = mode {
             file.set_permissions(mode)?;
         }
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, path)
+        if !matches!(expected, Expect::Any) {
+            match (expected, fs::read(path)) {
+                (Expect::Text(old), Ok(bytes)) if bytes == old.as_bytes() => {}
+                (Expect::Missing, Err(err)) if err.kind() == io::ErrorKind::NotFound => {}
+                (_, Ok(_)) => return Ok(false),
+                (_, Err(err)) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+                (_, Err(err)) => return Err(err),
+            }
+        }
+        fs::rename(&temporary, path)?;
+        Ok(true)
     })();
-    if let Err(err) = result {
+    if !matches!(&result, Ok(true)) {
         let _ = fs::remove_file(&temporary);
-        return Err(err);
+        return result;
     }
     // Make the rename itself durable. Not every filesystem allows syncing a folder.
     if let Ok(dir) = File::open(parent) {
         let _ = dir.sync_all();
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

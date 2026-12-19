@@ -147,13 +147,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // A `--scene` capture starts from defaults and never reads or writes saved recents or
-    // preferences, so captures are repeatable and leave the person's own setup alone.
-    let capture = std::env::args().any(|arg| arg == "--scene");
-    if capture {
-        state = state.with_prefs(None);
-    } else if let Some(dir) = hibi_workspace::Recents::default_directory() {
-        state.use_recents(hibi_workspace::Recents::new(&dir));
+    // Keep scripted runs and demo scenes independent of the user's settings and workspace.
+    let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
+    if !capture {
+        state = state.with_prefs(prefs::Prefs::default_path());
+        if let Some(dir) = hibi_workspace::Recents::default_directory() {
+            state.use_recents(hibi_workspace::Recents::new(&dir));
+        }
     }
     if path.is_none() && !capture {
         // HIBI_WORKSPACE opens a folder for this run. Otherwise reopen the last one.

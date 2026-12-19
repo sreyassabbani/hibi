@@ -1,6 +1,7 @@
 //! Workspace interactions, driven through `Runtime` over temporary folders.
 
 use super::*;
+use crate::session::Conflict;
 use hibi_workspace::Recents;
 use rune::FileDialogKind;
 use std::path::PathBuf;
@@ -330,6 +331,45 @@ fn saving_after_an_outside_change_replaces_the_file_with_the_buffer() {
     assert_eq!(dir.read("workspace/Alpha.md"), mine);
     assert_eq!(rt.state.notes[0].conflict, None);
     assert!(!rt.state.notes[0].changed());
+}
+
+#[test]
+fn a_loose_file_with_no_watcher_is_checked_before_autosave() {
+    let dir = fixture();
+    let state = State::load(Some(&dir.0.join("workspace/Alpha.md"))).unwrap();
+    let mut rt = runtime(state);
+    rt.update(|s: &mut State, tx| s.focus_active(tx));
+    rt.frame(DT);
+    type_text(&mut rt, "mine ");
+    let mine = rt.state.notes[0].edit.text.clone();
+    dir.file("workspace/Alpha.md", "theirs");
+    for _ in 0..240 {
+        rt.frame(DT);
+    }
+    assert_eq!(dir.read("workspace/Alpha.md"), "theirs");
+    assert_eq!(rt.state.notes[0].edit.text, mine);
+    assert_eq!(rt.state.notes[0].conflict, Some(Conflict::Changed));
+    assert!(rt.find("document-notice").is_some());
+    command(&mut rt, 's');
+    assert_eq!(dir.read("workspace/Alpha.md"), mine);
+}
+
+#[test]
+fn save_as_refuses_a_file_already_open_before_touching_it() {
+    let dir = fixture();
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    command(&mut rt, 'n');
+    type_text(&mut rt, "My draft");
+    command(&mut rt, 's');
+    rt.resolve_file_dialog(Some(dir.0.join("workspace/Alpha.md")))
+        .unwrap();
+    rt.frame(DT);
+    assert_eq!(dir.read("workspace/Alpha.md"), "# Alpha\n");
+    let draft = &rt.state.notes[rt.state.active_note().unwrap()];
+    assert_eq!(draft.edit.text, "My draft");
+    assert!(draft.changed());
+    assert!(rt.state.error.as_deref().unwrap().contains("already open"));
 }
 
 #[test]

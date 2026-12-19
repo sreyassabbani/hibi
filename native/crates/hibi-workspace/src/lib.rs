@@ -7,7 +7,7 @@ mod recents;
 mod scan;
 mod watch;
 
-pub use atomic::write_atomic;
+pub use atomic::{write_atomic, write_atomic_if_unchanged};
 pub use recents::{MAX_SHOWN, Recents};
 pub use scan::{Entry, is_document_name, scan};
 pub use watch::{Changes, Watcher};

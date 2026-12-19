@@ -139,7 +139,7 @@ impl State {
             drag: TabDragState::new(),
             sidebar: true,
             source: false,
-            ui: Ui::load(Prefs::default_path()),
+            ui: Ui::new(Prefs::default()),
             error: None,
             confirm_quit: false,
             workspace: None,
