@@ -2,6 +2,41 @@
 
 Branch `native-port`, cut from `dev` at `1a937d7f`. Nothing is implemented yet.
 
+## Decisions (2026-12-19)
+
+- **Framework:** Rune. **Platform:** macOS first.
+- **Test notes:** your vaults (`~/workflow/thoughts`, `math-3012`), read locally and never committed.
+- **The initial port changes no UI.** Same layout, colors, fonts, interactions, transitions and easing curves. Parity is the acceptance bar, not "close enough".
+- **Dropped:** Electron, the Playwright suite as a runner, Obsidian plugins/themes, the addon SDK, Mermaid.
+- **Must keep:** KaTeX output and LaTeX macro/package compatibility, Typst, and a CodeMirror-grade editor core.
+
+## Pixel parity: how "not a pixel changes" is enforced
+
+1. **Reference renderer: the Electron app itself.** A dump tool opens each corpus note at fixed sizes (1000×720 and the narrow breakpoints) and themes, and records:
+   - every block and inline box;
+   - computed styles (font, size, weight, letter spacing, color, background, radius, border);
+   - caret and selection rectangles;
+   - a screenshot.
+2. **The native app emits the same JSON**, through a Rune `--tree` dump, plus a `--snap` PNG.
+3. **Gates:**
+   - boxes within ±0.5 px;
+   - styles exactly equal;
+   - screenshots under a per-pixel difference threshold (text antialiasing is the one place literal pixels can differ; see the risk below).
+4. **Motion:** port the tokens verbatim (`--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1)`; 120/160/180/240 ms; blink 1 s / 1.6 s; tab open/close; toast 160 ms / 1,200 ms; 240 ms sidebar slide; reduced motion → 0). Rune animates with springs by default, so we add a cubic-bezier timing driver and test it by sampling frames at fixed times against Chromium's sampled values.
+5. **Existing goldens:** the 34 frozen oracles in `tests/fixtures/frozen/` (styles and boxes, light and dark, 1000×606) are already this format.
+
+**Risk:** glyph rasterization. Chromium draws text with Skia on top of CoreText fonts; Rune has its own text stack. Layout and metrics can match exactly with the same fonts and shaping. Antialiased glyph pixels may not. The spike measures this first. If it fails, we make Rune's text rasterizer use CoreText, which is our fork's call.
+
+## Components
+
+- **Editor core (the CodeMirror equivalent).** Hibi's real editor logic is already its own, and the audit shows it's spec'd in depth:
+  - `src/shared` source buffer (B+ tree), sessions and undo tree;
+  - formatted commands; live-preview rules; chunked incremental markdown parsing.
+  CodeMirror supplies the view: viewport virtualization, selection and caret drawing, input/IME, and decorations. Port the logic 1:1 to Rust against the fixture vectors. Rebuild the view on Rune text layout, with viewport-only layout, Hibi's custom caret, and IME through Rune's bridges. The document stays in our own rope, so Rune never sees one huge string.
+- **KaTeX.** To keep output identical, run real KaTeX inside an embedded JS engine (QuickJS via `rquickjs`). Same version, same macros, same LaTeX package support. Translate its HTML+CSS span tree (em offsets and vlists) into Rune elements drawn with the bundled KaTeX fonts. This matches today's output by construction. A pure-Rust port of KaTeX's layout is a later optimization, behind the same oracle.
+- **Typst.** Use the `typst` crate natively, pinned to the version bundled in `@myriaddreamin/typst-ts-node-compiler`, so output is identical. Render with `typst-svg` and draw the SVG with `resvg`/vello. This also drops the Node compiler bridge.
+- **Mermaid:** not ported.
+
 ## Why, in numbers
 
 Electron baseline, measured 2026-12-19 on an M4:
@@ -26,7 +61,7 @@ Electron baseline, measured 2026-12-19 on an M4:
   - Plain `view(&State) -> El` functions, so agents find it easy to write.
   - Reportedly what OpenCode moved to from Electron and SolidJS this week.
 - **GPUI** (Zed's framework, Apache-2.0, on crates.io as 0.2.x). Battle-tested for *code* editing at scale (rope, sum_tree, 60 fps), but it has no rich-text or markdown live-preview story. We'd build inline rendering of headings, links, images and tables on top of a code editor, which is a big custom text-layout job. It's also macOS/Windows/Linux only.
-- **Pick Rune.** Hibi is a rich-text-ish markdown editor, not a code editor, and Rune's editing layer is closer to what Hibi needs. **Biggest risk:** Rune stores each document as one contiguous `String`; rope storage is still a target. Hibi's tests cover 50 MB notes, so large-file editing could be slow until that lands. Mitigations: hold the document in our own rope and feed Rune only the visible paragraphs, or fork Rune.
+- **Pick Rune.** Hibi is a rich-text-ish markdown editor, not a code editor, and Rune's editing layer is closer to what Hibi needs. **Storage:** Rune keeps each text field as one contiguous `String`. We never hand it the whole document: our rope (`hibi-doc`) is the source of truth, and Rune only gets the visible paragraphs. It's an implementation detail we design around, and our pinned fork can change it if needed.
 
 ## Scope
 
@@ -49,6 +84,19 @@ Rust workspace in `native/`:
 - `hibi-bench`: launch-to-editable, RSS and typing latency, reusing Rune's `--trace` and `--script`.
 
 ## Oracle: how we know it's right without the old tests
+
+Full audit: `~/workflow/hibi-perf/test-audit/REPORT.md` (727/727 files).
+
+| Value to the port | Files |
+|---|---|
+| spec-logic | 265 |
+| spec-ui | 166 |
+| perf | 35 |
+| dropped | 198 |
+| Electron-only | 43 |
+| tooling | 20 |
+
+238 files can be mechanically extracted into input→output vectors.
 
 This is what made Bun's 535k-line Zig→Rust port work: 99.8% of its existing suite passed. We keep a behavior oracle even after dropping Playwright.
 
