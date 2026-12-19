@@ -1,0 +1,391 @@
+//! Live preview: Lezer Markdown nodes become Rune text-input decorations.
+//!
+//! Syntax is concealed outside the line or lines that hold the selection, as in Electron Hibi.
+//! The text model never changes, so both views share one buffer and one undo history. Sizes,
+//! weights, colors and margins follow `src/renderer/src/live-preview.css` and the margin rules
+//! in `live-preview.ts`; `native/PLAN.md` lists what a text input cannot express.
+
+mod blocks;
+mod code;
+mod inline;
+#[cfg(test)]
+mod runtime_tests;
+#[cfg(test)]
+mod tests;
+
+use std::ops::Range;
+
+use hibi_lezer_md::Span as Node;
+use hibi_theme::Colors;
+use rune::{Color, El, LineFill, PointerButton, PointerEvent, Span, SpanStyle, Tx, col, el};
+
+use crate::color;
+use crate::session::State;
+
+/// The editor's font size, which every `em` below is relative to.
+pub const EM: f32 = hibi_theme::type_scale::EDITOR;
+/// The editor's line height as a multiple of the font size (`line-height: 1.75`).
+pub const LEADING: f32 = 1.75;
+/// Chromium's `Mark` and `MarkText` colors, which Electron uses for `==highlights==`.
+fn mark_bg() -> Color {
+    Color::srgba_u8(255, 255, 0, 255)
+}
+fn mark_ink() -> Color {
+    Color::srgba_u8(0, 0, 0, 255)
+}
+
+/// What a click on part of the preview does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Flip the `[ ]` or `[x]` marker that starts at this byte.
+    Toggle(usize),
+    /// Open a URL in the browser (with ⌘).
+    Url(String),
+    /// Open a note by wikilink target (with ⌘).
+    Wiki(String),
+}
+
+/// A pressable byte range and what it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub range: Range<usize>,
+    pub action: Action,
+}
+
+/// Vertical space below the line that holds byte `at`, with an optional 1px rule `rule` points
+/// from its top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gap {
+    pub at: usize,
+    pub height: f32,
+    pub rule: Option<f32>,
+}
+
+#[derive(Default)]
+pub struct Preview {
+    pub concealed: Vec<Range<usize>>,
+    pub replacements: Vec<(Range<usize>, String)>,
+    pub styles: Vec<Span>,
+    pub spacing: Vec<SpanStyle>,
+    pub strikes: Vec<(usize, usize, Option<Color>)>,
+    pub fills: Vec<LineFill>,
+    pub gaps: Vec<Gap>,
+    pub hits: Vec<Hit>,
+}
+
+/// The tree behind a flat, preorder node list.
+pub(crate) struct Ctx<'a> {
+    pub src: &'a str,
+    pub nodes: &'a [Node],
+    pub parent: Vec<Option<usize>>,
+    pub kids: Vec<Vec<usize>>,
+    pub sel: Range<usize>,
+    pub theme: &'a Colors,
+    pub out: Preview,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(src: &'a str, nodes: &'a [Node], sel: Range<usize>, theme: &'a Colors) -> Self {
+        let mut parent = vec![None; nodes.len()];
+        let mut kids = vec![Vec::new(); nodes.len()];
+        let mut stack: Vec<usize> = Vec::new();
+        for (i, node) in nodes.iter().enumerate() {
+            while let Some(&top) = stack.last() {
+                if nodes[top].from <= node.from && node.to <= nodes[top].to {
+                    break;
+                }
+                stack.pop();
+            }
+            if let Some(&top) = stack.last() {
+                parent[i] = Some(top);
+                kids[top].push(i);
+            }
+            stack.push(i);
+        }
+        Self {
+            src,
+            nodes,
+            parent,
+            kids,
+            sel,
+            theme,
+            out: Preview::default(),
+        }
+    }
+
+    pub fn kind(&self, i: usize) -> &str {
+        &self.nodes[i].kind
+    }
+
+    pub fn range(&self, i: usize) -> Range<usize> {
+        self.nodes[i].from..self.nodes[i].to
+    }
+
+    pub fn text(&self, i: usize) -> &'a str {
+        &self.src[self.range(i)]
+    }
+
+    pub fn child(&self, i: usize, kind: &str) -> Option<usize> {
+        self.kids[i].iter().copied().find(|&k| self.kind(k) == kind)
+    }
+
+    pub fn ancestor(&self, mut i: usize, f: impl Fn(&str) -> bool) -> Option<usize> {
+        while let Some(p) = self.parent[i] {
+            if f(self.kind(p)) {
+                return Some(p);
+            }
+            i = p;
+        }
+        None
+    }
+
+    /// Whether the selection's lines touch `range`, so its syntax stays visible.
+    pub fn touched(&self, range: &Range<usize>) -> bool {
+        self.sel.start < range.end && self.sel.end >= range.start
+    }
+
+    /// The font size of the text around node `i`.
+    pub fn size(&self, i: usize) -> f32 {
+        let heading = self.ancestor(i, |k| heading_level(k).is_some()).or(Some(i));
+        heading
+            .and_then(|h| heading_level(self.kind(h)))
+            .map_or(EM, heading_size)
+    }
+
+    pub fn conceal(&mut self, range: Range<usize>) {
+        if range.start < range.end {
+            self.out.concealed.push(range);
+        }
+    }
+
+    pub fn replace(&mut self, range: Range<usize>, text: impl Into<String>) {
+        if range.start < range.end {
+            self.out.replacements.push((range, text.into()));
+        }
+    }
+
+    pub fn style(&mut self, span: Span) {
+        self.out.styles.push(span);
+    }
+
+    /// `.hibi-lp-marker`: syntax under the selection is muted, regular and 0.8em.
+    pub fn marker(&mut self, range: Range<usize>, size: f32) {
+        if range.start < range.end {
+            let span = Span::new(range.start, range.end)
+                .weight(400.0)
+                .size(size * 0.8)
+                .color(color(self.theme.muted));
+            self.out.styles.push(span);
+        }
+    }
+
+    /// Hide `range` off the active lines; show it as a muted marker on them.
+    pub fn syntax(&mut self, range: Range<usize>, size: f32, revealed: bool) {
+        if revealed {
+            self.marker(range, size);
+        } else {
+            self.conceal(range);
+        }
+    }
+
+    /// The range extended over the spaces or tabs that follow it on its line.
+    pub fn with_space(&self, range: Range<usize>) -> Range<usize> {
+        let spaces = self.src.as_bytes()[range.end..]
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        range.start..range.end + spaces
+    }
+
+    pub fn line_start(&self, at: usize) -> usize {
+        self.src[..at].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    pub fn line_end(&self, at: usize) -> usize {
+        self.src[at..].find('\n').map_or(self.src.len(), |i| at + i)
+    }
+}
+
+pub fn heading_level(kind: &str) -> Option<usize> {
+    let level = kind
+        .strip_prefix("ATXHeading")
+        .or_else(|| kind.strip_prefix("SetextHeading"))?;
+    level.parse().ok().filter(|n| (1..=6).contains(n))
+}
+
+/// `.hibi-lp-h1` to `.hibi-lp-h6`.
+pub fn heading_size(level: usize) -> f32 {
+    [30.0, 24.0, 20.0, 17.0, 17.0, 17.0][level - 1]
+}
+
+impl Preview {
+    pub fn new(source: &str, nodes: &[Node], selection: Range<usize>, theme: &Colors) -> Self {
+        let mut cx = Ctx::new(source, nodes, selection, theme);
+        for i in 0..nodes.len() {
+            cx.node(i);
+        }
+        cx.gaps();
+        cx.out
+    }
+}
+
+impl Ctx<'_> {
+    fn node(&mut self, i: usize) {
+        match self.kind(i) {
+            kind if heading_level(kind).is_some() => self.heading(i),
+            "HeaderMark" => self.header_mark(i),
+            "Emphasis" | "StrongEmphasis" | "Strikethrough" | "Highlight" => self.emphasis(i),
+            "InlineCode" => self.inline_code(i),
+            "Link" => self.link(i),
+            "Autolink" => self.autolink(i),
+            "URL" => self.bare_url(i),
+            "WikiLink" => self.wiki_link(i),
+            "Escape" => self.escape(i),
+            "ListMark" => self.list_mark(i),
+            "TaskMarker" => self.task(i),
+            "Blockquote" => self.blockquote(i),
+            "FencedCode" | "CodeBlock" => self.code_block(i),
+            "HorizontalRule" => self.rule(i),
+            _ => {}
+        }
+    }
+}
+
+/// The element that fills a gap: nothing, or the 1px rule of a `---`.
+pub fn gap_widget(gap: &Gap, theme: &Colors) -> El {
+    match gap.rule {
+        Some(top) => col()
+            .child(el().h(top))
+            .child(el().w_full().h(1.0).fill(color(theme.border))),
+        None => el(),
+    }
+}
+
+/// A press on the editor, seen without taking it from the text field. A checkbox flips with a
+/// plain click; links and wikilinks open with ⌘, so a plain click still places the caret in them.
+pub fn press(index: usize, button: PointerButton, point: PointerEvent, tx: &mut Tx) {
+    let inside = (0.0..=point.w).contains(&point.x) && (0.0..=point.h).contains(&point.y);
+    if button != PointerButton::Primary || !inside {
+        return;
+    }
+    let command = tx.mods().cmd;
+    tx.text_offset_at(
+        crate::EDITOR,
+        point.window_x,
+        point.window_y,
+        move |s: &mut State, offset, tx| {
+            if let Some(offset) = offset {
+                activate(s, index, offset, command, tx);
+            }
+        },
+    );
+}
+
+/// What a click at byte `offset` of note `index` does, run with ⌘ held or not.
+pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &mut Tx) {
+    let note = &s.notes[index];
+    let theme = &hibi_theme::colorscheme(s.theme)
+        .expect("bundled colorscheme")
+        .colors;
+    let hits = Preview::new(&note.edit.text, &note.nodes, 0..0, theme).hits;
+    let Some(hit) = hits
+        .into_iter()
+        .find(|hit| hit.range.start <= offset && offset <= hit.range.end)
+    else {
+        return;
+    };
+    match hit.action {
+        Action::Toggle(at) if !command => toggle(s, index, at, tx),
+        Action::Url(url) if command => {
+            if let Err(err) = tx.open_url(&url) {
+                s.error = Some(format!("Couldn\u{2019}t open {url}. {err}"));
+            }
+        }
+        Action::Wiki(target) if command => s.open_link(&target, tx),
+        _ => {}
+    }
+}
+
+/// Flip the `[ ]` or `[x]` that starts at `at` as one edit, apart from the typing around it.
+fn toggle(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
+    let note = &mut s.notes[index];
+    let text = &note.edit.text;
+    let Some(marker @ (" " | "x" | "X")) = text.get(at + 1..at + 2) else {
+        return;
+    };
+    if text.get(at..at + 1) != Some("[") || text.get(at + 2..at + 3) != Some("]") {
+        return;
+    }
+    let mut next = text.clone();
+    next.replace_range(at + 1..at + 2, if marker == " " { "x" } else { " " });
+    // A recorded replacement is its own undo step, which `amend_text` would fold into the
+    // step before it. It moves the caret to the end, so put the selection back.
+    let (anchor, focus) = (note.edit.anchor, note.edit.focus);
+    note.edit.replace_text_recorded(next);
+    note.edit.set_selection(anchor, focus);
+    note.reparse(&s.parser);
+    tx.focus(crate::EDITOR, false);
+}
+
+/// A note that uses every construct the preview renders, for the `preview` scenes.
+pub const SHOWCASE: &str = r#"# Live preview
+
+A paragraph with **strong**, *emphasis*, ~~strikethrough~~, ==highlight== and `inline code`. Read the [Hibi guide](https://docs.hibi.garden/) or open [[Reading list]] and [[Reading list|your reading]].
+
+## Lists
+
+- A bullet
+  - A nested bullet
+    - And one deeper
+- Another bullet
+
+1. First step
+1. Second step
+1. Third step
+
+- [ ] An open task
+- [x] A finished task
+
+### Code
+
+```rust
+fn main() {
+    // Say hello
+    let name = "Hibi";
+    println!("Hello, {name}! {}", 42);
+}
+```
+
+#### Quotes and rules
+
+> Writing is a way of paying attention.
+
+> [!tip] Remember
+> Callouts take their color from the type.
+
+---
+
+##### Fifth level
+###### Sixth level
+
+The caret rests on this line, so every marker above stays hidden.
+"#;
+
+/// Load [`SHOWCASE`] as the first sample note with the caret just after `needle`, or on the last
+/// line when `needle` is empty.
+pub fn showcase_at(s: &mut State, needle: &str) {
+    s.samples();
+    let note = &mut s.notes[0];
+    note.edit = rune::TextEdit::new(SHOWCASE);
+    let at = if needle.is_empty() {
+        SHOWCASE.len() - 1
+    } else {
+        SHOWCASE.find(needle).expect("caret target") + needle.len()
+    };
+    note.edit.set_caret(at);
+    note.reparse(&s.parser);
+}
+
+pub fn showcase(s: &mut State) {
+    showcase_at(s, "");
+}

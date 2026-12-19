@@ -207,6 +207,21 @@ impl State {
         self.active = Some(tab);
     }
 
+    /// Open the note a `[[wikilink]]` names: a session note whose title matches, ignoring case,
+    /// an `.md` extension, folders, and a `#heading` or `|alias` suffix.
+    pub fn open_link(&mut self, target: &str, tx: &mut Tx) {
+        fn stem(name: &str) -> String {
+            let name = name.split(['#', '|']).next().unwrap_or("");
+            let name = name.rsplit('/').next().unwrap_or("").trim().to_lowercase();
+            name.strip_suffix(".md").map_or(name.clone(), str::to_owned)
+        }
+        let want = stem(target);
+        if let Some(i) = self.notes.iter().position(|n| stem(&n.title) == want) {
+            self.open_note(i);
+            self.focus_active(tx);
+        }
+    }
+
     pub fn focus_active(&mut self, tx: &mut Tx) {
         self.error = None;
         if let Some(tab) = self.active {
