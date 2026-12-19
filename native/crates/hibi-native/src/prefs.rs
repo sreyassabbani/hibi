@@ -1,13 +1,13 @@
 //! Preferences saved in `~/Library/Application Support/Hibi Native/preferences.json`.
 //!
-//! The file is a JSON object. This module owns the `colorscheme` key and keeps every other key
+//! The file is a JSON object. This module owns colorscheme and autosave settings and keeps other keys
 //! exactly as it found it, so other features can add their own without losing each other's data.
 //! Tests never touch the real file: [`Prefs::default_path`] is `None` under `cfg(test)`, and a
 //! test passes its own temporary path to [`Prefs::load`].
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme, colorscheme_for};
 use serde_json::{Map, Value};
@@ -15,6 +15,25 @@ use serde_json::{Map, Value};
 use crate::DEFAULT_THEME;
 
 const KEY: &str = "colorscheme";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Autosave {
+    pub enabled: bool,
+    pub delay: u64,
+}
+
+impl Autosave {
+    pub const DELAYS: [u64; 5] = [1, 2, 5, 10, 30];
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            delay: 2,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -24,6 +43,7 @@ pub struct Prefs {
     pub mode: Mode,
     pub light: String,
     pub dark: String,
+    pub autosave: Autosave,
 }
 
 fn default_id(appearance: Appearance) -> &'static str {
@@ -41,6 +61,7 @@ impl Default for Prefs {
             mode: Mode::System,
             light: default_id(Appearance::Light).into(),
             dark: default_id(Appearance::Dark).into(),
+            autosave: Autosave::default(),
         }
     }
 }
@@ -55,8 +76,7 @@ impl Prefs {
         if let Some(path) = std::env::var_os("HIBI_PREFS") {
             return Some(path.into());
         }
-        let home = std::env::var_os("HOME")?;
-        Some(Path::new(&home).join("Library/Application Support/Hibi Native/preferences.json"))
+        hibi_workspace::Recents::default_directory().map(|dir| dir.join("preferences.json"))
     }
 
     /// Reads the file at `path`. A missing, unreadable or malformed file gives the defaults, and a
@@ -69,14 +89,30 @@ impl Prefs {
         let Some(path) = &prefs.path else {
             return prefs;
         };
-        let Ok(text) = fs::read_to_string(path) else {
-            return prefs;
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) => {
+                prefs.autosave.enabled = err.kind() == io::ErrorKind::NotFound
+                    && !path.with_extension("json.bad").exists();
+                return prefs;
+            }
         };
         match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(root)) => prefs.root = root,
             _ => {
                 let _ = fs::rename(path, path.with_extension("json.bad"));
+                prefs.autosave.enabled = false;
                 return prefs;
+            }
+        }
+        if let Some(autosave) = prefs.root.get("autosave") {
+            prefs.autosave.enabled = autosave.get("enabled").and_then(Value::as_bool) == Some(true);
+            if let Some(delay) = autosave
+                .get("delay")
+                .and_then(Value::as_u64)
+                .filter(|delay| Autosave::DELAYS.contains(delay))
+            {
+                prefs.autosave.delay = delay;
             }
         }
         if let Some(Value::Object(table)) = prefs.root.get(KEY) {
@@ -112,14 +148,20 @@ impl Prefs {
         table.insert("mode".into(), self.mode.id().into());
         table.insert("light".into(), self.light.clone().into());
         table.insert("dark".into(), self.dark.clone().into());
+        let mut autosave = root
+            .get("autosave")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        autosave.insert("enabled".into(), self.autosave.enabled.into());
+        autosave.insert("delay".into(), self.autosave.delay.into());
+        root.insert("autosave".into(), Value::Object(autosave));
         let mut text = serde_json::to_string_pretty(&Value::Object(root))?;
         text.push('\n');
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let temporary = path.with_extension("json.tmp");
-        fs::write(&temporary, text)?;
-        fs::rename(&temporary, path)
+        hibi_workspace::write_atomic(path, &text)
     }
 
     /// The colorscheme chosen for `appearance`, or the default when the saved id is unknown.
@@ -215,8 +257,10 @@ mod tests {
         fs::write(&path, "{ not json").unwrap();
         let prefs = Prefs::load(Some(path.clone()));
         assert_eq!(prefs.mode, Mode::System);
+        assert!(!prefs.autosave.enabled);
         assert!(path.with_extension("json.bad").exists());
         assert!(!path.exists());
+        assert!(!Prefs::load(Some(path.clone())).autosave.enabled);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 }

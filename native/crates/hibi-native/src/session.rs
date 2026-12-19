@@ -11,7 +11,7 @@ use crate::EDITOR;
 use crate::palette::Palette;
 use crate::prefs::Prefs;
 use crate::settings::Ui;
-use crate::workspace::{Autosave, Workspace};
+use crate::workspace::Workspace;
 
 pub const DEMO: &str = "# Field notes\n\n## A quieter desk\n\nKeep ideas close to where you find them. Start a paragraph, mark something **important**, or leave yourself a *small reminder*.\n\n## Next steps\n\n- Read the [Hibi guide](https://docs.hibi.garden/)\n- Try an inline command such as `git status`\n- Add a sentence to [[Reading list]]\n\n> Writing is a way of paying attention.\n";
 pub const READING: &str = "# Reading list\n\n- The Shape of Design\n- A Pattern Language\n- The Practice of Everyday Life\n";
@@ -123,7 +123,6 @@ pub struct State {
     /// Where recent workspaces are kept. Unset in tests unless they inject a temporary folder.
     pub recents: Option<Recents>,
     pub recent: Vec<PathBuf>,
-    pub autosave: Autosave,
     pub waker: Option<Waker>,
     pub palette: Palette,
 }
@@ -145,7 +144,6 @@ impl State {
             workspace: None,
             recents: None,
             recent: Vec::new(),
-            autosave: Autosave::default(),
             waker: None,
             palette: Palette::default(),
         };

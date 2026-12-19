@@ -12,10 +12,10 @@ use hibi_theme::{Appearance, Colors, Colorscheme, Mode, colorscheme_groups, metr
 use rune::{ColorScheme, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::shell::{Sidebar, SidebarRow};
 use rune_kit::{
-    Kit, SegmentedControl, Select, SelectAppearance, SelectOption, SelectState, glyphs,
+    Kit, SegmentedControl, Select, SelectAppearance, SelectOption, SelectState, Switch, glyphs,
 };
 
-use crate::prefs::Prefs;
+use crate::prefs::{Autosave, Prefs};
 use crate::session::State;
 use crate::status::Counter;
 use crate::{SANS, color};
@@ -34,26 +34,30 @@ static PALETTE: Icon = Icon {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Appearance,
+    Editor,
 }
 
 impl Section {
-    pub const ALL: [Self; 1] = [Self::Appearance];
+    pub const ALL: [Self; 2] = [Self::Appearance, Self::Editor];
 
     fn label(self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
+            Self::Editor => "Editor",
         }
     }
 
     fn key(self) -> &'static str {
         match self {
             Self::Appearance => "settings-appearance",
+            Self::Editor => "settings-editor",
         }
     }
 
     fn icon(self) -> &'static Icon {
         match self {
             Self::Appearance => &PALETTE,
+            Self::Editor => &glyphs::FILE_TEXT,
         }
     }
 }
@@ -67,6 +71,8 @@ pub struct Ui {
     pub section: Section,
     pub light_select: SelectState,
     pub dark_select: SelectState,
+    autosave_select: SelectState,
+    autosave_error: Option<String>,
     pub license: bool,
     /// The window appearance last handed to the platform, so it is only set when it changes.
     synced: Option<ColorScheme>,
@@ -86,6 +92,8 @@ impl Ui {
             section: Section::Appearance,
             light_select: SelectState::new(),
             dark_select: SelectState::new(),
+            autosave_select: SelectState::new(),
+            autosave_error: None,
             license: false,
             synced: None,
             counter: RefCell::new(Counter::default()),
@@ -230,6 +238,11 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
             .w_full()
             .child(heading("Appearance"))
             .child(appearance(s, scheme, k, overlays)),
+        Section::Editor => col()
+            .key("settings-page")
+            .w_full()
+            .child(heading("Saving"))
+            .child(saving(s, theme, k, overlays)),
     };
     col()
         .key("settings-content")
@@ -252,6 +265,100 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
         )
 }
 
+fn set_autosave(s: &mut State, autosave: Autosave) {
+    let mut prefs = s.ui.prefs.clone();
+    prefs.autosave = autosave;
+    match prefs.save() {
+        Ok(()) => {
+            s.ui.prefs = prefs;
+            s.ui.autosave_error = None;
+        }
+        Err(err) => {
+            s.ui.autosave_error = Some(format!("Couldn’t change autosave settings. {err}"));
+        }
+    }
+}
+
+fn saving(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let autosave = s.ui.prefs.autosave;
+    let toggle = Switch::new(autosave.enabled)
+        .label("Autosave")
+        .hide_label()
+        .on_toggle(|s: &mut State| {
+            let current = s.ui.prefs.autosave;
+            set_autosave(
+                s,
+                Autosave {
+                    enabled: !current.enabled,
+                    ..current
+                },
+            );
+        })
+        .build(k)
+        .key("autosave-enabled");
+    let delay = Select::options(
+        "autosave-delay",
+        Autosave::DELAYS.map(|seconds| {
+            let suffix = if seconds == 1 { "second" } else { "seconds" };
+            SelectOption::new(seconds.to_string(), format!("{seconds} {suffix}"))
+        }),
+    )
+    .label("Save after")
+    .current(Some(&autosave.delay.to_string()))
+    .disabled(!autosave.enabled)
+    .appearance(SelectAppearance::Field)
+    .width(144.0)
+    .open_state(&s.ui.autosave_select, |s: &mut State| {
+        &mut s.ui.autosave_select
+    })
+    .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+        if let Ok(delay) = id.parse()
+            && Autosave::DELAYS.contains(&delay)
+        {
+            set_autosave(
+                s,
+                Autosave {
+                    delay,
+                    ..s.ui.prefs.autosave
+                },
+            );
+        }
+    })
+    .build(k, overlays);
+    let mut group = col()
+        .key("saving-group")
+        .w_full()
+        .px(metrics::SPACE_4)
+        .fill(color(theme.surface))
+        .border(1.0, color(theme.border))
+        .radius(metrics::RADIUS_CONTROL)
+        .child(setting(
+            theme,
+            "autosave-row",
+            "Autosave",
+            "Save new drafts once before using autosave.".into(),
+            toggle,
+        ))
+        .child(divider(theme, "saving-divider".into()))
+        .child(setting(
+            theme,
+            "save-after-row",
+            "Save after",
+            String::new(),
+            delay,
+        ));
+    if let Some(error) = &s.ui.autosave_error {
+        group = group.child(
+            text(error)
+                .key("autosave-error")
+                .role("status")
+                .color(color(theme.status_danger))
+                .wrap(),
+        );
+    }
+    group
+}
+
 /// A row of the grouped card: label and description on the left, the control on the right.
 fn setting(theme: &Colors, key: &str, label: &str, description: String, control: El) -> El {
     row()
@@ -271,12 +378,12 @@ fn setting(theme: &Colors, key: &str, label: &str, description: String, control:
                         .font(TextStyle::new(type_scale::UI, 500.0).family(SANS).lh(18.0))
                         .color(color(theme.ink)),
                 )
-                .child(
+                .children((!description.is_empty()).then(|| {
                     text(description)
                         .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
                         .color(color(theme.muted))
-                        .wrap(),
-                ),
+                        .wrap()
+                })),
         )
         .child(control)
 }

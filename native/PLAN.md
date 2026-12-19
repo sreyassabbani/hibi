@@ -10,16 +10,19 @@ From `native/` in this checkout, run:
 devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo run --release -p hibi-native
 ```
 
-The prototype starts empty in Catppuccin Frappé. Use ⌘O to open local Markdown or
-text files, ⌘N to start a note, or **Try sample notes** to load the built-in
-Field notes and Reading list. Set `HIBI_NOTE` to start with one UTF-8 file and
-`HIBI_THEME` to override the bundled theme by ID.
+The app follows the system appearance, using Catppuccin Frappé in dark mode.
+Use **Open folder** for a workspace, ⌘O for loose Markdown or text files, and
+⌘N to start a note. **Try sample notes** loads the built-in Field notes and
+Reading list. Set `HIBI_NOTE` to start with one UTF-8 file, `HIBI_WORKSPACE` to
+open a folder at startup, or `HIBI_THEME` to override the bundled theme by ID.
 
-The sidebar lists notes opened in this session. ⌘T adds a blank tab, ⌘⌥← and
-⌘⌥→ switch tabs, ⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a
-closed note restores its edits and undo history. Files are read once. There is
-no workspace scan, external change detection or save path yet. Quitting with
-edits asks for confirmation, including edits in closed tabs.
+The sidebar shows the workspace tree or the session's notes. ⌘P opens Quick
+Open and ⌘K opens the command palette. ⌘T adds a blank tab, ⌘⌥← and ⌘⌥→
+switch tabs, ⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a closed
+note restores its edits and undo history. ⌘S saves a note. Autosave checks the
+file against the last saved copy before writing, and can be configured in
+**Settings → Editor**. Quitting with edits asks for confirmation, including
+edits in closed tabs.
 
 The source and live-preview modes share a Rune text model and its undo history.
 The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian
@@ -197,7 +200,7 @@ What's dropped, per your call: Electron, the Playwright test suite, Obsidian plu
 | Tier | Features |
 |---|---|
 | **P0 (the spike + first usable build)** | Open a workspace folder; file tree; tabs; markdown live preview (headings, emphasis, lists and tasks, links, `[[wikilinks]]`, inline code, fenced code with highlighting, blockquotes, hr); edit, save and autosave; undo/redo; quick open (fuzzy); appearance (light/dark, catppuccin palettes) |
-| **P1** | Workspace search, backlinks, outline, find/replace, tables, images, math (KaTeX → native math rendering), Mermaid (`rune-kit`), front matter, tags, word count, block drag, the hotkeys config, recent workspaces |
+| **P1** | Workspace search, backlinks, outline, find/replace, tables, images, math (KaTeX → native math rendering), front matter, tags, word count, block drag, the hotkeys config, recent workspaces |
 | **P2** | Typst (the `typst` crate natively, no Node bridge, a clear win), PDF/HTML export, the other markup flavors (org, rst, asciidoc…), vim mode, the slash menu, a plugin system rethought (WASM or Rust), Windows/Linux |
 
 ## Architecture
@@ -228,23 +231,20 @@ Full audit: `~/workflow/hibi-perf/test-audit/REPORT.md` (727/727 files).
 This is what made Bun's 535k-line Zig→Rust port work: 99.8% of its existing suite passed. We keep a behavior oracle even after dropping Playwright.
 
 1. **Logic test vectors.** Extract inputs and expected outputs from the pure-TS unit tests (parser, source model, word count, fuzzy match, outline, references) into JSON fixtures. The Rust crates must reproduce them.
-2. **Golden corpus.** Your real vaults (`~/workflow/thoughts`, `math-3012`) plus the test fixtures. Parse, render the outline and round-trip every file, then compare against the Electron app's output, which we dump once as JSON.
+2. **Golden corpus.** Use synthetic fixtures and explicitly approved copies of notes. Parse, render the outline and round-trip the copies, then compare against Electron's JSON output.
 3. **Visual diffs.** Rune `--snap` PNGs of key screens against Electron screenshots of the same notes. We look at differences rather than requiring pixel-equality.
 4. **Scripted interaction.** Rune `--script` scenarios (type, select, undo, switch tabs, close tabs: the bugs we fixed tonight become scenarios).
 
 ## Agent setup
 
-- **Phase 0 (me, about 1–2 h): spike and go/no-go.** Rune hello-world, then open `College · 3.md` in `rune-edit` with headings, lists, wikilink pills and code. Measure launch, RSS and typing latency.
-  - **Gate:** launch ≤ 250 ms, RSS ≤ 100 MB, and typing that feels instant on a real note. If it fails, stop and report.
-- **Phase 1 (parallel subagents, each in its own git worktree):**
-  1. `hibi-doc` with the fixture vectors;
-  2. `hibi-workspace` with the index, search and watcher;
-  3. the fixture extractor plus the Electron golden dump;
-  4. `hibi-render` live-preview rules.
-  - Each agent owns one crate, checks itself against its fixtures, and returns a short report. I integrate and review.
-- **Phase 2 (UI):** app shell, tabs, sidebar and quick open, built from Electron screenshots; the P0 features end to end.
-- **Phase 3 (parity sweep):** P1 features, one agent each, gated on corpus and visual diffs; benchmarks after every merge.
-- Every phase ends with the numbers table above re-measured, plus a short report to you.
+- Give each worktree a complete user interaction and name the Electron behavior
+  it should match. A typical brief covers the entry point, the action and what
+  the user should see afterward, including failure and undo where applicable.
+- Keep shared app changes small. Integrate command and state changes together
+  and rerun the interaction tests on the merged checkout.
+- Follow [the native verification instructions](AGENTS.md). Review captured
+  interaction states and use the live app for checks that depend on macOS.
+  Report which checks ran and which still need a live pass.
 
 ## Risks
 

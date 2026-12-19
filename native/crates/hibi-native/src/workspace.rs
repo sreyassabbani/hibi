@@ -18,21 +18,6 @@ use crate::{UI, color};
 const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
 const TREE: &str = "workspace-tree";
 
-/// Electron's defaults: autosave is on and waits two seconds after the last edit.
-pub struct Autosave {
-    pub enabled: bool,
-    pub delay: f64,
-}
-
-impl Default for Autosave {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            delay: 2.0,
-        }
-    }
-}
-
 /// The folder whose notes the sidebar lists.
 pub struct Workspace {
     pub root: PathBuf,
@@ -334,8 +319,9 @@ impl State {
         let note = &mut self.notes[i];
         note.edited_at = Some(tx.clock());
         note.save_failed = false;
-        if self.autosave.enabled && matches!(note.origin, Origin::File(_)) {
-            tx.wake_at_key(AUTOSAVE_WAKE, tx.clock() + self.autosave.delay);
+        let autosave = self.ui.prefs.autosave;
+        if autosave.enabled && matches!(note.origin, Origin::File(_)) {
+            tx.wake_at_key(AUTOSAVE_WAKE, tx.clock() + autosave.delay as f64);
         }
     }
 
@@ -352,11 +338,12 @@ impl State {
     }
 
     fn autosave_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if !self.autosave.enabled {
+        let autosave = self.ui.prefs.autosave;
+        if !autosave.enabled {
             tx.cancel_wake(AUTOSAVE_WAKE);
             return false;
         }
-        let delay = self.autosave.delay;
+        let delay = autosave.delay as f64;
         let mut next: Option<f64> = None;
         let mut saved = false;
         for i in 0..self.notes.len() {

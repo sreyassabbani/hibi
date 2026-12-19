@@ -57,7 +57,7 @@ fn fixture() -> Dir {
 fn open(dir: &Dir, autosave: bool) -> Runtime<State> {
     let mut state = State::load(None).unwrap();
     state.use_recents(Recents::new(&dir.support()));
-    state.autosave.enabled = autosave;
+    state.ui.prefs.autosave.enabled = autosave;
     state.open_workspace(&dir.0.join("workspace")).unwrap();
     runtime(state)
 }
@@ -268,6 +268,43 @@ fn autosave_can_be_off_and_unsaved_edits_still_block_quitting() {
     rt.click("cancel-quit");
     command(&mut rt, 's');
     assert_eq!(rt.request_close(), CloseResponse::Close);
+}
+
+#[test]
+fn editor_settings_control_autosave_and_persist() {
+    let dir = fixture();
+    let path = dir.support().join("preferences.json");
+    let state = State::load(Some(&dir.0.join("workspace/Alpha.md")))
+        .unwrap()
+        .with_prefs(Some(path.clone()));
+    let mut rt = runtime(state);
+    command(&mut rt, ',');
+    rt.click("settings-editor");
+    rt.click("autosave-delay-trigger");
+    rt.frame(DT);
+    rt.click("autosave-delay-option-5");
+    rt.frame(DT);
+    assert_eq!(rt.state.ui.prefs.autosave.delay, 5);
+
+    rt.click("settings-back");
+    type_text(&mut rt, "mine ");
+    let edited = rt.state.notes[0].edit.text.clone();
+    for _ in 0..180 {
+        rt.frame(DT);
+    }
+    assert_eq!(dir.read("workspace/Alpha.md"), "# Alpha\n");
+    command(&mut rt, ',');
+    rt.click("autosave-enabled");
+    rt.click("settings-back");
+    for _ in 0..300 {
+        rt.frame(DT);
+    }
+    assert_eq!(dir.read("workspace/Alpha.md"), "# Alpha\n");
+    let prefs = crate::prefs::Prefs::load(Some(path));
+    assert_eq!(prefs.autosave.delay, 5);
+    assert!(!prefs.autosave.enabled);
+    command(&mut rt, 's');
+    assert_eq!(dir.read("workspace/Alpha.md"), edited);
 }
 
 #[test]

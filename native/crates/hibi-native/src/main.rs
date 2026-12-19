@@ -220,6 +220,10 @@ fn app(state: State) -> App<State> {
             }),
             ("settings-light", |s| settings_scene(s, Mode::Light)),
             ("settings-dark", |s| settings_scene(s, Mode::Dark)),
+            ("settings-saving", |s| {
+                settings_scene(s, Mode::Dark);
+                s.ui.section = settings::Section::Editor;
+            }),
             ("preview", preview::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),
