@@ -2,8 +2,8 @@
 // (src/shared/color-palettes.ts, resolved by defineColorscheme), licenses included.
 // Usage (repo root): node native/tools/gen/theme.mjs
 import { writeFileSync } from 'node:fs'
-import { COLOR_TOKENS } from '../../../src/shared/colorschemes.ts'
 import { bundledColorschemes } from '../../../src/shared/color-palettes.ts'
+import { COLOR_TOKENS } from '../../../src/shared/colorschemes.ts'
 
 const rustStr = (s) => JSON.stringify(s) // JSON escapes are valid Rust string escapes here
 const hex = (h) => {
@@ -23,9 +23,15 @@ for (const s of bundledColorschemes) {
   out += `        author: ${rustStr(s.author)},\n        group: ${s.group ? `Some(${rustStr(s.group)})` : 'None'},\n`
   out += `        license: License { name: ${rustStr(s.license.name)}, text: ${rustStr(s.license.text)}, source: ${s.license.source ? `Some(${rustStr(s.license.source)})` : 'None'} },\n`
   out += `        colors: Colors {\n`
-  for (const t of COLOR_TOKENS) out += `            ${field(t)}: ${hex(s.colors[t])},\n`
+  for (const t of COLOR_TOKENS)
+    out += `            ${field(t)}: ${hex(s.colors[t])},\n`
   out += `        },\n    },\n`
 }
 out += `];\n`
-writeFileSync(new URL('../../crates/hibi-theme/src/palettes.rs', import.meta.url), out)
-console.log(`wrote ${bundledColorschemes.length} colorschemes, ${COLOR_TOKENS.length} tokens each`)
+writeFileSync(
+  new URL('../../crates/hibi-theme/src/palettes.rs', import.meta.url),
+  out,
+)
+console.log(
+  `wrote ${bundledColorschemes.length} colorschemes, ${COLOR_TOKENS.length} tokens each`,
+)

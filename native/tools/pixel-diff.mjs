@@ -6,7 +6,9 @@ import sharp from 'sharp'
 
 const [reference, candidate, heatmap] = process.argv.slice(2)
 if (!reference || !candidate) {
-  console.error('usage: pixel-diff.mjs reference.png candidate.png [heatmap.png]')
+  console.error(
+    'usage: pixel-diff.mjs reference.png candidate.png [heatmap.png]',
+  )
   process.exit(2)
 }
 const load = (path) =>
@@ -48,4 +50,6 @@ console.log(
   }),
 )
 if (heatmap)
-  await sharp(out, { raw: { width, height, channels: 3 } }).png().toFile(heatmap)
+  await sharp(out, { raw: { width, height, channels: 3 } })
+    .png()
+    .toFile(heatmap)
