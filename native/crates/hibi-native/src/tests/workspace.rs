@@ -547,5 +547,50 @@ fn quick_open_finds_workspace_files_that_are_not_open_yet() {
     rt.frame(DT);
     let i = rt.state.active_note().expect("Gamma opens in a tab");
     assert_eq!(rt.state.notes[i].edit.text, "gamma");
-    assert!(rt.state.workspace_files().iter().all(|f| !f.contains(".git")));
+    assert!(
+        rt.state
+            .workspace_files()
+            .iter()
+            .all(|f| !f.contains(".git"))
+    );
+}
+
+#[test]
+fn wikilinks_open_workspace_notes_by_name_or_folder_path() {
+    let dir = fixture();
+    dir.file("workspace/archive/Beta.md", "# Old beta\n");
+    dir.file("workspace/deeper/still/Beta.md", "# Deep beta\n");
+    let mut rt = open(&dir, false);
+    let active = |rt: &Runtime<State>| {
+        rt.state.notes[rt.state.active_note().unwrap()]
+            .edit
+            .text
+            .clone()
+    };
+    // Several folders hold Beta.md: the shortest path wins, and a #heading or |alias is ignored.
+    rt.update(|s: &mut State, tx| s.open_link("Beta#Intro|the beta", tx));
+    rt.frame(DT);
+    assert!(rt.state.active_note().is_some());
+    assert_eq!(
+        active(&rt),
+        "# Beta\n",
+        "notes/Beta.md and archive/Beta.md tie on depth; the shorter path wins"
+    );
+    rt.update(|s: &mut State, tx| s.open_link("deeper/still/Beta", tx));
+    rt.frame(DT);
+    assert_eq!(active(&rt), "# Deep beta\n");
+    rt.update(|s: &mut State, tx| s.open_link("Gamma", tx));
+    rt.frame(DT);
+    assert_eq!(
+        active(&rt),
+        "# Deep beta\n",
+        "only .md is implied; a missing note opens nothing"
+    );
+    rt.update(|s: &mut State, tx| s.open_link("gamma.txt", tx));
+    rt.frame(DT);
+    assert_eq!(
+        active(&rt),
+        "gamma",
+        "an explicit extension opens that file"
+    );
 }

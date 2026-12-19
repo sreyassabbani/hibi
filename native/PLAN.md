@@ -23,9 +23,20 @@ edits asks for confirmation, including edits in closed tabs.
 
 The source and live-preview modes share a Rune text model and its undo history.
 The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian
-extensions and conceals supported markers outside the active line. For now it
-covers headings, emphasis, inline code, inline links, wikilinks, and unordered
-list markers. The shell uses Rune Kit's tab strip and sidebar with Hibi's theme tokens.
+extensions and conceals supported markers outside the active line. It renders
+headings H1 to H6, emphasis, strong, strikethrough, `==highlight==`, inline
+code, links, wikilinks, bullet, numbered and task lists, quotes and callouts,
+horizontal rules, and fenced code with token colors from the theme. Block
+margins follow Electron's collapsed margins: blank lines between blocks fold
+into gaps. A plain click flips a task checkbox as one undo step; ⌘-click opens a
+link or a wikilink. Tables, images, HTML, footnotes and frontmatter show as
+source. What a Rune text input can't express, and so differs from Electron:
+list and quote text can't hang in an indent, so bullets are inline and nesting
+follows the source's spaces; a code block's padding is drawn outside its text
+(the box hangs 16px past the column); heading line boxes use 1.75, not 1.3
+(gaps are trimmed so the text sits where Electron puts it); a quote draws one
+bar however deep it nests; code blocks don't scroll sideways.
+The shell uses Rune Kit's tab strip and sidebar with Hibi's theme tokens.
 The Electron reference capture covers light and dark with a formatted note,
 workspace tree, and three tabs. The native prototype still differs in the
 formatting toolbar, file tree, block widgets, and transitions.

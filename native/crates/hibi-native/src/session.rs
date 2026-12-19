@@ -249,6 +249,42 @@ impl State {
         self
     }
 
+    /// Open the note a `[[wikilink]]` names. The workspace comes first: the name matches a file
+    /// ignoring case and an implied `.md`; a folder path must match the end of the file's path;
+    /// otherwise the shortest path wins, as in Obsidian. Then session notes outside the workspace
+    /// by title. A `#heading` or `|alias` suffix is ignored. A missing note opens nothing.
+    pub fn open_link(&mut self, target: &str, tx: &mut Tx) {
+        let link = target
+            .split(['#', '|'])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let link = link.strip_suffix(".md").unwrap_or(&link).to_owned();
+        let name = |path: &str| {
+            let path = path.to_lowercase();
+            path.strip_suffix(".md").unwrap_or(&path).to_owned()
+        };
+        let file = self
+            .workspace_files()
+            .into_iter()
+            .filter(|rel| {
+                let rel = name(rel);
+                rel == link || rel.ends_with(&format!("/{link}"))
+            })
+            .min_by_key(|rel| (rel.matches('/').count(), rel.len()));
+        if let Some(rel) = file {
+            self.open_workspace_file(&rel, tx);
+        } else if let Some(i) = {
+            // Session notes have no folders, so only the link's last component can match.
+            let leaf = link.rsplit('/').next().unwrap_or(&link);
+            self.notes.iter().position(|n| name(&n.title) == leaf)
+        } {
+            self.open_note(i);
+            self.focus_active(tx);
+        }
+    }
+
     pub fn focus_active(&mut self, tx: &mut Tx) {
         self.error = None;
         // Going anywhere in the notes leaves Settings.

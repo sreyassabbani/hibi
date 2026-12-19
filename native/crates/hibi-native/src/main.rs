@@ -30,7 +30,7 @@ const SANS: Family = Family::Named(type_scale::FONT_UI);
 const UI: TextStyle = TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0);
 const BODY: TextStyle = TextStyle::new(type_scale::EDITOR, 400.0)
     .family(SANS)
-    .lh(26.0);
+    .lh(type_scale::EDITOR * preview::LEADING);
 const EDITOR: &str = "note-editor";
 const DEFAULT_THEME: &str = "catppuccin-frappe";
 const TITLEBAR_HEIGHT: f32 = 36.0;
@@ -46,7 +46,7 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
     } else {
         Preview::new(&note.edit.text, &note.nodes, note.active_lines(), theme)
     };
-    let editor = text_input(&note.edit, BODY)
+    let mut editor = text_input(&note.edit, BODY)
         .key(EDITOR)
         .label("Note")
         .w_full()
@@ -57,12 +57,21 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .conceal(preview.concealed)
         .replace_ranges(preview.replacements)
         .spans(preview.styles)
+        .span_styles(preview.spacing)
+        .strikes(preview.strikes)
+        .line_fills(preview.fills)
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
             s.notes[index].reparse(&s.parser);
             s.edited(index, tx);
         })
-        .on_input_selection(|_: &mut State, _| {});
+        .on_input_selection(|_: &mut State, _| {})
+        .on_any_press(move |_: &mut State, button, point, tx: &mut Tx| {
+            preview::press(index, button, point, tx);
+        });
+    for gap in &preview.gaps {
+        editor = editor.line_widget(gap.at, gap.height, preview::gap_widget(gap, theme));
+    }
 
     col()
         .key("document")
@@ -206,6 +215,22 @@ fn app(state: State) -> App<State> {
             }),
             ("settings-light", |s| settings_scene(s, Mode::Light)),
             ("settings-dark", |s| settings_scene(s, Mode::Dark)),
+            ("preview", preview::showcase),
+            ("preview-heading", |s| preview::showcase_at(s, "# Live")),
+            ("preview-inline", |s| preview::showcase_at(s, "**stro")),
+            ("preview-list", |s| preview::showcase_at(s, "- [x] A fin")),
+            ("preview-code", |s| preview::showcase_at(s, "let name")),
+            ("preview-quote", |s| {
+                preview::showcase_at(s, "Callouts take")
+            }),
+            ("preview-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                preview::showcase(s);
+            }),
+            ("preview-dark", |s| {
+                s.ui.forced = Some(DEFAULT_DARK);
+                preview::showcase(s);
+            }),
         ],
         ..AppSpec::without_init("Hibi Native", (1050.0, 720.0), view)
     };
