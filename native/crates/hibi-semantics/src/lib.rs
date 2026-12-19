@@ -1,6 +1,7 @@
 //! Text counts and outline labels shared by native editor surfaces.
 #![forbid(unsafe_code)]
 
+pub mod fuzzy;
 mod outline;
 mod word_count;
 
