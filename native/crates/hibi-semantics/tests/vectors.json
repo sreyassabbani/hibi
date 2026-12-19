@@ -1,0 +1,305 @@
+{
+  "counts": [
+    {
+      "name": "empty",
+      "text": "",
+      "expected": {
+        "words": 0,
+        "characters": 0
+      }
+    },
+    {
+      "name": "symbols only",
+      "text": "👨‍👩‍👧‍👦 ! 🇵🇭",
+      "expected": {
+        "words": 0,
+        "characters": 5
+      }
+    },
+    {
+      "name": "raw Markdown",
+      "text": "**literal** [link](https://example.com/a)\r\n\r\nlast",
+      "expected": {
+        "words": 6,
+        "characters": 47
+      }
+    },
+    {
+      "name": "rendered text",
+      "text": "literal link\nlast",
+      "expected": {
+        "words": 3,
+        "characters": 17
+      }
+    },
+    {
+      "name": "CRLF and grapheme seams",
+      "text": "carriage\r\n👩🏽‍💻 é 🇵🇭",
+      "expected": {
+        "words": 2,
+        "characters": 14
+      }
+    },
+    {
+      "name": "mixed line endings",
+      "text": "a\r\n\n\r\r\nb",
+      "expected": {
+        "words": 2,
+        "characters": 6
+      }
+    },
+    {
+      "name": "leading combining mark",
+      "text": "中文\r\ńa\r中文",
+      "expected": {
+        "words": 3,
+        "characters": 8
+      }
+    },
+    {
+      "name": "contractions and punctuation",
+      "text": "don't can’t mother-in-law 3.14 12,345 @home #news",
+      "expected": {
+        "words": 9,
+        "characters": 49
+      }
+    },
+    {
+      "name": "word-like joined and keycap sequences",
+      "text": "A‍ B 1️⃣ ©️",
+      "expected": {
+        "words": 3,
+        "characters": 7
+      }
+    },
+    {
+      "name": "Indic conjuncts",
+      "text": "नमस्ते दुनिया क्षि",
+      "expected": {
+        "words": 3,
+        "characters": 9
+      }
+    },
+    {
+      "name": "Hebrew and Arabic",
+      "text": "שלום עולם العربية ١٢٣",
+      "expected": {
+        "words": 4,
+        "characters": 21
+      }
+    },
+    {
+      "name": "Chinese",
+      "text": "繁體中文和简体中文",
+      "expected": {
+        "words": 5,
+        "characters": 9
+      }
+    },
+    {
+      "name": "Japanese",
+      "text": "こんにちは世界。日本語です。",
+      "expected": {
+        "words": 4,
+        "characters": 14
+      }
+    },
+    {
+      "name": "Thai",
+      "text": "ทุกสองสัปดาห์",
+      "expected": {
+        "words": 3,
+        "characters": 10
+      }
+    },
+    {
+      "name": "Korean",
+      "text": "안녕하세요 세계",
+      "expected": {
+        "words": 2,
+        "characters": 8
+      }
+    }
+  ],
+  "labels": [
+    {
+      "name": "empty",
+      "parts": [],
+      "expected": {
+        "label": "Untitled heading"
+      }
+    },
+    {
+      "name": "blank text",
+      "parts": [" ", "\n\t"],
+      "expected": {
+        "label": "Untitled heading"
+      }
+    },
+    {
+      "name": "plain text runs",
+      "parts": ["  heading   ", "with\n", " spaces  "],
+      "expected": {
+        "label": "heading with spaces"
+      }
+    },
+    {
+      "name": "adjacent runs without separator",
+      "parts": ["co", "", "de"],
+      "expected": {
+        "label": "code"
+      }
+    },
+    {
+      "name": "ECMAScript whitespace",
+      "parts": ["﻿ a 　bc "],
+      "expected": {
+        "label": "a bc"
+      }
+    },
+    {
+      "name": "inline formula",
+      "parts": [
+        "  text ",
+        "  before\t",
+        {
+          "latex": "\\bar x"
+        },
+        "\n after  "
+      ],
+      "expected": {
+        "label": "text before \\bar x after",
+        "parts": [
+          "text before ",
+          {
+            "latex": "\\bar x"
+          },
+          " after"
+        ]
+      }
+    },
+    {
+      "name": "formula only",
+      "parts": [
+        {
+          "latex": "P_{k,(a,b)}(x,y) + R_{k,(a,b)}(x,y)"
+        }
+      ],
+      "expected": {
+        "label": "P_{k,(a,b)}(x,y) + R_{k,(a,b)}(x,y)",
+        "parts": [
+          {
+            "latex": "P_{k,(a,b)}(x,y) + R_{k,(a,b)}(x,y)"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multiline LaTeX",
+      "parts": [
+        "Lines ",
+        {
+          "latex": "p\n+q"
+        },
+        " title"
+      ],
+      "expected": {
+        "label": "Lines p +q title",
+        "parts": [
+          "Lines ",
+          {
+            "latex": "p\n+q"
+          },
+          " title"
+        ]
+      }
+    },
+    {
+      "name": "blank formula",
+      "parts": [
+        "Blank  ",
+        {
+          "latex": ""
+        },
+        "  body"
+      ],
+      "expected": {
+        "label": "Blank body",
+        "parts": [
+          "Blank ",
+          {
+            "latex": ""
+          },
+          " body"
+        ]
+      }
+    },
+    {
+      "name": "blank label with formula",
+      "parts": [
+        " ",
+        {
+          "latex": ""
+        },
+        " "
+      ],
+      "expected": {
+        "label": "Untitled heading",
+        "parts": [
+          {
+            "latex": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "adjacent formulas",
+      "parts": [
+        {
+          "latex": " x "
+        },
+        "",
+        {
+          "latex": " y "
+        }
+      ],
+      "expected": {
+        "label": "x y",
+        "parts": [
+          {
+            "latex": " x "
+          },
+          {
+            "latex": " y "
+          }
+        ]
+      }
+    },
+    {
+      "name": "spaces across formulas",
+      "parts": [
+        {
+          "latex": "x"
+        },
+        "  ",
+        "",
+        "   ",
+        {
+          "latex": "y"
+        }
+      ],
+      "expected": {
+        "label": "x y",
+        "parts": [
+          {
+            "latex": "x"
+          },
+          " ",
+          {
+            "latex": "y"
+          }
+        ]
+      }
+    }
+  ]
+}
