@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use rune::{Chord, FileDialogOptions, KeyEvent, MenuItem, Shortcut, Tx};
 
-use crate::State;
+use crate::{State, palette};
 
 pub fn open(_: &mut State, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -33,19 +33,24 @@ pub fn toggle_sidebar(s: &mut State, tx: &mut Tx) {
     }
 }
 
-struct Command {
-    menu: &'static str,
-    label: &'static str,
+pub struct Command {
+    /// A stable name for the palette and tests.
+    pub id: &'static str,
+    pub menu: &'static str,
+    pub label: &'static str,
+    /// The key string the shortcut came from, such as `mod+alt+left`.
+    pub key: &'static str,
     shortcut: Shortcut,
     chord: Chord,
-    run: fn(&mut State, &mut Tx),
+    pub run: fn(&mut State, &mut Tx),
 }
 
 // Menu items take plain function pointers, so each command checks for the quit prompt itself.
 macro_rules! guarded {
     ($run:expr) => {
         |s: &mut State, tx: &mut Tx| {
-            if !s.confirm_quit {
+            // The palette is modal: nothing underneath it reacts to menu items or shortcuts.
+            if !s.confirm_quit && !s.palette.is_open() {
                 ($run)(s, tx);
             }
         }
@@ -54,18 +59,40 @@ macro_rules! guarded {
 
 // The native menu and Rune's window key handler must dispatch exactly the same commands.
 static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
-    let command = |menu, label, key: &str, run| Command {
+    let command = |id, menu, label, key: &'static str, run| Command {
+        id,
         menu,
         label,
+        key,
         shortcut: key.parse().unwrap(),
         chord: key.parse().unwrap(),
         run,
     };
     vec![
-        command("File", "New Tab", "mod+t", guarded!(State::new_tab)),
-        command("File", "New Note", "mod+n", guarded!(State::new_note)),
-        command("File", "Open…", "mod+o", guarded!(open)),
         command(
+            "new-tab",
+            "File",
+            "New Tab",
+            "mod+t",
+            guarded!(State::new_tab),
+        ),
+        command(
+            "new-note",
+            "File",
+            "New Note",
+            "mod+n",
+            guarded!(State::new_note),
+        ),
+        command("open", "File", "Open…", "mod+o", guarded!(open)),
+        command(
+            "quick-open",
+            "File",
+            "Quick Open…",
+            "mod+p",
+            palette::quick_open,
+        ),
+        command(
+            "close-tab",
             "File",
             "Close Tab",
             "mod+w",
@@ -75,21 +102,41 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 }
             }),
         ),
-        command("View", "Toggle Sidebar", "mod+/", guarded!(toggle_sidebar)),
         command(
+            "toggle-sidebar",
+            "View",
+            "Toggle Sidebar",
+            "mod+/",
+            guarded!(toggle_sidebar),
+        ),
+        command(
+            "previous-tab",
             "View",
             "Previous Tab",
             "mod+alt+left",
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(-1, tx)),
         ),
         command(
+            "next-tab",
             "View",
             "Next Tab",
             "mod+alt+right",
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
         ),
+        command(
+            "command-palette",
+            "View",
+            "Command Palette…",
+            "mod+k",
+            palette::command_palette,
+        ),
     ]
 });
+
+/// Every command, in menu order.
+pub fn all() -> &'static [Command] {
+    &COMMANDS
+}
 
 pub fn menu() -> impl Iterator<Item = MenuItem<State>> {
     COMMANDS.iter().map(|c| {

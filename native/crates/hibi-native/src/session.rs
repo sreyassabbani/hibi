@@ -6,6 +6,7 @@ use hibi_lezer_md::{Parser, Span as Node};
 use rune::{TextEdit, Tx};
 use rune_kit::shell::{TabDragState, TabReorder};
 
+use crate::palette::Palette;
 use crate::{DEFAULT_THEME, EDITOR};
 
 pub const DEMO: &str = "# Field notes\n\n## A quieter desk\n\nKeep ideas close to where you find them. Start a paragraph, mark something **important**, or leave yourself a *small reminder*.\n\n## Next steps\n\n- Read the [Hibi guide](https://docs.hibi.garden/)\n- Try an inline command such as `git status`\n- Add a sentence to [[Reading list]]\n\n> Writing is a way of paying attention.\n";
@@ -96,6 +97,7 @@ pub struct State {
     pub theme: &'static str,
     pub error: Option<String>,
     pub confirm_quit: bool,
+    pub palette: Palette,
 }
 
 impl State {
@@ -112,6 +114,7 @@ impl State {
             theme: DEFAULT_THEME,
             error: None,
             confirm_quit: false,
+            palette: Palette::default(),
         };
         if let Some(path) = path {
             s.open_file(path)?;

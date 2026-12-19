@@ -1,4 +1,5 @@
 mod commands;
+mod palette;
 mod preview;
 mod session;
 mod shell;
@@ -103,6 +104,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut overlays = Vec::new();
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
+    } else {
+        palette::overlay(s, cx, theme, &kit, &mut overlays);
     }
     rune_kit::root(base, overlays)
 }
@@ -135,6 +138,15 @@ fn app(state: State) -> App<State> {
         on_key: Some(commands::on_key),
         scenes: &[
             ("samples", State::samples),
+            ("palette", |s| {
+                s.samples();
+                palette::show(s, palette::Mode::QuickOpen);
+                palette::set_query(s, "n");
+            }),
+            ("commands", |s| {
+                s.samples();
+                palette::show(s, palette::Mode::Commands);
+            }),
             ("light", |s| {
                 s.theme = DEFAULT_LIGHT;
                 s.samples();
