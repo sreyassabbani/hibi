@@ -37,6 +37,38 @@ Branch `native-port`, cut from `dev` at `1a937d7f`. Nothing is implemented yet.
 - **Typst.** Use the `typst` crate natively, pinned to the version bundled in `@myriaddreamin/typst-ts-node-compiler`, so output is identical. Render with `typst-svg` and draw the SVG with `resvg`/vello. This also drops the Node compiler bridge.
 - **Mermaid:** not ported.
 
+### Which Rust libraries the editor core uses
+
+There's no Rust port of CodeMirror. We port Hibi's own logic wherever it decides **what the user sees**, and use libraries only where they can't change output:
+
+| Piece | Choice | Why |
+|---|---|---|
+| Markdown parsing, live-preview rules, formatting commands, word count, outline, find/replace | **Port Hibi's code 1:1** | Hibi deliberately differs from stock parsers: Obsidian syntax, alerts, subtext, chunked incremental parsing. Swapping in `pulldown-cmark`, `comrak` or `tree-sitter-markdown` would change rendering. The fixture vectors gate it. |
+| Text buffer | Port Hibi's B+ tree source buffer, or back it with `crop`/`ropey`, provided the `source-buffer` vectors pass | internal detail |
+| Grapheme, word and line boundaries | `unicode-segmentation`, ICU4X | must match Chromium; checked by caret and word-motion fixtures |
+| Case folding for find | ICU4X | the Greek, Turkish and accent cases in `rendered-replace` |
+| Text shaping, layout and IME | Rune (`rune-edit` and the platform input bridges) | the drawing layer |
+| Code-block highlighting | **lezer grammars run in the same embedded QuickJS as KaTeX**, or `rune-highlights`/tree-sitter only if token classes come out identical | each token's color comes from lezer's tokenization; a different highlighter recolors code |
+| File watching, hashing, SQLite full-text search | `notify`, `sha2`, `rusqlite` (FTS5, as today) | same semantics |
+
+### KaTeX in the Rust app
+
+- **No Node or Electron involved.** QuickJS is a small JavaScript engine written in C, compiled into the binary through the `rquickjs` crate. KaTeX's `renderToString` needs no DOM. (The existing `katex` crate takes exactly this approach and is a useful reference.)
+- **Same KaTeX version, macros and packages** as today, so it produces the same HTML.
+- **We translate that HTML into Rune elements.** KaTeX's output relies on a small, fixed slice of CSS (inline-block vlists, `vertical-align`, em offsets, struts, rules), drawn with the bundled KaTeX fonts. Implementing just that slice gives identical layout. The gates are `formatted-math`, `math-accent-selection` and `outline-math`.
+- **Cost (estimate):** loading KaTeX in QuickJS takes ~20–40 ms once, lazily and off the UI thread, only when a note contains math. After that, ~0.1–1 ms per formula, with the formula cache Hibi already has (8 M characters).
+
+## Licenses
+
+- **The app stays GPL-3.0-only.** `LICENSE` is kept as is, with the same copyright line.
+- **Settings → Credits keeps working:**
+  - Rust dependencies via `cargo-about` (or `cargo-deny`'s license report) replacing `scripts/licenses.ts`;
+  - plus the bundled JavaScript (KaTeX, lezer, QuickJS);
+  - plus fonts (Geist, Geist Mono and KaTeX: SIL OFL);
+  - plus the existing hand-written notices in `docs/licenses/`.
+- **A license check in CI:** `cargo-deny` fails the build on any license incompatible with GPL-3.0. Rune is MIT; Typst and the Typst assets are Apache-2.0, QuickJS and KaTeX MIT, fonts OFL. All of these are compatible.
+- **Ported code keeps its origin.** Every file ported from TypeScript carries a pointer to its source path.
+
 ## Why, in numbers
 
 Electron baseline, measured 2026-12-19 on an M4:
