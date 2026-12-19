@@ -116,16 +116,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     for (index, tab) in s.notes.iter().enumerate() {
         tabs = tabs.child(note_button(tab, index, s.active, theme, "tab").max_w(180.0));
     }
-    let header = row()
-        .key("toolbar")
-        .w_full()
-        .h(36.0)
-        .pl(cx.chrome_insets().leading.max(metrics::SPACE_3))
-        .pr(cx.chrome_insets().trailing.max(metrics::SPACE_3))
-        .gap(metrics::SPACE_2)
+    let leading = cx.chrome_insets().leading.max(metrics::SPACE_3);
+    let file_controls = row()
+        .w(if s.sidebar {
+            SIDEBAR_WIDTH + metrics::SPACE_3 - metrics::SPACE_2 - leading
+        } else {
+            78.0
+        })
         .center_y()
-        .window_drag()
-        .fill(color(theme.surface))
         .child(
             control(
                 if s.sidebar {
@@ -137,12 +135,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             )
             .key("files-toggle")
             .on_press(|s: &mut State| s.sidebar = !s.sidebar),
-        )
-        .child(if s.sidebar {
-            spacer().w((SIDEBAR_WIDTH - 212.0).max(0.0))
-        } else {
-            spacer().w(0.0)
-        })
+        );
+    let header = row()
+        .key("toolbar")
+        .w_full()
+        .h(36.0)
+        .pl(leading)
+        .pr(cx.chrome_insets().trailing.max(metrics::SPACE_3))
+        .gap(metrics::SPACE_2)
+        .center_y()
+        .window_drag()
+        .fill(color(theme.surface))
+        .child(file_controls)
         .child(tabs)
         .child(
             control(if s.source { "Preview" } else { "Source" }, theme)
@@ -222,7 +226,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .gap(metrics::SPACE_3)
         .center_y()
         .fill(color(theme.surface))
-        .child(text("Scratch session").font(UI).color(color(theme.muted)))
+        .child(text("Edits aren’t saved").font(UI).color(color(theme.muted)))
         .child(spacer())
         .child(
             text(if changed { "Unsaved changes" } else { "" })
@@ -334,6 +338,17 @@ mod tests {
         rt.click("source-toggle");
         assert!(!rt.state.source);
         assert_eq!(rt.state.notes[1].edit.text, edited);
+
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: rune::Mods::CMD,
+        });
+        rt.frame(1.0 / 120.0);
+        assert_eq!(rt.state.notes[1].edit.text, READING);
+        assert_eq!(
+            rt.state.notes[1].nodes,
+            rt.state.parser.parse(READING).unwrap()
+        );
 
         rt.click("files-toggle");
         assert!(!rt.state.sidebar);

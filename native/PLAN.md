@@ -18,7 +18,9 @@ The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian
 extensions and conceals supported markers outside the active line. For now it
 covers headings, emphasis, inline code, inline links, wikilinks, and unordered
 list markers. The title bar, tabs, sidebar, and theme tokens are implemented.
-Their layout and transition parity still need verification against Electron.
+The Electron reference capture covers light and dark with a formatted note,
+workspace tree, and three tabs. The native prototype still differs in the
+formatting toolbar, file tree, block widgets, and transitions.
 
 The new document crate has a versioned, immutable UTF-16 rope with TypeScript
 oracle tests. The prototype still uses Rune's text model. The semantics crate
@@ -27,8 +29,9 @@ headings and rendered text and connecting them to the editor are still pending.
 
 A release-mode timing sample on a 5,930-byte copied note ran 200 alternating
 inserts and backspaces. Headless input dispatch and CPU frame work took
-13.88 ms median and 14.90 ms at p95. This excludes operating-system event
-delivery, GPU presentation, and display latency. To reproduce, set `HIBI_NOTE`
+13.88 ms median and 14.90 ms at p95 in the first run. A second run during
+repository validation took 15.41 ms median and 73.00 ms at p95. These samples
+exclude operating-system event delivery, GPU presentation, and display latency. To reproduce, set `HIBI_NOTE`
 and run:
 
 ```nu

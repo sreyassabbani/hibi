@@ -57,7 +57,10 @@ impl Preview {
                 preview.concealed.push(range.end - closing..range.end);
             }
             if node.kind == "Link" {
-                preview.styles.push(style().color(color(theme.accent)));
+                preview.styles.push(Span {
+                    underline: Some(color(theme.accent)),
+                    ..style().color(color(theme.accent))
+                });
                 let raw = &source[range.clone()];
                 if !visible
                     && raw.starts_with('[')
@@ -74,7 +77,10 @@ impl Preview {
                 }
             }
             if node.kind == "WikiLink" {
-                preview.styles.push(style().color(color(theme.accent)));
+                preview.styles.push(Span {
+                    underline: Some(color(theme.accent)),
+                    ..style().color(color(theme.accent))
+                });
                 if !visible {
                     let label = nodes[index + 1..]
                         .iter()
