@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use hibi_lezer_md::{Parser, Span as Node};
-use rune::{TextEdit, Tx};
+use hibi_workspace::Recents;
+use rune::{TextEdit, Tx, Waker};
 use rune_kit::shell::{TabDragState, TabReorder};
 
+use crate::workspace::{Autosave, Workspace};
 use crate::{DEFAULT_THEME, EDITOR};
 
 pub const DEMO: &str = "# Field notes\n\n## A quieter desk\n\nKeep ideas close to where you find them. Start a paragraph, mark something **important**, or leave yourself a *small reminder*.\n\n## Next steps\n\n- Read the [Hibi guide](https://docs.hibi.garden/)\n- Try an inline command such as `git status`\n- Add a sentence to [[Reading list]]\n\n> Writing is a way of paying attention.\n";
@@ -17,12 +19,27 @@ pub enum Origin {
     Draft,
 }
 
+/// Why a file-backed note no longer matches its file, though its buffer is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conflict {
+    /// The file changed on disk while the buffer had unsaved edits.
+    Changed,
+    /// The file was moved or deleted.
+    Missing,
+}
+
 pub struct Note {
     pub title: String,
     pub origin: Origin,
+    /// The text last read from or written to the file (or the initial text of a draft).
     pub original: String,
     pub edit: TextEdit,
     pub nodes: Vec<Node>,
+    pub conflict: Option<Conflict>,
+    /// Clock time of the latest edit not yet saved. Autosave waits a delay after it.
+    pub edited_at: Option<f64>,
+    /// A save failed. Autosave waits for the next edit instead of retrying and repeating the error.
+    pub save_failed: bool,
 }
 
 impl Note {
@@ -34,6 +51,9 @@ impl Note {
             original: source,
             edit,
             nodes: Vec::new(),
+            conflict: None,
+            edited_at: None,
+            save_failed: false,
         };
         note.reparse(parser);
         note
@@ -96,6 +116,12 @@ pub struct State {
     pub theme: &'static str,
     pub error: Option<String>,
     pub confirm_quit: bool,
+    pub workspace: Option<Workspace>,
+    /// Where recent workspaces are kept. Unset in tests unless they inject a temporary folder.
+    pub recents: Option<Recents>,
+    pub recent: Vec<PathBuf>,
+    pub autosave: Autosave,
+    pub waker: Option<Waker>,
 }
 
 impl State {
@@ -112,6 +138,11 @@ impl State {
             theme: DEFAULT_THEME,
             error: None,
             confirm_quit: false,
+            workspace: None,
+            recents: None,
+            recent: Vec::new(),
+            autosave: Autosave::default(),
+            waker: None,
         };
         if let Some(path) = path {
             s.open_file(path)?;
@@ -212,6 +243,7 @@ impl State {
         if let Some(tab) = self.active {
             tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
         }
+        self.reveal_active(tx);
         if let Some(i) = self.active_note() {
             tx.scroll_into_view_in("files", format!("file-{i}"));
             tx.focus(EDITOR, false);

@@ -1,0 +1,561 @@
+//! Wires `hibi-workspace` into the app: the open folder and its tree, saving, autosave, outside
+//! changes and recent workspaces. The filesystem work itself lives in that crate.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use hibi_theme::{Colors, metrics};
+use hibi_workspace::{Changes, Entry, Recents, Watcher, scan, write_atomic};
+use rune::{El, FileDialogOptions, Tx, WakeKey, col, row, text};
+use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle, glyphs};
+
+use crate::session::{Conflict, Note, Origin, State};
+use crate::{UI, color};
+
+const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
+const TREE: &str = "workspace-tree";
+
+/// Electron's defaults: autosave is on and waits two seconds after the last edit.
+pub struct Autosave {
+    pub enabled: bool,
+    pub delay: f64,
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            delay: 2.0,
+        }
+    }
+}
+
+/// The folder whose notes the sidebar lists.
+pub struct Workspace {
+    pub root: PathBuf,
+    pub name: String,
+    entries: Vec<Entry>,
+    pub tree: TreeModel<FileNode<()>>,
+    watcher: Option<Watcher>,
+}
+
+fn build_tree(entries: &[Entry]) -> TreeModel<FileNode<()>> {
+    FileTree::new()
+        .compact_folders(false)
+        .key(TREE)
+        .build_entries(
+            entries
+                .iter()
+                .map(|e| (e.path.as_str(), (!e.dir).then_some(()))),
+        )
+}
+
+fn relative(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+impl State {
+    pub fn use_recents(&mut self, recents: Recents) {
+        self.recent = recents.list();
+        self.recents = Some(recents);
+    }
+
+    /// Reopens the newest remembered workspace that still exists.
+    pub fn restore_workspace(&mut self) {
+        let Some(recents) = &self.recents else { return };
+        for path in recents.list() {
+            if !path.is_dir() {
+                let _ = recents.forget(&path);
+                continue;
+            }
+            if let Err(err) = self.open_workspace(&path) {
+                self.error = Some(format!("Couldn’t open {}. {err}", path.display()));
+            }
+            break;
+        }
+        if let Some(recents) = &self.recents {
+            self.recent = recents.list();
+        }
+    }
+
+    pub fn open_workspace(&mut self, path: &Path) -> io::Result<()> {
+        let root = match path.canonicalize() {
+            Ok(root) if root.is_dir() => root,
+            Ok(_) => return self.drop_recent(path, io::Error::other("It isn’t a folder.")),
+            Err(err) => return self.drop_recent(path, err),
+        };
+        let entries = scan(&root)?;
+        let watcher = self.watch(&root);
+        let name = root.file_name().map_or_else(
+            || root.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        if let Some(recents) = &self.recents {
+            if let Err(err) = recents.remember(&root) {
+                eprintln!("Hibi: Couldn’t remember {}. {err}", root.display());
+            }
+            self.recent = recents.list();
+        }
+        self.workspace = Some(Workspace {
+            tree: build_tree(&entries),
+            entries,
+            name,
+            root,
+            watcher,
+        });
+        self.sidebar = true;
+        self.error = None;
+        self.select_active_in_tree();
+        Ok(())
+    }
+
+    fn watch(&self, root: &Path) -> Option<Watcher> {
+        let waker = self.waker.clone();
+        Watcher::new(root, move || {
+            if let Some(wake) = &waker {
+                wake();
+            }
+        })
+        .map_err(|err| eprintln!("Hibi: Not watching {}. {err}", root.display()))
+        .ok()
+    }
+
+    /// The window hands out its waker after the state exists. A workspace restored before that
+    /// starts watching again so changes can wake the app.
+    pub fn attach_waker(&mut self, waker: rune::Waker) {
+        self.waker = Some(waker);
+        let root = self.workspace.as_ref().map(|ws| ws.root.clone());
+        if let (Some(root), true) = (root, self.workspace.is_some()) {
+            let watcher = self.watch(&root);
+            if let Some(ws) = &mut self.workspace {
+                ws.watcher = watcher;
+            }
+        }
+    }
+
+    // A folder that can't be opened any more leaves the recents list, as in Electron.
+    fn drop_recent(&mut self, path: &Path, err: io::Error) -> io::Result<()> {
+        if let Some(recents) = &self.recents {
+            let _ = recents.forget(path);
+            self.recent = recents.list();
+        }
+        Err(err)
+    }
+
+    /// Notes the workspace holds, as `/`-separated paths from its root, for quick open.
+    pub fn workspace_files(&self) -> Vec<String> {
+        self.workspace.as_ref().map_or_else(Vec::new, |ws| {
+            ws.entries
+                .iter()
+                .filter(|e| !e.dir)
+                .map(|e| e.path.clone())
+                .collect()
+        })
+    }
+
+    pub fn open_workspace_file(&mut self, rel: &str, tx: &mut Tx) {
+        let Some(ws) = &self.workspace else { return };
+        let path = ws.root.join(rel);
+        match self.open_file(&path) {
+            Ok(()) => self.error = None,
+            Err(err) => self.error = Some(format!("Couldn’t open {}. {err}", path.display())),
+        }
+        self.focus_active(tx);
+    }
+
+    fn active_relative(&self) -> Option<String> {
+        let ws = self.workspace.as_ref()?;
+        match &self.notes.get(self.active_note()?)?.origin {
+            Origin::File(path) => relative(&ws.root, path),
+            _ => None,
+        }
+    }
+
+    /// Selects the active file's row and scrolls to it.
+    pub fn reveal_active(&mut self, tx: &mut Tx) {
+        let rel = self.active_relative();
+        let Some(ws) = &mut self.workspace else {
+            return;
+        };
+        if !rel.is_some_and(|rel| ws.tree.reveal(&rel, tx)) {
+            ws.tree.clear_selection();
+        }
+    }
+
+    fn select_active_in_tree(&mut self) {
+        let rel = self.active_relative();
+        let Some(ws) = &mut self.workspace else {
+            return;
+        };
+        match rel.filter(|rel| ws.tree.contains(rel)) {
+            Some(rel) => {
+                ws.tree.expand_to(&rel);
+                ws.tree.select(&rel);
+            }
+            None => ws.tree.clear_selection(),
+        }
+    }
+
+    /// Scans again and rebuilds the tree if the folder's contents differ, keeping open folders.
+    fn rescan(&mut self) -> bool {
+        let Some(ws) = &mut self.workspace else {
+            return false;
+        };
+        let entries = match scan(&ws.root) {
+            Ok(entries) => entries,
+            Err(err) => {
+                self.error = Some(format!("Couldn’t read {}. {err}", ws.root.display()));
+                return true;
+            }
+        };
+        if entries == ws.entries {
+            return false;
+        }
+        let open: HashSet<_> = ws
+            .entries
+            .iter()
+            .filter(|e| e.dir && ws.tree.is_expanded(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        ws.tree = build_tree(&entries);
+        for path in &open {
+            if ws.tree.contains(path) {
+                ws.tree.set_expanded(path, true);
+            }
+        }
+        ws.entries = entries;
+        self.select_active_in_tree();
+        true
+    }
+
+    pub fn save_active(&mut self, tx: &mut Tx) {
+        let Some(i) = self.active_note() else { return };
+        if matches!(self.notes[i].origin, Origin::File(_)) {
+            self.write_note(i);
+        } else {
+            self.save_as(i, tx);
+        }
+    }
+
+    /// Writes a file-backed note and marks it saved. Failures keep the text and say why.
+    fn write_note(&mut self, i: usize) -> bool {
+        let note = &mut self.notes[i];
+        let Origin::File(path) = &note.origin else {
+            return false;
+        };
+        let text = note.edit.text.clone();
+        match write_atomic(path, &text) {
+            Ok(()) => {
+                note.original = text;
+                note.conflict = None;
+                note.edited_at = None;
+                note.save_failed = false;
+                self.error = None;
+                true
+            }
+            Err(err) => {
+                note.edited_at = None;
+                note.save_failed = true;
+                self.error = Some(format!(
+                    "Couldn’t save {}. Your text is still here. {err}",
+                    note.title
+                ));
+                false
+            }
+        }
+    }
+
+    // A draft or sample has no file yet. Ask where it goes, starting in the workspace.
+    fn save_as(&mut self, i: usize, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Save note".into(),
+            directory: self.workspace.as_ref().map(|ws| ws.root.clone()),
+            file_name: Some(self.notes[i].title.clone()),
+            ..Default::default()
+        }
+        .filter("Markdown and text", &["md", "markdown", "txt"]);
+        tx.save_file(options, move |s: &mut State, result, tx| match result {
+            Ok(Some(path)) => s.finish_save_as(i, path, tx),
+            Ok(None) => {}
+            Err(err) => s.error = Some(format!("Couldn’t open the save panel. {err}")),
+        });
+    }
+
+    fn finish_save_as(&mut self, i: usize, mut path: PathBuf, tx: &mut Tx) {
+        if path.extension().is_none() {
+            path.set_extension("md");
+        }
+        let text = self.notes[i].edit.text.clone();
+        if let Err(err) = write_atomic(&path, &text) {
+            self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
+            return;
+        }
+        let path = path.canonicalize().unwrap_or(path);
+        let taken = self
+            .notes
+            .iter()
+            .enumerate()
+            .any(|(j, n)| j != i && matches!(&n.origin, Origin::File(p) if *p == path));
+        if taken {
+            self.error = Some(format!(
+                "{} is already open in another note.",
+                path.display()
+            ));
+            return;
+        }
+        let note = &mut self.notes[i];
+        note.title = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        note.origin = Origin::File(path);
+        note.original = text;
+        note.conflict = None;
+        note.edited_at = None;
+        self.error = None;
+        self.rescan();
+        self.focus_active(tx);
+    }
+
+    /// Called after every text change of note `i`.
+    pub fn edited(&mut self, i: usize, tx: &mut Tx) {
+        let note = &mut self.notes[i];
+        note.edited_at = Some(tx.clock());
+        note.save_failed = false;
+        if self.autosave.enabled && matches!(note.origin, Origin::File(_)) {
+            tx.wake_at_key(AUTOSAVE_WAKE, tx.clock() + self.autosave.delay);
+        }
+    }
+
+    /// Runs on every frame the app is awake: outside changes first, then autosave.
+    pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let changes = self
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.watcher.as_ref())
+            .map(Watcher::drain);
+        let mut visible = changes.is_some_and(|c| !c.is_empty() && self.apply_changes(c));
+        visible |= self.autosave_tick(now, tx);
+        visible
+    }
+
+    fn autosave_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        if !self.autosave.enabled {
+            tx.cancel_wake(AUTOSAVE_WAKE);
+            return false;
+        }
+        let delay = self.autosave.delay;
+        let mut next: Option<f64> = None;
+        let mut saved = false;
+        for i in 0..self.notes.len() {
+            let note = &mut self.notes[i];
+            if !matches!(note.origin, Origin::File(_)) {
+                continue;
+            }
+            if !note.changed() {
+                note.edited_at = None;
+                continue;
+            }
+            if note.conflict.is_some() || note.save_failed {
+                continue;
+            }
+            let since = *note.edited_at.get_or_insert(now);
+            if now - since >= delay {
+                saved |= self.write_note(i);
+            } else {
+                next = Some(next.map_or(since + delay, |n| n.min(since + delay)));
+            }
+        }
+        match next {
+            Some(due) => tx.wake_at_key(AUTOSAVE_WAKE, due),
+            None => tx.cancel_wake(AUTOSAVE_WAKE),
+        }
+        saved
+    }
+
+    fn apply_changes(&mut self, changes: Changes) -> bool {
+        let mut visible = false;
+        if changes.rescan {
+            visible |= self.rescan();
+        }
+        for i in 0..self.notes.len() {
+            let Origin::File(path) = &self.notes[i].origin else {
+                continue;
+            };
+            // A changed folder above a note (renamed, deleted) may not report the note itself.
+            if changes.paths.iter().any(|p| path.starts_with(p)) {
+                visible |= self.sync_from_disk(i);
+            }
+        }
+        visible
+    }
+
+    /// Brings a note in line with its file after an outside change. A clean buffer reloads
+    /// silently. A buffer with unsaved edits is never touched: the note keeps its text and warns.
+    fn sync_from_disk(&mut self, i: usize) -> bool {
+        let Origin::File(path) = &self.notes[i].origin else {
+            return false;
+        };
+        let disk = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let note = &mut self.notes[i];
+                return std::mem::replace(&mut note.conflict, Some(Conflict::Missing))
+                    != Some(Conflict::Missing);
+            }
+            // Mid-write or not text. Another event will follow when it settles.
+            Err(_) => return false,
+        };
+        let parser = &self.parser;
+        let note = &mut self.notes[i];
+        if disk == note.original {
+            return note.conflict.take() == Some(Conflict::Missing);
+        }
+        if note.changed() {
+            note.original = disk;
+            return note.conflict.replace(Conflict::Changed) != Some(Conflict::Changed);
+        }
+        note.load(disk, parser);
+        true
+    }
+
+    /// Discards the buffer in favor of the file's text, from the notice's Reload button.
+    pub fn reload_note(&mut self, i: usize) {
+        let note = &mut self.notes[i];
+        let disk = note.original.clone();
+        note.load(disk, &self.parser);
+    }
+}
+
+impl Note {
+    /// Replaces the buffer and its history with `text` read from the file, keeping the caret.
+    fn load(&mut self, text: String, parser: &hibi_lezer_md::Parser) {
+        let caret = self.edit.focus.min(text.len());
+        self.original = text.clone();
+        self.edit.replace_text(text);
+        self.edit.set_caret(caret);
+        self.conflict = None;
+        self.edited_at = None;
+        self.reparse(parser);
+    }
+}
+
+/// The folder's tree for the sidebar body, rows inset and rounded like the session list.
+pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
+    let mut style = TreeStyle::from_kit(k)
+        .radius(metrics::RADIUS_CONTROL)
+        .hover(k.c.hover)
+        .label(UI, k.c.text_base, k.c.text_base)
+        .chevron_colors(k.c.icon_muted, k.c.icon_muted);
+    style.row_height = metrics::SIDEBAR_ROW_HEIGHT;
+    style.padding = metrics::SPACE_2;
+    style.guides = false;
+    style.selected = color(theme.active);
+    Tree::new(
+        |s: &State| &s.workspace.as_ref().expect("workspace").tree,
+        |s: &mut State| &mut s.workspace.as_mut().expect("workspace").tree,
+        FileNode::label,
+    )
+    .row(|node, row| TreeItem::file(node, row))
+    .style(style)
+    .open_on_click(true)
+    .on_open(|s: &mut State, id, tx| s.open_workspace_file(id, tx))
+    .build(s, k)
+    .px(metrics::SPACE_2)
+}
+
+/// The notice above a note whose file changed or went away, as Electron's document notice.
+pub fn notice(s: &State, i: usize, theme: &Colors, k: &Kit) -> Option<El> {
+    let note = &s.notes[i];
+    let (title, message) = match note.conflict? {
+        Conflict::Changed if note.changed() => (
+            format!("{} changed outside Hibi.", note.title),
+            "Your unsaved changes are still here. Save to replace the file with them, or reload to use the file’s version.",
+        ),
+        Conflict::Changed => return None,
+        Conflict::Missing => (
+            format!("{} was moved or deleted outside Hibi.", note.title),
+            "Save to keep this text.",
+        ),
+    };
+    let warning = color(theme.status_warning);
+    let mut body = col()
+        .gap(metrics::SPACE_1)
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(title).font(UI).color(color(theme.ink)))
+        .child(text(message).font(UI).color(color(theme.muted)));
+    if note.conflict == Some(Conflict::Changed) {
+        body = body.child(
+            row().child(
+                Button::new("Reload")
+                    .on_press(move |s: &mut State, _: &mut Tx| s.reload_note(i))
+                    .build(k)
+                    .key("reload-disk"),
+            ),
+        );
+    }
+    Some(
+        row()
+            .key("document-notice")
+            .role("status")
+            .w_full()
+            .padding(metrics::SPACE_4)
+            .mb(metrics::SPACE_3)
+            .gap(metrics::SPACE_3)
+            .radius(metrics::RADIUS_CONTROL)
+            .fill(color(theme.surface))
+            .border(1.0, warning.alpha(0.4))
+            .child(rune::icon(&glyphs::WARNING, metrics::ICON_SIZE).color(warning))
+            .child(body),
+    )
+}
+
+impl State {
+    /// A demo folder for `--snap`: nested folders, one open note, and optionally the notice for
+    /// a note edited here while its file changed elsewhere.
+    pub fn workspace_scene(&mut self, conflict: bool) {
+        use crate::session::{DEMO, READING};
+        let dir = std::env::temp_dir().join("hibi-native-scene-workspace");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in [
+            ("Field notes.md", DEMO),
+            ("Reading list.md", READING),
+            ("Inbox.md", "# Inbox\n"),
+            ("Journal/2026-12-18.md", "# Thursday\n"),
+            ("Journal/2026-12-19.md", "# Friday\n"),
+            ("Projects/Garden/Seeds.txt", "Basil\nChives\n"),
+            ("Projects/Hibi/Roadmap.md", "# Roadmap\n"),
+            ("Projects/Hibi/Notes 2.md", "# Notes 2\n"),
+            ("Projects/Hibi/Notes 10.md", "# Notes 10\n"),
+        ] {
+            let file = dir.join(path);
+            let _ = std::fs::create_dir_all(file.parent().expect("parent"));
+            let _ = std::fs::write(file, text);
+        }
+        if let Err(err) = self.open_workspace(&dir) {
+            self.error = Some(err.to_string());
+            return;
+        }
+        if let Some(ws) = &mut self.workspace {
+            for folder in ["Journal", "Projects", "Projects/Hibi"] {
+                ws.tree.set_expanded(folder, true);
+            }
+        }
+        if self
+            .open_file(&dir.join("Projects/Hibi/Roadmap.md"))
+            .is_ok()
+        {
+            self.select_active_in_tree();
+        }
+        if conflict && let Some(i) = self.active_note() {
+            let note = &mut self.notes[i];
+            note.edit.replace_text("# Roadmap\n\nMy edit.\n");
+            note.original = "# Roadmap\n\nEdited elsewhere.\n".into();
+            note.conflict = Some(Conflict::Changed);
+            note.reparse(&self.parser);
+        }
+    }
+}

@@ -4,6 +4,7 @@ mod session;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 use hibi_theme::{Colors, DEFAULT_DARK, DEFAULT_LIGHT, Rgba8, metrics, type_scale};
 use rune::{
     App, AppSpec, CloseResponse, Color, Cx, El, Family, FontSmoothing, QuitResponse, ScrollSpec,
-    TextStyle, col, text_input,
+    TextStyle, Tx, col, text_input,
 };
 
 use preview::Preview;
@@ -32,7 +33,7 @@ fn color(value: Rgba8) -> Color {
     Color::srgba_u8(value.r, value.g, value.b, value.a)
 }
 
-fn document(s: &State, index: usize, theme: &Colors) -> El {
+fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El {
     let note = &s.notes[index];
     let preview = if s.source {
         Preview::default()
@@ -51,7 +52,10 @@ fn document(s: &State, index: usize, theme: &Colors) -> El {
         .replace_ranges(preview.replacements)
         .spans(preview.styles)
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
-        .on_input_change(move |s: &mut State, _| s.notes[index].reparse(&s.parser))
+        .on_input_change(move |s: &mut State, tx: &mut Tx| {
+            s.notes[index].reparse(&s.parser);
+            s.edited(index, tx);
+        })
         .on_input_selection(|_: &mut State, _| {});
 
     col()
@@ -70,6 +74,7 @@ fn document(s: &State, index: usize, theme: &Colors) -> El {
                 .max_w(800.0)
                 .px(metrics::EDITOR_PADDING)
                 .py(metrics::SPACE_6)
+                .children(workspace::notice(s, index, theme, kit))
                 .child(editor),
         )
 }
@@ -79,7 +84,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let theme = &scheme.colors;
     let kit = shell::kit(scheme);
     let body = match s.active_note() {
-        Some(i) => document(s, i, theme),
+        Some(i) => document(s, i, theme, &kit),
         None => shell::welcome(s, theme),
     };
 
@@ -116,6 +121,20 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(dir) = hibi_workspace::Recents::default_directory() {
+        state.use_recents(hibi_workspace::Recents::new(&dir));
+    }
+    if path.is_none() {
+        // HIBI_WORKSPACE opens a folder for this run. Otherwise reopen the last one.
+        match std::env::var_os("HIBI_WORKSPACE") {
+            Some(dir) => {
+                if let Err(err) = state.open_workspace(Path::new(&dir)) {
+                    eprintln!("Hibi: Couldn’t open workspace {dir:?}. {err}");
+                }
+            }
+            None => state.restore_workspace(),
+        }
+    }
     if let Ok(id) = std::env::var("HIBI_THEME") {
         if let Some(scheme) = hibi_theme::colorscheme(&id) {
             state.theme = scheme.id;
@@ -133,8 +152,12 @@ fn app(state: State) -> App<State> {
         fonts: &[GEIST, GEIST_MONO],
         families: (type_scale::FONT_UI, type_scale::FONT_MONO),
         on_key: Some(commands::on_key),
+        setup: Some(State::attach_waker),
+        poll: Some(State::poll),
         scenes: &[
             ("samples", State::samples),
+            ("workspace", |s| s.workspace_scene(false)),
+            ("workspace-conflict", |s| s.workspace_scene(true)),
             ("light", |s| {
                 s.theme = DEFAULT_LIGHT;
                 s.samples();

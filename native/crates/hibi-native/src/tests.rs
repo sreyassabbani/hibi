@@ -1,3 +1,5 @@
+mod workspace;
+
 use super::*;
 use crate::session::{DEMO, READING, Tab};
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
