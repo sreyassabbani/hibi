@@ -13,6 +13,7 @@ use rune_kit::{
 use crate::{
     EDITOR, SANS, State, TITLEBAR_HEIGHT, UI, color, commands,
     session::{Origin, Tab},
+    workspace,
 };
 
 static PANEL: Icon = Icon {
@@ -76,7 +77,7 @@ pub fn confirm_quit(k: &Kit, overlays: &mut Vec<El>) {
         );
     Dialog::alert("confirm-quit", "Discard unsaved edits?")
         .description(
-            "Quitting will discard all edits from this session, including edits in closed tabs.",
+            "Quitting will discard edits that aren’t saved, including edits in closed tabs.",
         )
         .open(true)
         .width(400.0)
@@ -221,36 +222,85 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
     bar
 }
 
-pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
-    let samples = !s.notes.is_empty() && s.notes.iter().all(|n| matches!(n.origin, Origin::Sample));
-    let heading = row()
+fn heading(title: &str, buttons: impl IntoIterator<Item = El>, k: &Kit) -> El {
+    row()
         .w_full()
         .h(metrics::SIDEBAR_SECTION_HEIGHT)
         .px(metrics::SPACE_2)
         .center_y()
         .child(
-            text(if samples {
-                "Sample notes"
-            } else {
-                "Session notes"
-            })
-            .font(TextStyle::new(type_scale::SM, 500.0).family(SANS))
-            .color(k.c.text_muted),
+            text(title)
+                .font(TextStyle::new(type_scale::SM, 500.0).family(SANS))
+                .color(k.c.text_muted)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
         )
         .child(spacer())
-        .child(
+        .children(buttons)
+}
+
+fn workspace_list(s: &State, name: &str, theme: &Colors, k: &Kit) -> Sidebar {
+    let heading = heading(
+        name,
+        [
+            tool("new-note", "New note (⌘N)", &glyphs::PLUS, false, k).on_press(State::new_note),
             tool(
-                "open-file",
-                "Open notes (⌘O)",
+                "open-workspace",
+                "Open workspace (⌘⇧O)",
                 &glyphs::FOLDER_OPEN,
                 false,
                 k,
             )
-            .on_press(commands::open),
+            .on_press(commands::open_workspace),
+        ],
+        k,
+    );
+    let list = Sidebar::new()
+        .label("Workspace files")
+        .inset(metrics::SPACE_2)
+        .header_padding(metrics::SPACE_2, metrics::SPACE_1)
+        .header(heading);
+    if s.workspace_files().is_empty() && s.workspace.as_ref().is_some_and(|ws| ws.tree.is_empty()) {
+        list.body(
+            col()
+                .key("workspace-empty")
+                .items_center()
+                .pt(metrics::SPACE_5)
+                .child(
+                    text("No files to show in this folder.")
+                        .font(UI)
+                        .color(k.c.text_muted),
+                ),
         )
-        .child(
+    } else {
+        list.body(workspace::tree(s, theme, k))
+    }
+}
+
+fn session_list(s: &State, k: &Kit) -> Sidebar {
+    let samples = !s.notes.is_empty() && s.notes.iter().all(|n| matches!(n.origin, Origin::Sample));
+    let heading = heading(
+        if samples {
+            "Sample notes"
+        } else {
+            "Session notes"
+        },
+        [
+            tool("open-file", "Open notes (⌘O)", &glyphs::FILE_TEXT, false, k)
+                .on_press(commands::open),
+            tool(
+                "open-workspace",
+                "Open workspace (⌘⇧O)",
+                &glyphs::FOLDER_OPEN,
+                false,
+                k,
+            )
+            .on_press(commands::open_workspace),
             tool("new-note", "New note (⌘N)", &glyphs::PLUS, false, k).on_press(State::new_note),
-        );
+        ],
+        k,
+    );
     let mut list = Sidebar::new()
         .label("Session notes")
         // Native only: rows sit inset with rounded selection, unlike Electron's edge-to-edge rows.
@@ -291,6 +341,14 @@ pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         }
         list = list.child(row);
     }
+    list
+}
+
+pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
+    let list = match &s.workspace {
+        Some(ws) => workspace_list(s, &ws.name, theme, k),
+        None => session_list(s, k),
+    };
     // The moving clip reveals a full-size pane. Never fade a new subtree over the window clear colour.
     let mut pane = list
         .build(k)
@@ -355,10 +413,47 @@ pub fn welcome(s: &State, theme: &Colors) -> El {
             .mb(metrics::SPACE_4),
         )
         .child(
-            action("welcome-open", "Open notes…", "⌘O", &glyphs::FOLDER_OPEN)
+            action(
+                "welcome-workspace",
+                "Open workspace…",
+                "⌘⇧O",
+                &glyphs::FOLDER_OPEN,
+            )
+            .on_press(commands::open_workspace),
+        )
+        .child(
+            action("welcome-open", "Open notes…", "⌘O", &glyphs::FILE_TEXT)
                 .on_press(commands::open),
         )
         .child(action("welcome-new", "New note", "⌘N", &glyphs::PLUS).on_press(State::new_note));
+    if !s.recent.is_empty() {
+        body = body.child(
+            text("Recent workspaces")
+                .font(UI)
+                .color(color(theme.muted))
+                .mt(metrics::SPACE_4)
+                .mb(metrics::SPACE_1),
+        );
+        for (i, path) in s.recent.iter().enumerate() {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let path = path.clone();
+            body = body.child(
+                action(&format!("recent-{i}"), &name, "", &glyphs::FOLDER)
+                    .help(path.display().to_string())
+                    .on_press(
+                        move |s: &mut State, tx: &mut Tx| match s.open_workspace(&path) {
+                            Ok(()) => s.focus_active(tx),
+                            Err(e) => {
+                                s.error = Some(format!("Couldn’t open {}. {e}", path.display()))
+                            }
+                        },
+                    ),
+            );
+        }
+    }
     if s.notes.is_empty() {
         body = body.child(
             action("samples", "Try sample notes", "", &glyphs::FILE_TEXT).on_press(
@@ -400,9 +495,19 @@ pub fn footer(s: &State, theme: &Colors) -> El {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(
-            text("Edits stay in memory until you quit.")
-                .font(UI)
-                .color(color(theme.muted)),
-        )
+        .child(text(save_state(s)).font(UI).color(color(theme.muted)))
+}
+
+fn save_state(s: &State) -> &'static str {
+    match s.active_note().map(|i| &s.notes[i]) {
+        Some(note) if matches!(note.origin, Origin::File(_)) => {
+            if note.changed() {
+                "Unsaved changes"
+            } else {
+                "Saved"
+            }
+        }
+        Some(_) => "Not saved to a file. Press ⌘S to save.",
+        None => "",
+    }
 }

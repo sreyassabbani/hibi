@@ -8,5 +8,6 @@ publish = false
 [dependencies]
 hibi-lezer-md = { path = "../hibi-lezer-md" }
 hibi-theme = { path = "../hibi-theme" }
+hibi-workspace = { path = "../hibi-workspace" }
 rune = { workspace = true, features = ["native-file-dialog", "tooling"] }
 rune-kit.workspace = true

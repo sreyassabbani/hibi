@@ -26,6 +26,21 @@ pub fn open(_: &mut State, tx: &mut Tx) {
     });
 }
 
+pub fn open_workspace(_: &mut State, tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Open workspace".into(),
+        ..Default::default()
+    };
+    tx.open_folder(options, |s: &mut State, result, tx| match result {
+        Ok(Some(path)) => match s.open_workspace(&path) {
+            Ok(()) => s.focus_active(tx),
+            Err(e) => s.error = Some(format!("Couldn’t open {}. {e}", path.display())),
+        },
+        Ok(None) => {}
+        Err(e) => s.error = Some(format!("Couldn’t open the folder picker. {e}")),
+    });
+}
+
 pub fn toggle_sidebar(s: &mut State, tx: &mut Tx) {
     s.sidebar = !s.sidebar;
     if !s.sidebar && tx.focus_within("files") {
@@ -65,6 +80,13 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         command("File", "New Tab", "mod+t", guarded!(State::new_tab)),
         command("File", "New Note", "mod+n", guarded!(State::new_note)),
         command("File", "Open…", "mod+o", guarded!(open)),
+        command(
+            "File",
+            "Open Workspace…",
+            "mod+shift+o",
+            guarded!(open_workspace),
+        ),
+        command("File", "Save", "mod+s", guarded!(State::save_active)),
         command(
             "File",
             "Close Tab",

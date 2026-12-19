@@ -1,0 +1,100 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Replaces `path` with `text` so readers see the old bytes or the new bytes, never a mix.
+///
+/// Like Electron's workspace update, the bytes go to a hidden temporary file beside the target,
+/// are flushed to disk, and then renamed over it. The target keeps its permissions. A failure
+/// leaves the original untouched and removes the temporary file. The parent folder must exist.
+pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let parent = parent.unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let temporary: PathBuf = parent.join(format!(
+        ".{}.{}-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mode = fs::metadata(path).ok().map(|m| m.permissions());
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(text.as_bytes())?;
+        if let Some(mode) = mode {
+            file.set_permissions(mode)?;
+        }
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if let Err(err) = result {
+        let _ = fs::remove_file(&temporary);
+        return Err(err);
+    }
+    // Make the rename itself durable. Not every filesystem allows syncing a folder.
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect()
+    }
+
+    #[test]
+    fn replaces_bytes_keeps_mode_and_leaves_no_temporary_file() {
+        let dir = TempDir::new();
+        dir.write("a.md", "old");
+        let path = dir.path().join("a.md");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&path, "new ✓\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new ✓\n");
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn creates_a_missing_file_and_fails_without_a_folder() {
+        let dir = TempDir::new();
+        let path = dir.path().join("fresh.md");
+        write_atomic(&path, "hi").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "hi");
+        let err = write_atomic(&dir.path().join("missing/x.md"), "hi").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_failed_rename_keeps_the_original_and_cleans_up() {
+        let dir = TempDir::new();
+        // Renaming a file over a non-empty directory fails.
+        let target = dir.path().join("taken.md");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("inside"), "x").unwrap();
+        assert!(write_atomic(&target, "new").is_err());
+        assert!(target.join("inside").exists());
+        assert!(leftovers(dir.path()).is_empty());
+    }
+}
