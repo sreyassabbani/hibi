@@ -740,17 +740,27 @@ async function removeTabs(
   return forgetTabs(window, closing)
 }
 
+function compactHistory(items: string[], closed: ReadonlyMap<string, unknown>) {
+  const next: string[] = []
+  for (const id of items)
+    if (!closed.has(id) && next.at(-1) !== id) next.push(id)
+  return next
+}
+
 function forgetTabs(window: BrowserWindow, { versions }: ClosingTabs) {
   for (const id of versions.keys()) {
     tabs.delete(id)
     dirtyTabs.delete(id)
   }
-  back = back.filter((id) => !versions.has(id))
-  forward = forward.filter((id) => !versions.has(id))
+  back = compactHistory(back, versions)
+  forward = compactHistory(forward, versions)
   if (versions.has(activeTab)) {
     activeTab = randomUUID()
     activeTabOpen = false
     clearDocument(window, false)
+  } else if (activeTabOpen) {
+    while (back.at(-1) === activeTab) back.pop()
+    while (forward.at(-1) === activeTab) forward.pop()
   }
   refreshDirtyIndicator(window)
   return getDocument()
@@ -834,6 +844,8 @@ export async function closeDeletedDocuments(
 
 function rememberLocation() {
   if (!tabsEnabled) return
+  storeTab()
+  if (!activeTabOpen || !tabs.has(activeTab)) return
   back.push(activeTab)
   if (back.length > 100) back.shift()
   forward = []
@@ -847,13 +859,36 @@ export async function navigateDocument(
     throw new Error('Choose Back or Forward to navigate.')
   const from = direction === 'back' ? back : forward
   const to = direction === 'back' ? forward : back
-  if (!from.length) return null
-  const destination = from.at(-1)!
-  const previous = activeTab
-  const result = await selectDocumentTab(window, destination, false)
-  from.pop()
-  to.push(previous)
-  return result
+  storeTab()
+  while (from.length) {
+    const destination = from.at(-1)
+    if (destination === undefined) break
+    if (!tabs.has(destination) || destination === activeTab) {
+      from.pop()
+      continue
+    }
+    const previous = activeTab
+    const pushPrevious = activeTabOpen && tabs.has(previous)
+    try {
+      const result = await selectDocumentTab(window, destination, false)
+      const index = from.lastIndexOf(destination)
+      if (index >= 0) from.splice(index, 1)
+      while (from.at(-1) === activeTab) from.pop()
+      if (pushPrevious && tabs.has(previous)) {
+        to.push(previous)
+        if (to.length > 100) to.shift()
+      }
+      return result
+    } catch (error) {
+      if (!tabs.has(destination)) {
+        const index = from.lastIndexOf(destination)
+        if (index >= 0) from.splice(index, 1)
+        continue
+      }
+      throw error
+    }
+  }
+  return null
 }
 
 export async function importDocument(

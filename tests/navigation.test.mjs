@@ -339,3 +339,96 @@ test('Shift+Enter follows links under cursor in formatted and source views', {
     /\n\n\nplain text$/,
   )
 })
+
+test('closing the last open document tab then Cmd+N and Cmd+[ does not wedge back history', {
+  timeout: 40000,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hibi-nav-empty-'))
+  await writeFile(join(root, 'a.md'), '# first')
+  await writeFile(join(root, 'b.md'), '# second')
+  const app = await electron.launch({
+    args: [resolve('.'), `--user-data-dir=${join(root, 'profile')}`],
+  })
+  t.after(async () => {
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 })
+    })
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  await waitForFormattedEditor(app, page)
+  await waitForDocumentEditor(app, page)
+  page.setDefaultTimeout(6000)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const openFile = async (file, expectedName) => {
+    await app.evaluate(({ dialog }, selected) => {
+      dialog.showOpenDialog = async () => ({
+        canceled: false,
+        filePaths: [selected],
+      })
+      dialog.showMessageBox = async () => ({ response: 1 })
+    }, file)
+    await pressShortcut(app, `${mod}+o`)
+    await waitForAsync(
+      page,
+      async (name) => (await window.hibi.getDocument()).name === name,
+      expectedName,
+    )
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.app').getAttribute('aria-busy') === 'false',
+    )
+  }
+
+  await openFile(join(root, 'a.md'), 'a.md')
+  await pressShortcut(app, `${mod}+w`)
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).tabs.length === 0,
+  )
+  await page.waitForFunction(
+    () => document.querySelector('.app').getAttribute('aria-busy') === 'false',
+  )
+
+  // Cmd+N after closing the last tab must not push a phantom tab ID onto back.
+  await pressShortcut(app, `${mod}+n`)
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).tabs.length === 1,
+  )
+  await page.waitForFunction(
+    () => document.querySelector('.app').getAttribute('aria-busy') === 'false',
+  )
+  assert.equal(
+    await page.evaluate(() => window.hibi.navigateDocument('back')),
+    null,
+  )
+  await pressShortcut(app, `${mod}+[`)
+  assert.equal(await page.locator('[role="alert"]').count(), 0)
+
+  // Subsequent navigation between open tabs works normally and is never wedged.
+  await openFile(join(root, 'a.md'), 'a.md')
+  await openFile(join(root, 'b.md'), 'b.md')
+  await pressShortcut(app, `${mod}+[`)
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'a.md',
+  )
+  await pressShortcut(app, `${mod}+]`)
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'b.md',
+  )
+
+  // Closing the active tab when it is above a.md on Back also skips self-loops cleanly.
+  await pressShortcut(app, `${mod}+w`)
+  await waitForAsync(
+    page,
+    async () => (await window.hibi.getDocument()).name === 'a.md',
+  )
+  assert.equal(
+    await page.evaluate(() => window.hibi.navigateDocument('back')),
+    null,
+  )
+})
