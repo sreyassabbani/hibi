@@ -1,0 +1,10 @@
+[package]
+name = "hibi-doc"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Hibi's immutable document storage and coordinate mapping."
+
+[dev-dependencies]
+serde_json = "1"
