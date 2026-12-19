@@ -19,8 +19,30 @@
 .block-drag-handle[data-dragging="true"] {
   cursor: grabbing;
 }
+.block-drag-highlight {
+  position: absolute;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+.block-drag-highlight[data-active="true"] {
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklch, var(--accent) 32%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .block-drag-highlight {
+    transition: none;
+  }
+}
 .rich-editor-host[hidden] .block-drag-handle,
-[inert] .block-drag-handle {
+[inert] .block-drag-handle,
+.rich-editor-host[hidden] .block-drag-highlight,
+[inert] .block-drag-highlight {
   visibility: hidden !important;
   pointer-events: none !important;
 }

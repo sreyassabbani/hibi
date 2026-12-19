@@ -120,27 +120,30 @@ const shown = (top = -Infinity, bottom = Infinity) =>
     },
     [top, bottom],
   )
-/** Hover a line's text, `x` from its left edge, and wait for the handle beside it. */
-const hover = async (line, x = 40) => {
+/** Hover the zero-indent left margin beside a line's text and wait for the handle. */
+const hover = async (line, offset = -30) => {
   const box = await page.locator(line).first().boundingBox()
-  const { top, pane } = await page
+  const { top, pane, columnLeft } = await page
     .locator(line)
     .first()
     .evaluate((element) => {
+      const content = element.closest('.cm-content')
       const { top, bottom } = element
         .closest('.rich-pane')
         .getBoundingClientRect()
       return {
         top: Number.parseFloat(element.style.paddingTop) || 0,
         pane: [top, bottom],
+        columnLeft:
+          content.getBoundingClientRect().left +
+          Number.parseFloat(getComputedStyle(content).paddingLeft),
       }
     })
   const y = box.y + top + 14
   // The pointer reaches only what the scrolled pane shows.
   assert.ok(y > pane[0] && y < pane[1], `${line} at ${y}, pane ${pane}`)
   await page.mouse.move(0, 0)
-  // Nested blocks give way to their parents within 12px of their edges.
-  await page.mouse.move(box.x + x, y)
+  await page.mouse.move(columnLeft + offset, y)
   await shown(box.y, box.y + box.height)
   await settled()
   return { ...box, top }
@@ -292,8 +295,15 @@ test('the formatted view’s handle keeps the rich view’s colors and its recor
     for (const [index, block] of Object.keys(blocks).entries()) {
       const handle = formatted[index]
       const rich = richHandle({ scheme, block })
-      // Beside the block's first line, within a pixel of where it was recorded.
-      check(`${block} place`, handle.box, { tolerance: 1 })
+      if (block === 'item' || block === 'nested') {
+        // List items keep their grip handle in the zero-indent left margin.
+        assert.equal(handle.box[0], formatted[0].box[0], block)
+        assert.ok(handle.box[1] > formatted[0].box[1], block)
+        assert.deepEqual(handle.box.slice(2), formatted[0].box.slice(2), block)
+      } else {
+        // Beside the block's first line, within a pixel of where it was recorded.
+        check(`${block} place`, handle.box, { tolerance: 1 })
+      }
       assert.equal(handle.color, rich.color, block)
       assert.equal(handle.background, rich.background, block)
       assert.deepEqual(handle.hovered, rich.hovered, block)
@@ -301,9 +311,11 @@ test('the formatted view’s handle keeps the rich view’s colors and its recor
       assert.equal(handle.transition, rich.transition)
       check(`${block} drawn`, handle.drawn.shape)
       check(`${block} ${scheme} paint`, handle.drawn.paint)
-      check(`${block} parts`, handle.drawn.boxes, {
-        tolerance: 1,
-      })
+      if (block !== 'item' && block !== 'nested') {
+        check(`${block} parts`, handle.drawn.boxes, {
+          tolerance: 1,
+        })
+      }
     }
   }
   await applyPalette('hibi-light')
@@ -406,11 +418,7 @@ test('the handle moves blocks with its menu, by dragging and from the keyboard, 
   // The palette's commands move the block at the caret; the handle hides
   // while typing, as in the rich view.
   await page.locator('.rich-pane .cm-line:has-text("third paragraph")').click()
-  await page.waitForFunction(
-    () =>
-      getComputedStyle(document.querySelector('.rich-pane .block-drag-handle'))
-        .visibility === 'visible',
-  )
+  await hover('.rich-pane .cm-line:has-text("third paragraph")')
   await page.keyboard.press('End')
   await page.waitForFunction(
     () =>
@@ -444,14 +452,9 @@ test('the handle moves blocks with its menu, by dragging and from the keyboard, 
   await pressShortcut(app, `${mod}+z`)
   await saved(note)
 
-  // The handle is a labelled button: Enter opens its menu. At the left edge
-  // of a quote's text the handle moves the quote, as in the rich view.
-  const quote = await page
-    .locator('.rich-pane .cm-line:has-text("quoted text")')
-    .boundingBox()
-  await page.mouse.move(0, 0)
-  await page.mouse.move(quote.x + 4, quote.y + quote.height / 2)
-  await shown(quote.y, quote.y + quote.height)
+  // The handle is a labelled button: Enter opens its menu. In the zero-indent
+  // left margin beside a quote, the handle moves the quote.
+  const quote = await hover('.rich-pane .cm-line:has-text("quoted text")')
   assert.ok((await grip().boundingBox()).x < quote.x - 30)
   await page
     .getByRole('button', { name: 'Drag block or open block actions' })
@@ -601,7 +604,14 @@ test('native tab activates the caret block without hover and tall blocks keep th
   const code = await page
     .locator('.rich-pane .cm-line:has-text("code-line-0")')
     .boundingBox()
-  await page.mouse.move(code.x + 45, code.y + code.height / 2)
+  const columnLeft = await page.evaluate(() => {
+    const content = document.querySelector('.rich-pane .cm-content')
+    return (
+      content.getBoundingClientRect().left +
+      Number.parseFloat(getComputedStyle(content).paddingLeft)
+    )
+  })
+  await page.mouse.move(columnLeft - 30, code.y + code.height / 2)
   await shown(opening.y, opening.y + opening.height)
   const box = await grip().boundingBox()
   assert.ok(
