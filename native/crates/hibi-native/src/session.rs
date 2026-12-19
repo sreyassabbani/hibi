@@ -125,6 +125,7 @@ pub struct State {
     pub recent: Vec<PathBuf>,
     pub waker: Option<Waker>,
     pub palette: Palette,
+    pub find: crate::editor_find::EditorFind,
 }
 
 impl State {
@@ -146,6 +147,7 @@ impl State {
             recent: Vec::new(),
             waker: None,
             palette: Palette::default(),
+            find: crate::editor_find::EditorFind::default(),
         };
         if let Some(path) = path {
             s.open_file(path)?;
@@ -291,9 +293,13 @@ impl State {
             tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
         }
         self.reveal_active(tx);
-        if let Some(i) = self.active_note() {
+        let note = self.active_note();
+        let focus_find = crate::editor_find::reset_on_tab_change(self, note, tx);
+        if let Some(i) = note {
             tx.scroll_into_view_in("files", format!("file-{i}"));
-            tx.focus(EDITOR, false);
+            if !focus_find {
+                tx.focus(EDITOR, false);
+            }
         } else {
             tx.blur();
         }

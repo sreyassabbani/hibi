@@ -11,7 +11,7 @@ use rune_kit::{
 };
 
 use crate::{
-    EDITOR, SANS, State, TITLEBAR_HEIGHT, UI, color, commands,
+    SANS, State, TITLEBAR_HEIGHT, UI, color, commands,
     session::{Origin, Tab},
     status, workspace,
 };
@@ -206,14 +206,14 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
                 )
                 .on_press(|s: &mut State, tx: &mut Tx| {
                     s.source = false;
-                    tx.focus(EDITOR, false);
+                    crate::editor_find::view_changed(s, tx);
                 }),
             )
             .child(
                 tool("source-toggle", "Source view", &SOURCE, s.source, k).on_press(
                     |s: &mut State, tx: &mut Tx| {
                         s.source = true;
-                        tx.focus(EDITOR, false);
+                        crate::editor_find::view_changed(s, tx);
                     },
                 ),
             );

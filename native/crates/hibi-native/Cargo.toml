@@ -11,5 +11,6 @@ hibi-semantics = { path = "../hibi-semantics" }
 hibi-theme = { path = "../hibi-theme" }
 hibi-workspace = { path = "../hibi-workspace" }
 serde_json = "1"
+unicode-normalization = "0.1"
 rune = { workspace = true, features = ["native-file-dialog", "tooling"] }
-rune-kit = { workspace = true, features = ["syntax"] }
+rune-kit = { workspace = true, features = ["extra-widgets", "syntax"] }
