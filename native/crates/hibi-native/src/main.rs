@@ -147,10 +147,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(dir) = hibi_workspace::Recents::default_directory() {
+    // A `--scene` capture starts from defaults and never reads or writes saved recents or
+    // preferences, so captures are repeatable and leave the person's own setup alone.
+    let capture = std::env::args().any(|arg| arg == "--scene");
+    if capture {
+        state = state.with_prefs(None);
+    } else if let Some(dir) = hibi_workspace::Recents::default_directory() {
         state.use_recents(hibi_workspace::Recents::new(&dir));
     }
-    if path.is_none() {
+    if path.is_none() && !capture {
         // HIBI_WORKSPACE opens a folder for this run. Otherwise reopen the last one.
         match std::env::var_os("HIBI_WORKSPACE") {
             Some(dir) => {
