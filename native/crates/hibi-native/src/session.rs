@@ -1,0 +1,260 @@
+//! A tab is a view onto a session note. Closing a view never discards its buffer or undo stack.
+
+use std::path::{Path, PathBuf};
+
+use hibi_lezer_md::{Parser, Span as Node};
+use rune::{TextEdit, Tx};
+use rune_kit::shell::{TabDragState, TabReorder};
+
+use crate::{DEFAULT_THEME, EDITOR};
+
+pub const DEMO: &str = "# Field notes\n\n## A quieter desk\n\nKeep ideas close to where you find them. Start a paragraph, mark something **important**, or leave yourself a *small reminder*.\n\n## Next steps\n\n- Read the [Hibi guide](https://docs.hibi.garden/)\n- Try an inline command such as `git status`\n- Add a sentence to [[Reading list]]\n\n> Writing is a way of paying attention.\n";
+pub const READING: &str = "# Reading list\n\n- The Shape of Design\n- A Pattern Language\n- The Practice of Everyday Life\n";
+
+pub enum Origin {
+    File(PathBuf),
+    Sample,
+    Draft,
+}
+
+pub struct Note {
+    pub title: String,
+    pub origin: Origin,
+    pub original: String,
+    pub edit: TextEdit,
+    pub nodes: Vec<Node>,
+}
+
+impl Note {
+    fn new(title: String, origin: Origin, source: String, parser: &Parser) -> Self {
+        let edit = TextEdit::new(&source);
+        let mut note = Self {
+            title,
+            origin,
+            original: source,
+            edit,
+            nodes: Vec::new(),
+        };
+        note.reparse(parser);
+        note
+    }
+
+    pub fn reparse(&mut self, parser: &Parser) {
+        self.nodes = parser.parse(&self.edit.text).unwrap_or_else(|err| {
+            eprintln!("Hibi preview: {err}");
+            Vec::new()
+        });
+    }
+
+    pub fn changed(&self) -> bool {
+        self.edit.text != self.original
+    }
+
+    pub fn location(&self) -> String {
+        match &self.origin {
+            Origin::File(path) => path.display().to_string(),
+            Origin::Sample => "Sample note".into(),
+            Origin::Draft => "New note".into(),
+        }
+    }
+
+    pub fn active_lines(&self) -> std::ops::Range<usize> {
+        let source = &self.edit.text;
+        let start = self.edit.anchor.min(self.edit.focus);
+        let end = self.edit.anchor.max(self.edit.focus);
+        let from = source[..start].rfind('\n').map_or(0, |i| i + 1);
+        let to = source[end..].find('\n').map_or(source.len(), |i| end + i);
+        from..to
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Note(usize),
+    Blank(usize),
+}
+
+impl Tab {
+    pub fn key(self) -> String {
+        match self {
+            Self::Note(i) => format!("note-{i}"),
+            Self::Blank(i) => format!("blank-{i}"),
+        }
+    }
+}
+
+pub struct State {
+    pub parser: Parser,
+    // Append only. Sidebar order and editor identities are independent of tab order.
+    pub notes: Vec<Note>,
+    pub tabs: Vec<Tab>,
+    pub active: Option<Tab>,
+    pub drag: TabDragState,
+    next_blank: usize,
+    pub sidebar: bool,
+    pub source: bool,
+    pub theme: &'static str,
+    pub error: Option<String>,
+    pub confirm_quit: bool,
+}
+
+impl State {
+    pub fn load(path: Option<&Path>) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut s = Self {
+            parser: Parser::new()?,
+            notes: Vec::new(),
+            tabs: Vec::new(),
+            active: None,
+            next_blank: 0,
+            drag: TabDragState::new(),
+            sidebar: true,
+            source: false,
+            theme: DEFAULT_THEME,
+            error: None,
+            confirm_quit: false,
+        };
+        if let Some(path) = path {
+            s.open_file(path)?;
+        }
+        Ok(s)
+    }
+
+    pub fn active_note(&self) -> Option<usize> {
+        match self.active {
+            Some(Tab::Note(i)) => Some(i),
+            _ => None,
+        }
+    }
+
+    pub fn defer_exit(&mut self) -> bool {
+        self.confirm_quit = self.notes.iter().any(Note::changed);
+        self.confirm_quit
+    }
+
+    pub fn cancel_exit(&mut self, tx: &mut Tx) {
+        self.confirm_quit = false;
+        tx.cancel_quit();
+    }
+
+    pub fn samples(&mut self) {
+        if !self.notes.is_empty() {
+            return;
+        }
+        for (name, source) in [("Field notes.md", DEMO), ("Reading list.md", READING)] {
+            self.add(name.into(), Origin::Sample, source.into());
+        }
+        self.active = Some(Tab::Note(0));
+    }
+
+    fn add(&mut self, title: String, origin: Origin, source: String) {
+        let id = self.notes.len();
+        self.notes
+            .push(Note::new(title, origin, source, &self.parser));
+        self.open_note(id);
+    }
+
+    pub fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
+        let path = path.canonicalize()?;
+        if let Some(i) = self
+            .notes
+            .iter()
+            .position(|note| matches!(&note.origin, Origin::File(p) if p == &path))
+        {
+            self.open_note(i);
+        } else {
+            let source = std::fs::read_to_string(&path)?;
+            let title = path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned();
+            self.add(title, Origin::File(path), source);
+        }
+        Ok(())
+    }
+
+    pub fn new_note(&mut self, tx: &mut Tx) {
+        let mut title = "untitled.md".to_owned();
+        let mut n = 1;
+        while self.notes.iter().any(|note| note.title == title) {
+            n += 1;
+            title = format!("untitled {n}.md");
+        }
+        self.add(title, Origin::Draft, String::new());
+        self.focus_active(tx);
+    }
+
+    pub fn new_tab(&mut self, tx: &mut Tx) {
+        let tab = Tab::Blank(self.next_blank);
+        self.next_blank += 1;
+        self.tabs.push(tab);
+        self.active = Some(tab);
+        self.focus_active(tx);
+    }
+
+    pub fn open_note(&mut self, i: usize) {
+        let tab = Tab::Note(i);
+        // Open into the current blank, or jump to an existing tab without duplicating it.
+        if let Some(blank @ Tab::Blank(_)) = self.active {
+            let index = self.tabs.iter().position(|t| *t == blank).unwrap();
+            self.tabs.remove(index);
+            if !self.tabs.contains(&tab) {
+                self.tabs.insert(index, tab);
+            }
+        } else if !self.tabs.contains(&tab) {
+            self.tabs.push(tab);
+        }
+        self.active = Some(tab);
+    }
+
+    pub fn focus_active(&mut self, tx: &mut Tx) {
+        self.error = None;
+        if let Some(tab) = self.active {
+            tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
+        }
+        if let Some(i) = self.active_note() {
+            tx.scroll_into_view_in("files", format!("file-{i}"));
+            tx.focus(EDITOR, false);
+        } else {
+            tx.blur();
+        }
+    }
+
+    pub fn select_tab(&mut self, key: &str, tx: &mut Tx) {
+        if let Some(&tab) = self.tabs.iter().find(|t| t.key() == key) {
+            self.active = Some(tab);
+            self.focus_active(tx);
+        }
+    }
+
+    pub fn cycle(&mut self, delta: isize, tx: &mut Tx) {
+        if let Some(i) = self.tabs.iter().position(|t| Some(*t) == self.active) {
+            let next = (i as isize + delta).rem_euclid(self.tabs.len() as isize);
+            self.active = Some(self.tabs[next as usize]);
+            self.focus_active(tx);
+        }
+    }
+
+    pub fn close_tab(&mut self, key: &str, tx: &mut Tx) {
+        let Some(i) = self.tabs.iter().position(|t| t.key() == key) else {
+            return;
+        };
+        let tab = self.tabs.remove(i);
+        if self.active == Some(tab) {
+            self.active = self.tabs.get(i).or_else(|| self.tabs.last()).copied();
+        }
+        self.focus_active(tx);
+    }
+
+    pub fn reorder(&mut self, change: TabReorder, _: &mut Tx) {
+        if self
+            .tabs
+            .get(change.from)
+            .is_some_and(|t| t.key() == change.id)
+            && change.to < self.tabs.len()
+        {
+            let tab = self.tabs.remove(change.from);
+            self.tabs.insert(change.to, tab);
+        }
+    }
+}

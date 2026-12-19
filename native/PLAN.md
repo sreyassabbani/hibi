@@ -10,17 +10,45 @@ From `native/` in this checkout, run:
 devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo run --release -p hibi-native
 ```
 
-The prototype opens two sample notes. Set `HIBI_NOTE` to a UTF-8 Markdown file path
-to open an additional note. Edits are held in memory for the session.
+The prototype starts empty in Catppuccin Frappé. Use ⌘O to open local Markdown or
+text files, ⌘N to start a note, or **Try sample notes** to load the built-in
+Field notes and Reading list. Set `HIBI_NOTE` to start with one UTF-8 file and
+`HIBI_THEME` to override the bundled theme by ID.
+
+The sidebar lists notes opened in this session. ⌘T adds a blank tab, ⌘⌥← and
+⌘⌥→ switch tabs, ⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a
+closed note restores its edits and undo history. Files are read once. There is
+no workspace scan, external change detection or save path yet. Quitting with
+edits asks for confirmation, including edits in closed tabs.
 
 The source and live-preview modes share a Rune text model and its undo history.
 The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian
 extensions and conceals supported markers outside the active line. For now it
 covers headings, emphasis, inline code, inline links, wikilinks, and unordered
-list markers. The title bar, tabs, sidebar, and theme tokens are implemented.
+list markers. The shell uses Rune Kit's tab strip and sidebar with Hibi's theme tokens.
 The Electron reference capture covers light and dark with a formatted note,
 workspace tree, and three tabs. The native prototype still differs in the
 formatting toolbar, file tree, block widgets, and transitions.
+
+### Checking a shell change
+
+Test a complete interaction before marking a feature ready. For example, open
+a note, hover and press the selected row and tab, edit the note, close its tab
+from the focused editor, reopen it from the sidebar and undo the edit.
+
+- Run `cargo test --release -p hibi-native` in the Rust shell. The tests check
+  rendered selection colors, motion, keyboard dispatch and tab overflow at
+  the minimum window size.
+- Compare the same state and dimensions with the Electron reference from
+  `tools/electron-reference/capture.mjs`. For a repeatable native capture,
+  run `cargo run --release -p hibi-native -- --scene samples --snap /tmp/hibi-samples.png --scale 1 --at 1`.
+  Add `--chrome` to inspect traffic-light placement. Use `--scene light` and
+  `--scene dark` for the reference themes.
+- Check the live Mac window too. Exercise the native file picker on a disposable
+  file, shortcuts with editor focus, sidebar reversal during motion and quit
+  cancellation. Headless dialog responses bypass the platform file picker.
+
+### Editor progress
 
 The new document crate has a versioned, immutable UTF-16 rope with TypeScript
 oracle tests. The prototype still uses Rune's text model. The semantics crate

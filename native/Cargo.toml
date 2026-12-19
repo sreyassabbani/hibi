@@ -9,6 +9,7 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 # Rune is pre-release: pin an exact dev revision and bump deliberately.
 rune = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "98390fee5707b65f9a311d12433aa5456f05ad9c", default-features = false, features = ["shell-layout"] }
 
 # Fast iteration: dependencies (Rune included) are optimized once and cached; our crates stay
 # quick to rebuild, and debug builds still run Rune's renderer at usable speed.

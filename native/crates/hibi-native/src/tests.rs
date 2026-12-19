@@ -1,0 +1,299 @@
+use super::*;
+use crate::session::{DEMO, READING, Tab};
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
+use std::time::Instant;
+
+const DT: f64 = 1.0 / 60.0;
+
+fn runtime(state: State) -> Runtime<State> {
+    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(false, 2.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn quitting_checks_closed_drafts_and_cancel_keeps_them_recoverable() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("Keep me".into()));
+    rt.frame(DT);
+    command(&mut rt, 'w');
+    assert_eq!(rt.request_close(), CloseResponse::Defer);
+    rt.frame(DT);
+    rt.click("cancel-quit");
+    rt.click("file-0");
+    assert_eq!(rt.state.notes[0].edit.text, "Keep me");
+    command(&mut rt, 'z');
+    assert_eq!(rt.request_close(), CloseResponse::Close);
+}
+
+fn samples() -> Runtime<State> {
+    let mut rt = runtime(State::load(None).unwrap());
+    rt.click("samples");
+    rt
+}
+
+fn command(rt: &mut Runtime<State>, key: char) {
+    rt.key(KeyEvent {
+        key: Key::Command(key),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    rt.settle_all();
+    rt.frame(DT);
+}
+
+#[test]
+fn open_only_selected_files_and_preserve_buffers_on_close_and_reopen() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../PLAN.md");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut rt = runtime(State::load(None).unwrap());
+    assert!(rt.state.tabs.is_empty() && rt.state.notes.is_empty());
+    assert_eq!(rt.state.theme, "catppuccin-frappe");
+    command(&mut rt, 't');
+    assert!(matches!(rt.state.active, Some(Tab::Blank(_))));
+    command(&mut rt, 'o');
+    assert!(rt.file_dialog_multiple());
+    rt.resolve_file_dialog_files(None).unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.tabs.len(), 1);
+    rt.click("welcome-open");
+    rt.resolve_file_dialog_files(Some(vec![path.clone(), path.canonicalize().unwrap()]))
+        .unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.tabs, [Tab::Note(0)]);
+    assert_eq!(rt.state.notes.len(), 1);
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    rt.ime(Ime::Commit("hello".into()));
+    rt.frame(DT);
+    let edited = rt.state.notes[0].edit.text.clone();
+    assert_ne!(edited, original);
+
+    command(&mut rt, 'w');
+    assert_eq!(rt.state.active, None);
+    assert!(rt.find("welcome").is_some());
+    rt.click("file-0");
+    assert_eq!(rt.state.notes[0].edit.text, edited);
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn close_and_cycle_tabs_from_the_focused_editor() {
+    let mut rt = samples();
+    rt.click("new-tab");
+    assert!(matches!(rt.state.active, Some(Tab::Blank(_))));
+    command(&mut rt, 'n');
+    assert_eq!(rt.state.tabs, [Tab::Note(0), Tab::Note(1), Tab::Note(2)]);
+    rt.ime(Ime::Commit("draft".into()));
+    rt.frame(DT);
+    assert_eq!(rt.state.notes[2].edit.text, "draft");
+
+    for (key, i) in [(Key::Right, 0), (Key::Left, 2)] {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::CMD | Mods::ALT,
+        });
+        rt.frame(DT);
+        assert_eq!(rt.state.active_note(), Some(i));
+    }
+
+    rt.click("t-note-0/pill/status/close");
+    assert_eq!(rt.state.active_note(), Some(2));
+    assert_eq!(rt.state.tabs, [Tab::Note(1), Tab::Note(2)]);
+    command(&mut rt, 'w');
+    assert_eq!(rt.state.active_note(), Some(1));
+    command(&mut rt, 'w');
+    assert!(rt.state.tabs.is_empty());
+    rt.click("file-2");
+    assert_eq!(rt.state.active_note(), Some(2));
+    assert_eq!(rt.state.notes[2].edit.text, "draft");
+    command(&mut rt, 't');
+    rt.click("file-2");
+    assert_eq!(rt.state.tabs, [Tab::Note(2)]);
+}
+
+#[test]
+fn narrow_window_reveals_new_tabs_and_sidebar_selections() {
+    let mut rt =
+        app(State::load(None).unwrap()).headless_runtime((640.0, 420.0), Env::new(false, 2.0));
+    rt.frame(0.0);
+    for _ in 0..6 {
+        command(&mut rt, 'n');
+        settle(&mut rt);
+    }
+    for i in [5, 0, 4] {
+        if i != 5 {
+            rt.click(&format!("file-{i}"));
+            settle(&mut rt);
+        }
+        assert_eq!(rt.state.active_note(), Some(i));
+        let close = format!("t-note-{i}/pill/status/close");
+        let (x, y) = rt.find(&close).unwrap();
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        assert!(rt.try_click(&close).is_ok(), "close button for note {i}");
+        assert!(!rt.state.tabs.contains(&Tab::Note(i)));
+    }
+}
+
+#[test]
+fn selection_survives_hover_press_and_pointer_exit() {
+    for id in [DEFAULT_THEME, DEFAULT_DARK, DEFAULT_LIGHT] {
+        let mut state = State::load(None).unwrap();
+        state.theme = id;
+        state.samples();
+        let mut rt = runtime(state);
+        rt.click("file-1");
+        let selected = color(hibi_theme::colorscheme(id).unwrap().colors.active);
+        for target in ["file-1", "t-note-1"] {
+            settle(&mut rt);
+            let (x, y) = rt.find(target).unwrap();
+            rt.pointer_move(x, y);
+            for stage in ["hover", "press", "exit"] {
+                if stage == "press" {
+                    rt.pointer_down(x, y);
+                } else if stage == "exit" {
+                    rt.pointer_up(x, y);
+                    rt.pointer_move(800.0, 400.0);
+                }
+                settle(&mut rt);
+                let elements = rt.elements();
+                let row = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("file-1"))
+                    .unwrap();
+                let tab = elements
+                    .iter()
+                    .find(|e| e.path.ends_with("t-note-1/pill"))
+                    .unwrap();
+                assert_eq!(row.rect[0], metrics::SPACE_2);
+                assert_eq!(row.rect[2], metrics::SIDEBAR_WIDTH - 2.0 * metrics::SPACE_2);
+                assert_eq!(row.radius, metrics::RADIUS_CONTROL);
+                assert_eq!(row.effective_fill, Some(selected), "{id} row {stage}");
+                assert_eq!(tab.effective_fill, Some(selected), "{id} tab {stage}");
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_slides_over_a_painted_surface_and_stops_taking_input() {
+    let mut rt = samples();
+    settle(&mut rt);
+    assert_eq!(rt.find("files-toggle").unwrap().1, TITLEBAR_HEIGHT / 2.0);
+    rt.click("files-toggle");
+    let mut moving = false;
+    for _ in 0..20 {
+        rt.frame(DT);
+        let elements = rt.elements();
+        let slot = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("sidebar-slot"))
+            .unwrap();
+        moving |= slot.rect[2] > 0.0 && slot.rect[2] < metrics::SIDEBAR_WIDTH;
+        assert_eq!(slot.opacity, 1.0);
+        assert_eq!(
+            slot.effective_fill,
+            Some(color(
+                hibi_theme::colorscheme(DEFAULT_THEME)
+                    .unwrap()
+                    .colors
+                    .sidebar
+            ))
+        );
+    }
+    assert!(moving);
+    assert!(!rt.state.sidebar);
+    assert!(rt.try_click("file-1").is_err());
+    assert_eq!(rt.state.active_note(), Some(0));
+    assert!(rt.find("files-toggle").unwrap().0 > 80.0);
+    command(&mut rt, '/');
+    rt.click("file-1");
+    assert_eq!(rt.state.active_note(), Some(1));
+}
+
+#[test]
+fn edits_follow_the_selected_note_across_source_and_preview() {
+    let mut rt = samples();
+    rt.click("t-note-1");
+    rt.ime(Ime::Commit("é 🌿".into()));
+    rt.frame(1.0 / 120.0);
+
+    let edited = rt.state.notes[1].edit.text.clone();
+    assert!(edited.contains("é 🌿"));
+    assert_eq!(rt.state.notes[0].edit.text, DEMO);
+    assert_eq!(
+        rt.state.notes[1].nodes,
+        rt.state.parser.parse(&edited).unwrap()
+    );
+
+    rt.click("source-toggle");
+    assert!(rt.state.source);
+    rt.click("file-0");
+    assert_eq!(rt.state.active_note(), Some(0));
+    rt.click("t-note-1");
+    rt.click("preview-toggle");
+    assert!(!rt.state.source);
+    assert_eq!(rt.state.notes[1].edit.text, edited);
+
+    rt.key(KeyEvent {
+        key: Key::Command('z'),
+        mods: rune::Mods::CMD,
+    });
+    rt.frame(1.0 / 120.0);
+    assert_eq!(rt.state.notes[1].edit.text, READING);
+    assert_eq!(
+        rt.state.notes[1].nodes,
+        rt.state.parser.parse(READING).unwrap()
+    );
+
+    rt.click("files-toggle");
+    assert!(!rt.state.sidebar);
+    assert!(rt.try_click("file-0").is_err());
+}
+
+#[test]
+#[ignore = "manual timing sample, run in release mode with --nocapture"]
+fn typing_cpu_sample() {
+    let path = std::env::var_os("HIBI_NOTE");
+    let mut state = State::load(path.as_deref().map(Path::new)).unwrap();
+    state.samples();
+    let note = &mut state.notes[0];
+    let source = note.original.clone();
+    let middle = source
+        .char_indices()
+        .take_while(|(i, _)| *i <= source.len() / 2)
+        .last()
+        .map_or(0, |(i, _)| i);
+    note.edit.set_caret(middle);
+    note.edit.focused = true;
+
+    let mut rt = runtime(state);
+    rt.frame(0.0);
+    let mut timings = Vec::new();
+    for _ in 0..100 {
+        let started = Instant::now();
+        rt.ime(Ime::Commit("a".into()));
+        rt.frame(1.0 / 120.0);
+        timings.push(started.elapsed());
+        assert_eq!(rt.state.notes[0].edit.text.len(), source.len() + 1);
+        let started = Instant::now();
+        rt.key(KeyEvent::from(Key::Backspace));
+        rt.frame(1.0 / 120.0);
+        timings.push(started.elapsed());
+        assert_eq!(rt.state.notes[0].edit.text, source);
+    }
+    timings.sort_unstable();
+    println!(
+        "{} bytes, {} edits, headless input + CPU frame p50 {:.2?}, p95 {:.2?}",
+        source.len(),
+        timings.len(),
+        timings[timings.len() / 2],
+        timings[timings.len() * 95 / 100]
+    );
+}
