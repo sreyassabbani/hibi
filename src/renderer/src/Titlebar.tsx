@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Code,
   Columns2,
+  FileSearch,
   FileText,
   PanelLeft,
   PanelRight,
@@ -40,6 +41,8 @@ export function Titlebar({
   onMode,
   hotkeys,
   platform,
+  quickOpen,
+  onQuickOpen,
   sidebarOpen,
   onSidebar,
   onSettings,
@@ -61,6 +64,10 @@ export function Titlebar({
   activeAddonTab,
   onSelectAddonTab,
   onCloseAddonTab,
+  blankTabs,
+  activeBlankTab,
+  onSelectBlankTab,
+  onCloseBlankTab,
   splitTabs,
   busy,
 }: {
@@ -72,6 +79,8 @@ export function Titlebar({
   onMode: (mode: (typeof documentViews)[number]) => void
   hotkeys: Hotkeys
   platform: string
+  quickOpen: boolean
+  onQuickOpen: () => void
   sidebarOpen: boolean
   onSidebar: () => void
   onSettings: () => void
@@ -93,6 +102,10 @@ export function Titlebar({
   activeAddonTab: string | null
   onSelectAddonTab: (id: string) => void
   onCloseAddonTab: (id: string) => void
+  blankTabs: readonly string[]
+  activeBlankTab: string | null
+  onSelectBlankTab: (id: string) => void
+  onCloseBlankTab: (id: string) => void
   splitTabs: { left: string; right: string } | null
   busy: boolean
 }) {
@@ -238,11 +251,14 @@ export function Titlebar({
         <div className="document-title">
           {settingsOpen ? (
             <span>Settings</span>
-          ) : document?.tabs.length === 0 && addonTabs.length === 0 ? (
+          ) : document?.tabs.length === 0 &&
+            addonTabs.length === 0 &&
+            blankTabs.length === 0 ? (
             <span>Hibi</span>
           ) : document?.tabsEnabled === false &&
             document.tabs.length > 0 &&
-            addonTabs.length === 0 ? (
+            addonTabs.length === 0 &&
+            blankTabs.length === 0 ? (
             <span
               className="single-document-title"
               data-tooltip={document.name}
@@ -273,13 +289,17 @@ export function Titlebar({
               activeAddonTab={activeAddonTab}
               onSelectAddon={onSelectAddonTab}
               onCloseAddon={onCloseAddonTab}
+              blankTabs={blankTabs}
+              activeBlankTab={activeBlankTab}
+              onSelectBlankTab={onSelectBlankTab}
+              onCloseBlankTab={onCloseBlankTab}
               splitTabs={splitTabs}
             />
           ) : (
             <span>Hibi</span>
           )}
         </div>
-        {!settingsOpen && !activeAddonTab && (
+        {!settingsOpen && !activeAddonTab && !activeBlankTab && (
           <nav className="view-switch" aria-label="Editor view">
             {(['normal', 'side-by-side', 'markdown'] as const).map((view) => {
               const label = view === 'markdown' ? 'Source view' : view
@@ -298,6 +318,16 @@ export function Titlebar({
               )
             })}
           </nav>
+        )}
+        {!settingsOpen && (
+          <IconButton
+            aria-label="Quick open"
+            title={`Quick open${hotkeys['quick-open'] ? ` (${shortcutLabels(hotkeys['quick-open'], platform).join('')})` : ''}`}
+            aria-pressed={quickOpen}
+            onClick={onQuickOpen}
+          >
+            <FileSearch size={16} strokeWidth={1.5} aria-hidden="true" />
+          </IconButton>
         )}
         {!settingsOpen && (
           <IconButton

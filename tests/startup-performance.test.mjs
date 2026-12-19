@@ -197,6 +197,14 @@ test('startup catalog stays within the main byte budget and leaves notices and a
   const obsidianPluginCatalogBytes = 1332
   // Reopening a saved note where it was left, from the place its tab last
   // reported and sent before the tab closes or Hibi quits, adds 752 (#699).
+  // Adding Quick Open (Cmd+P), Workspace Search (Cmd+Shift+F) sidebar & line
+  // jump, Toggle Backlinks (Cmd+;), Find-bar/Workspace-search CSS polish,
+  // Quick Open titlebar button, and New Tab (Cmd+T) blank page (keeping
+  // FileFinder, WorkspaceSearch, and BlankTabPage lazy) adds 6,249 bytes.
+  // Consolidating tab-deck state, BlankTabPage idle loading, Control+Tab /
+  // Control+Shift+Tab command dispatch, and focus recovery adds 1,345 bytes.
+  // Targeted blank-tab consumption, closeAddonTab reconciliation, busy/focusUnsafe
+  // tab-switch guards, and focus-recovery pane reveal add 1,067 bytes.
   const bytes = initial.reduce((sum, chunk) => sum + chunk.bytes, 0)
   assert.ok(
     bytes <=
@@ -246,6 +254,10 @@ test('startup catalog stays within the main byte budget and leaves notices and a
         227 +
         752 +
         291 +
+        3296 +
+        2953 +
+        1345 +
+        1067 +
         obsidianPluginCatalogBytes,
     `startup catalog grew to ${bytes} bytes`,
   )

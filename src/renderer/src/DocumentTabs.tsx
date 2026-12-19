@@ -12,6 +12,7 @@ import { IconButton } from '../../ui/Controls'
 import type { MenuApi } from '../../ui/menus'
 import type { ViewEntry } from './addon-views'
 import { retainClosingTabs } from './retained-tabs'
+import { buildTabStrip, resolveActiveTabId } from './tab-deck'
 
 export function DocumentTabs({
   document,
@@ -25,6 +26,10 @@ export function DocumentTabs({
   activeAddonTab,
   onSelectAddon,
   onCloseAddon,
+  blankTabs,
+  activeBlankTab,
+  onSelectBlankTab,
+  onCloseBlankTab,
   splitTabs,
   paused,
 }: {
@@ -39,6 +44,10 @@ export function DocumentTabs({
   activeAddonTab: string | null
   onSelectAddon: (id: string) => void
   onCloseAddon: (id: string) => void
+  blankTabs: readonly string[]
+  activeBlankTab: string | null
+  onSelectBlankTab: (id: string) => void
+  onCloseBlankTab: (id: string) => void
   splitTabs: { left: string; right: string } | null
   paused: boolean
 }) {
@@ -64,11 +73,21 @@ export function DocumentTabs({
   const [rendered, setRendered] = useState(document.tabs)
   const tabIds = document.tabs.map((tab) => tab.id).join(',')
   // One membership set per tab-list change serves retention, closing rows, and cleanup.
-  const currentIds = useMemo(() => new Set(tabIds.split(',')), [tabIds])
-  const ordered = [
-    ...document.tabs.map((tab) => ({ id: tab.id, addon: false })),
-    ...addonTabs.map((tab) => ({ id: tab.id, addon: true })),
-  ]
+  const currentIds = useMemo(
+    () => new Set(tabIds ? tabIds.split(',') : []),
+    [tabIds],
+  )
+  const ordered = buildTabStrip({
+    documentTabs: document.tabs,
+    blankTabs,
+    addonTabs,
+  })
+  const currentActiveId = resolveActiveTabId({
+    activeAddonTabId: activeAddonTab,
+    activeBlankTabId: activeBlankTab,
+    documentTabId: document.tabId,
+    blankTabs,
+  })
   useLayoutEffect(() => {
     setRendered((previous) =>
       retainClosingTabs(previous, document.tabs, currentIds),
@@ -158,8 +177,7 @@ export function DocumentTabs({
     }
     if (
       navigationFocus.current &&
-      (navigationFocus.current === activeAddonTab ||
-        (!activeAddonTab && navigationFocus.current === document.tabId))
+      navigationFocus.current === currentActiveId
     ) {
       const id = navigationFocus.current
       navigationFocus.current = null
@@ -185,6 +203,8 @@ export function DocumentTabs({
     document.dirty,
     addonTabs,
     activeAddonTab,
+    blankTabs,
+    activeBlankTab,
   ])
   const openTabMenu = (
     id: string,
@@ -245,7 +265,7 @@ export function DocumentTabs({
           (event.shiftKey && event.key === 'F10')
         ) {
           const tab = ordered[index]
-          if (!tab || tab.addon) return
+          if (!tab || tab.kind !== 'document') return
           event.preventDefault()
           event.stopPropagation()
           const anchor = event.currentTarget.querySelector<HTMLElement>(
@@ -265,7 +285,7 @@ export function DocumentTabs({
           event.preventDefault()
           event.stopPropagation()
           const tab = ordered[index]
-          if (!tab || tab.addon) return
+          if (!tab || tab.kind !== 'document') return
           const left = event.key === 'ArrowLeft'
           // Queued moves may run after focus has gone elsewhere.
           const started = onMove(tab.id, left ? -1 : 1)
@@ -289,7 +309,8 @@ export function DocumentTabs({
           if (tab) {
             cancelNavigationFocus()
             navigationFocus.current = tab.id
-            if (tab.addon) onSelectAddon(tab.id)
+            if (tab.kind === 'addon') onSelectAddon(tab.id)
+            else if (tab.kind === 'blank') onSelectBlankTab(tab.id)
             else onSelect(tab.id)
             event.currentTarget
               .querySelector<HTMLButtonElement>(
@@ -302,7 +323,7 @@ export function DocumentTabs({
     >
       {rendered.map((tab) => {
         const closing = !currentIds.has(tab.id)
-        const selected = !activeAddonTab && tab.id === document.tabId
+        const selected = tab.id === currentActiveId
         const name = selected ? document.name : tab.name
         const dirty = selected ? document.dirty : tab.dirty
         return (
@@ -438,6 +459,56 @@ export function DocumentTabs({
               aria-label={`Close ${name}`}
               title="Close tab"
               onClick={() => onClose(tab.id)}
+            >
+              <X size={12} />
+            </IconButton>
+          </div>
+        )
+      })}
+      {blankTabs.map((id) => {
+        const selected = !activeAddonTab && id === activeBlankTab
+        const name = 'New tab'
+        return (
+          <div
+            className="document-tab"
+            key={id}
+            data-active={selected}
+            data-tab-key={id}
+            ref={selected ? active : undefined}
+          >
+            <button
+              type="button"
+              role="tab"
+              id={`blank-tab-${id}`}
+              aria-controls="blank-tab-panel"
+              className="document-name"
+              data-tab-id={id}
+              aria-label={name}
+              aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              data-tooltip={name}
+              onMouseDown={(event) => {
+                if (event.button === 1) event.preventDefault()
+                if (event.button === 0)
+                  event.currentTarget.focus({ preventScroll: true })
+              }}
+              onAuxClick={(event) => {
+                if (event.button !== 1) return
+                event.preventDefault()
+                onCloseBlankTab(id)
+              }}
+              onClick={() => {
+                cancelNavigationFocus()
+                if (!selected) onSelectBlankTab(id)
+              }}
+            >
+              <span>{name}</span>
+            </button>
+            <IconButton
+              className="tab-close"
+              aria-label={`Close ${name}`}
+              title="Close tab"
+              onClick={() => onCloseBlankTab(id)}
             >
               <X size={12} />
             </IconButton>

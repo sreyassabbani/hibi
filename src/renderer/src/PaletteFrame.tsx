@@ -37,9 +37,17 @@ export type PaletteFrameParts = {
  * method's composition stay where they are.
  */
 export function PaletteFrame({
+  label = 'Command palette',
+  searchLabel = 'Search commands',
+  placeholder = 'Search commands…',
+  closeLabel = 'Close command palette',
   onClose,
   children,
 }: {
+  label?: string
+  searchLabel?: string
+  placeholder?: string
+  closeLabel?: string
   onClose: () => void
   children: (parts: PaletteFrameParts) => ReactNode
 }) {
@@ -55,7 +63,7 @@ export function PaletteFrame({
     <Modal
       ref={dialog}
       className="command-palette"
-      aria-label="Command palette"
+      aria-label={label}
       onKeyDown={(event) => behaviour.current.onDialogKeyDown?.(event)}
       onDismiss={close}
     >
@@ -66,12 +74,12 @@ export function PaletteFrame({
           variant="inline"
           ref={input}
           role="combobox"
-          aria-label="Search commands"
+          aria-label={searchLabel}
           aria-expanded="true"
           aria-controls="command-results"
           aria-autocomplete="list"
           aria-activedescendant={active}
-          placeholder="Search commands…"
+          placeholder={placeholder}
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -91,7 +99,7 @@ export function PaletteFrame({
         <IconButton
           type="button"
           className="palette-close"
-          aria-label="Close command palette"
+          aria-label={closeLabel}
           title="Close (Escape)"
           onClick={close}
         >

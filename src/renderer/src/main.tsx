@@ -123,6 +123,13 @@ import { settingsPages } from './settings-pages'
 import { sourceView } from './source-view'
 import { TabSplitDrop } from './TabSplitDrop'
 import { Titlebar } from './Titlebar'
+import {
+  buildTabStrip,
+  createBlankTabsStore,
+  nextCycledTab,
+  resolveActiveTabId,
+  resolveCloseTabTarget,
+} from './tab-deck'
 import { toolbar } from './toolbar'
 import { viewNotifications } from './view-notifications'
 import { WorkspaceSidebar } from './WorkspaceSidebar'
@@ -169,6 +176,18 @@ const BacklinksSidebar = lazy(() =>
     default: module.BacklinksSidebar,
   })),
 )
+const WorkspaceSearch = lazy(() =>
+  import('./WorkspaceSearch').then((module) => ({
+    default: module.WorkspaceSearch,
+  })),
+)
+const FileFinder = lazy(() =>
+  import('./FileFinder').then((module) => ({
+    default: module.FileFinder,
+  })),
+)
+let blankTabModule: Promise<typeof import('./BlankTabPage')> | undefined
+const loadBlankTabPage = () => (blankTabModule ??= import('./BlankTabPage'))
 // Commands a file operation would drop wait for it instead; true marks those
 // that act on the shown tab. Undo and redo act on the text as it is when they
 // run, so they drop.
@@ -183,9 +202,15 @@ const waitsForOperation: Partial<
   save: true,
   saveAs: true,
   new: false,
+  'new-tab': false,
+  'quick-open': false,
   open: false,
   'open-workspace': false,
 }
+
+// Sidebar panels are addon views too, but only tab views sit in the tab strip.
+const tabViews = (views: ReturnType<typeof addonViews.snapshot>) =>
+  views.instances.filter((entry) => entry.definition.location === 'tab')
 
 function App() {
   startupMark('app-render')
@@ -277,6 +302,7 @@ function App() {
   } = useSplitTabs()
   const splitLeftId = splitTabs?.left
   const splitRightId = splitTabs?.right
+  const [blankTabsStore] = useState(() => createBlankTabsStore())
   const focusQueue = useRef<Promise<void>>(Promise.resolve())
   const focusPending = useRef(false)
   const focusUnsafe = useRef(false)
@@ -284,6 +310,10 @@ function App() {
   const setFocusUnsafe = (unsafe: boolean) => {
     focusUnsafe.current = unsafe
     setFocusRecoveryNeeded(unsafe)
+    if (unsafe) {
+      addonViews.selectDocument()
+      blankTabsStore.deactivate()
+    }
   }
   // A tab's caret and history steps are its pane's: its own view's alone, or
   // those of the split pane that shows it. They follow the tab between them,
@@ -456,8 +486,9 @@ function App() {
     }
   }
 
-  function showDocument(since?: number) {
+  function showDocument(since?: number, consumeBlankId: string | null = null) {
     addonViews.selectDocument()
+    if (consumeBlankId) blankTabsStore.consume(consumeBlankId)
     if (since === undefined || !settingsOpenedSince(since))
       setSettingsOpen(false)
   }
@@ -527,7 +558,9 @@ function App() {
   // The editor is writable again for this, so busy no longer holds the queue.
   const insertingMedia = useRef(false)
   const shownTab = () =>
-    addonViews.snapshot().activeTab ?? currentDocument.current?.tabId
+    addonViews.snapshot().activeTab ??
+    blankTabsStore.snapshot().activeId ??
+    currentDocument.current?.tabId
   function dropWhileBusy() {
     return (
       fileDialogOpen.current || focusUnsafe.current || sessionSuspended.current
@@ -636,8 +669,146 @@ function App() {
     recordSettings(settingsOpen, settingsCategory)
   }, [recordSettings, settingsOpen, settingsCategory])
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [quickOpen, setQuickOpen] = useState(false)
+  const blankTabState = useSyncExternalStore(
+    blankTabsStore.subscribe,
+    blankTabsStore.snapshot,
+  )
+  const blankTabs = blankTabState.tabs
+  const activeBlankTab = blankTabState.activeId
+  const [BlankTabBody, setBlankTabBody] =
+    useState<typeof import('./BlankTabPage').BlankTabPage>()
+  useEffect(() => {
+    if (BlankTabBody) return
+    let active = true
+    const load = () => {
+      void loadBlankTabPage().then(
+        ({ BlankTabPage }) => {
+          if (active) setBlankTabBody(() => BlankTabPage)
+        },
+        () => {
+          blankTabModule = undefined
+        },
+      )
+    }
+    let idle = 0
+    if (activeBlankTab) load()
+    else idle = requestIdleCallback(load)
+    return () => {
+      active = false
+      if (idle) cancelIdleCallback(idle)
+    }
+  }, [activeBlankTab, BlankTabBody])
+  function scheduleDocumentFocus(tabId: string, intent: number) {
+    requestAnimationFrame(() => {
+      if (
+        blankTabsStore.snapshot().activeId ||
+        addonViews.snapshot().activeTab ||
+        currentDocument.current?.tabId !== tabId ||
+        settingsOpenedSince(intent)
+      )
+        return
+      focusEditor({
+        preventScroll: true,
+      })
+    })
+  }
+  function restoreTabAfterBlankClose(returnTabId: string | null) {
+    const intent = settingsIntent.current
+    if (returnTabId) {
+      const addon = addonViews
+        .snapshot()
+        .instances.find((entry) => entry.id === returnTabId)
+      if (addon) {
+        addon.handle.show()
+        return
+      }
+      if (tabOpen(returnTabId)) {
+        if (returnTabId === currentDocument.current?.tabId) {
+          showDocument(intent)
+          scheduleDocumentFocus(returnTabId, intent)
+        } else {
+          selectTab(returnTabId, intent)
+        }
+        return
+      }
+    }
+    const fallbackId = currentDocument.current?.tabId
+    showDocument(intent)
+    if (fallbackId) scheduleDocumentFocus(fallbackId, intent)
+  }
+  function openBlankTab() {
+    if (focusUnsafe.current) {
+      addonViews.selectDocument()
+      blankTabsStore.deactivate()
+      void retryDocumentFocus()
+      return
+    }
+    if (busyRef.current) {
+      wait('new-tab', (go) => go && openBlankTab())
+      return
+    }
+    showTitlebar()
+    setPaletteOpen(false)
+    setQuickOpen(false)
+    setSettingsOpen(false)
+    void loadBlankTabPage()
+    const currentAddon = addonViews.snapshot().activeTab
+    const previousTabId =
+      currentAddon ??
+      blankTabsStore.snapshot().activeId ??
+      currentDocument.current?.tabId ??
+      null
+    addonViews.selectDocument()
+    blankTabsStore.open(previousTabId)
+  }
+  function selectBlankTab(id: string) {
+    if (focusUnsafe.current) {
+      addonViews.selectDocument()
+      blankTabsStore.deactivate()
+      void retryDocumentFocus()
+      return
+    }
+    if (busyRef.current) {
+      wait(
+        'select',
+        (go) =>
+          go &&
+          blankTabsStore.snapshot().tabs.includes(id) &&
+          selectBlankTab(id),
+      )
+      return
+    }
+    addonViews.selectDocument()
+    blankTabsStore.select(id)
+  }
+  function closeBlankTab(id: string) {
+    const result = blankTabsStore.close(id)
+    if (!result.closed || !result.wasActive || result.nextActiveBlankId) return
+    restoreTabAfterBlankClose(result.returnTabId)
+  }
+  function closeAddonTab(id: string) {
+    addonViews
+      .snapshot()
+      .instances.find((tab) => tab.id === id)
+      ?.handle.close()
+    if (!focusUnsafe.current && !currentDocument.current?.tabs.length) {
+      const views = addonViews.snapshot()
+      blankTabsStore.reconcileOpenDocuments(
+        [],
+        tabViews(views).map((entry) => entry.id),
+        views.activeTab,
+      )
+    }
+  }
   const [PaletteBody, setPaletteBody] =
     useState<typeof import('./CommandPalette').PaletteBody>()
+  useEffect(() => {
+    const timer = requestIdleCallback(() => {
+      void import('./FileFinder')
+    })
+    return () => cancelIdleCallback(timer)
+  }, [])
   useEffect(() => {
     if (PaletteBody) return
     let active = true
@@ -675,7 +846,29 @@ function App() {
     if (settingsOpen || paletteOpen) setSettingsLoaded(true)
   }, [settingsOpen, paletteOpen])
   const [findOpen, setFindOpen] = useState(false)
+  const [searchFocusTick, setSearchFocusTick] = useState(0)
+  const [recentPaths, setRecentPaths] = useState<string[]>([])
+  const pendingLineJump = useRef<{
+    path: string
+    line: number
+    token: number
+  } | null>(null)
+  const lineJumpToken = useRef(0)
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null)
+  const activeWorkspacePathRef = useRef<string | null | undefined>(undefined)
+  activeWorkspacePathRef.current = workspace?.activePath
+  useEffect(() => {
+    const activePath = workspace?.activePath
+    if (!activePath) return
+    setRecentPaths((previous) =>
+      previous[0] === activePath
+        ? previous
+        : [activePath, ...previous.filter((item) => item !== activePath)].slice(
+            0,
+            50,
+          ),
+    )
+  }, [workspace?.activePath])
   const workspaceView = useMemo(
     () => createWorkspaceView(window.hibi, setWorkspace),
     [],
@@ -954,6 +1147,12 @@ function App() {
         else setSidebarOpen(false)
       },
       openTab: () => {
+        if (focusUnsafe.current) {
+          addonViews.selectDocument()
+          blankTabsStore.deactivate()
+          void retryDocumentFocus()
+          return
+        }
         setZen(false)
         setSettingsOpen(false)
         showTitlebar()
@@ -1123,7 +1322,7 @@ function App() {
   useEffect(() => {
     if (
       addonHost.allReady &&
-      !['none', 'outline', 'backlinks'].includes(rightSidebarView) &&
+      !['none', 'outline', 'backlinks', 'search'].includes(rightSidebarView) &&
       !addonHost.sidebarViews.some((view) => view.id === rightSidebarView)
     ) {
       setRightSidebarView('none')
@@ -1246,6 +1445,7 @@ function App() {
     if (
       settingsOpen ||
       paletteOpen ||
+      quickOpen ||
       findOpen ||
       !(target instanceof HTMLElement) ||
       !target.closest('[contenteditable="true"]')
@@ -1258,7 +1458,14 @@ function App() {
 
   function openPalette() {
     showTitlebar()
+    setQuickOpen(false)
     setPaletteOpen(true)
+  }
+
+  function toggleQuickOpen() {
+    showTitlebar()
+    setPaletteOpen(false)
+    setQuickOpen((open) => !open)
   }
 
   function openSettings(
@@ -1336,6 +1543,7 @@ function App() {
     if (!markdownDocument && mode === 'normal') setMode('side-by-side')
     showTitlebar()
     setPaletteOpen(false)
+    setQuickOpen(false)
     if (findOpen) {
       const input =
         window.document.querySelector<HTMLInputElement>('.find-bar input')
@@ -1469,11 +1677,12 @@ function App() {
       startBusy()
       // The startup folder can open here, so its vault prompt may open Settings first.
       const intent = settingsIntent.current
+      const launchedBlankId = blankTabsStore.snapshot().activeId
       try {
         const result = await window.hibi.openExternalDocuments()
         if (result.document) {
           await acceptOperationDocument(result.document, true)
-          showDocument(intent)
+          showDocument(intent, launchedBlankId)
           refreshWorkspaceView()
         }
         if (result.errors.length) setError(result.errors.join('\n'))
@@ -1563,6 +1772,7 @@ function App() {
       setSavingTab(saving ? (currentDocument.current?.tabId ?? null) : null)
       setError('')
       const intent = settingsIntent.current
+      const launchedBlankId = blankTabsStore.snapshot().activeId
       try {
         const next = await (command === 'new'
           ? window.hibi.newDocument()
@@ -1578,7 +1788,8 @@ function App() {
               next,
               command === 'new' || command === 'open',
             )
-          if (command === 'new' || command === 'open') showDocument(intent)
+          if (command === 'new' || command === 'open')
+            showDocument(intent, launchedBlankId)
           refreshWorkspaceView()
         }
         return Boolean(next)
@@ -1709,6 +1920,82 @@ function App() {
     })
   }
 
+  const revealLineInActiveTab = useCallback((line: number): boolean => {
+    const doc = currentDocument.current
+    if (!doc) return false
+    const session = documentRuntime.session(doc.tabId)
+    const source = session?.snapshot()
+    const view = documentRuntime.captureActiveView()
+    if (!source || !view) return false
+    const selected = editorViewRegistry.getSelection(view)
+    if (!selected.ok) return false
+    const clamped = Math.min(Math.max(1, Math.trunc(line)), source.lineCount)
+    const rawOffset = source.lineStart(clamped)
+    if (rawOffset === null) return false
+    const position = source.rawToEditor(rawOffset)
+    if (position === null) return false
+    if (
+      !editorViewRegistry.setSelection({
+        ...selected.value,
+        anchor: position,
+        head: position,
+      }).ok
+    )
+      return false
+    if (!editorViewRegistry.reveal({ ...selected.value, position }).ok)
+      return false
+    requestAnimationFrame(() => focusEditor({ preventScroll: true }))
+    return true
+  }, [])
+
+  const flushPendingLineJump = useCallback(() => {
+    const target = pendingLineJump.current
+    if (!target || activeWorkspacePathRef.current !== target.path) return
+    pendingLineJump.current = null
+    if (
+      !revealLineInActiveTab(target.line) &&
+      pendingLineJump.current === null &&
+      lineJumpToken.current === target.token
+    )
+      pendingLineJump.current = target
+  }, [revealLineInActiveTab])
+
+  useEffect(() => {
+    const unsubscribe = editorViewRegistry.subscribe(flushPendingLineJump)
+    return () => {
+      unsubscribe()
+    }
+  }, [flushPendingLineJump])
+
+  useEffect(() => {
+    void workspace?.activePath
+    flushPendingLineJump()
+  }, [workspace?.activePath, flushPendingLineJump])
+
+  function openSearchMatch(path: string, line: number) {
+    const token = ++lineJumpToken.current
+    if (workspace?.activePath === path && revealLineInActiveTab(line)) {
+      pendingLineJump.current = null
+      if (sidebarResize.overlay) {
+        setSidebarOpen(false)
+        setRightSidebarOpen(false)
+      }
+      return
+    }
+    pendingLineJump.current = { path, line, token }
+    void openFile(path).then((opened) => {
+      if (pendingLineJump.current?.token !== token) return
+      if (!opened) {
+        pendingLineJump.current = null
+        return
+      }
+      requestAnimationFrame(() => {
+        if (pendingLineJump.current?.token !== token) return
+        flushPendingLineJump()
+      })
+    })
+  }
+
   async function openFile(
     path: string,
     owner?: string,
@@ -1724,6 +2011,7 @@ function App() {
     startBusy()
     setError('')
     const intent = settingsIntent.current
+    const launchedBlankId = blankTabsStore.snapshot().activeId
     try {
       const next = await window.hibi.openWorkspaceFile(path, target)
       if (next) {
@@ -1734,8 +2022,10 @@ function App() {
         const selected = views.instances.find(
           (view) => view.id === views.activeTab,
         )
-        if (!owner || selected?.definition.owner !== owner)
+        if (!owner || selected?.definition.owner !== owner) {
           addonViews.selectDocument()
+          if (launchedBlankId) blankTabsStore.consume(launchedBlankId)
+        }
         setSettingsOpen(settingsOpenedSince(intent))
         refreshWorkspaceView()
         if (sidebarResize.overlay) setSidebarOpen(false)
@@ -1868,6 +2158,7 @@ function App() {
         'Another file operation is in progress. Wait for it to finish, then try again.',
       )
     startBusy()
+    const launchedBlankId = blankTabsStore.snapshot().activeId
     try {
       const result = await window.hibi.workspaceAction(action, false)
       if (result) {
@@ -1877,7 +2168,20 @@ function App() {
           action.action === 'new-file',
         )
         refreshWorkspaceView()
-        if (action.action === 'new-file') showDocument()
+        if (
+          action.action !== 'new-file' &&
+          result.document.tabs.length === 0 &&
+          !focusUnsafe.current
+        ) {
+          const views = addonViews.snapshot()
+          blankTabsStore.reconcileOpenDocuments(
+            [],
+            tabViews(views).map((entry) => entry.id),
+            views.activeTab,
+          )
+        }
+        if (action.action === 'new-file')
+          showDocument(undefined, launchedBlankId)
         if (action.action === 'new-file' || action.action === 'new-folder') {
           selectSidebarView('workspace')
           setSettingsOpen(false)
@@ -1943,12 +2247,13 @@ function App() {
     if (busyRef.current || dialogs.isOpen()) return
     startBusy()
     const intent = settingsIntent.current
+    const launchedBlankId = blankTabsStore.snapshot().activeId
     try {
       const result = await window.hibi.openDroppedFile(file, false)
       if (result?.document) {
         if ('workspace' in result) workspaceView.invalidate()
         await acceptOperationDocument(result.document, true)
-        showDocument(intent)
+        showDocument(intent, launchedBlankId)
         refreshWorkspaceView()
         if ('workspace' in result) {
           selectSidebarView('workspace')
@@ -1974,17 +2279,35 @@ function App() {
     if (busyRef.current || dialogs.isOpen()) return
     startBusy()
     const intent = settingsIntent.current
+    const hadOpenTabs = (currentDocument.current?.tabs.length ?? 0) > 0
+    const launchedBlankId = blankTabsStore.snapshot().activeId
     try {
       const next = await operation()
       if (!next) return
       await acceptOperationDocument(next, replaceLocal)
       refreshWorkspaceView()
-      if (revealDocument) {
-        showDocument(intent)
+      if (
+        revealDocument &&
+        (!blankTabsStore.snapshot().activeId ||
+          blankTabsStore.snapshot().activeId === launchedBlankId)
+      ) {
+        showDocument(intent, launchedBlankId)
         if (settingsIntent.current === intent)
           settingsNavigation.current.forward = []
       }
-      if (next.tabs.length === 0)
+      if (hadOpenTabs && next.tabs.length === 0 && !focusUnsafe.current) {
+        const views = addonViews.snapshot()
+        blankTabsStore.reconcileOpenDocuments(
+          [],
+          tabViews(views).map((entry) => entry.id),
+          views.activeTab,
+        )
+      }
+      if (
+        next.tabs.length === 0 &&
+        !blankTabsStore.snapshot().activeId &&
+        !addonViews.snapshot().activeTab
+      )
         requestAnimationFrame(() =>
           focusEditor({
             preventScroll: true,
@@ -2082,6 +2405,14 @@ function App() {
         // The previous tab may have closed; preload flushes its journal first.
         acceptDocument(await window.hibi.getDocument())
         setFocusUnsafe(false)
+        if (!currentDocument.current?.tabs.length) {
+          const views = addonViews.snapshot()
+          blankTabsStore.reconcileOpenDocuments(
+            [],
+            tabViews(views).map((entry) => entry.id),
+            views.activeTab,
+          )
+        }
         setError('')
         return true
       } catch (recoveryError) {
@@ -2129,24 +2460,27 @@ function App() {
       }
     })
     focusQueue.current = task
-    await task
-    if (focusQueue.current === task) {
-      focusPending.current = false
-      endBusy()
-      const latest = splitTabsRef.current
-      const actual = currentDocument.current?.tabId
-      if (
-        latest &&
-        actual &&
-        (actual === latest.left || actual === latest.right) &&
-        latest[latest.active] !== actual
-      ) {
-        const restored = actual === latest.left ? 'left' : 'right'
-        replaceSplit({ ...latest, active: restored })
-        setSelectedMode(
-          restored === 'left' ? latest.leftMode : latest.rightMode,
-        )
-        focusSplitSide.current = null
+    try {
+      await task
+    } finally {
+      if (focusQueue.current === task) {
+        focusPending.current = false
+        endBusy()
+        const latest = splitTabsRef.current
+        const actual = currentDocument.current?.tabId
+        if (
+          latest &&
+          actual &&
+          (actual === latest.left || actual === latest.right) &&
+          latest[latest.active] !== actual
+        ) {
+          const restored = actual === latest.left ? 'left' : 'right'
+          replaceSplit({ ...latest, active: restored })
+          setSelectedMode(
+            restored === 'left' ? latest.leftMode : latest.rightMode,
+          )
+          focusSplitSide.current = null
+        }
       }
     }
   }
@@ -2279,8 +2613,19 @@ function App() {
   const tabOpen = (id: string) =>
     currentDocument.current?.tabs.some((tab) => tab.id === id)
   function selectTab(id: string, intent = settingsIntent.current): void {
+    const wasHidden = Boolean(
+      addonViews.snapshot().activeTab || blankTabsStore.snapshot().activeId,
+    )
     if (focusUnsafe.current) {
+      // Reveal the document pane so recovery controls are visible, then retry.
+      addonViews.selectDocument()
+      blankTabsStore.deactivate()
       if (id === currentDocument.current?.tabId) void retryDocumentFocus()
+      else {
+        void retryDocumentFocus().then((recovered) => {
+          if (recovered && tabOpen(id)) selectTab(id, intent)
+        })
+      }
       return
     }
     if (busyRef.current) {
@@ -2288,6 +2633,7 @@ function App() {
       return
     }
     addonViews.selectDocument()
+    blankTabsStore.deactivate()
     // Refs, since a waiting click runs after this render.
     const split = splitTabsRef.current
     if (split && (id === split.left || id === split.right)) {
@@ -2303,16 +2649,28 @@ function App() {
         () => window.hibi.selectDocumentTab(id),
         settingsIntent.current === intent,
       )
+    else if (wasHidden) {
+      showDocument(intent)
+      scheduleDocumentFocus(id, intent)
+    }
   }
 
   // Like a note's tab, latest click wins; it runs while the addon tab is open.
   function selectAddonTab(id: string): void {
+    if (focusUnsafe.current) {
+      addonViews.selectDocument()
+      blankTabsStore.deactivate()
+      void retryDocumentFocus()
+      return
+    }
     if (busyRef.current) wait('select', (go) => go && selectAddonTab(id))
-    else
+    else {
+      blankTabsStore.deactivate()
       addonViews
         .snapshot()
         .instances.find((entry) => entry.id === id)
         ?.handle.show()
+    }
   }
 
   // A waiting close runs only while all of its tabs are still open.
@@ -2356,33 +2714,53 @@ function App() {
     return true
   }
 
-  // Follows the tab strip order: document tabs, then addon tabs.
+  // Follows the tab strip order: document tabs, blank tabs, then addon tabs.
   function cycleTab(step: 1 | -1) {
-    if (busyRef.current || settingsOpen || !document) return
-    const ids = [
-      ...document.tabs.map((tab) => tab.id),
-      ...addonTabs.map((tab) => tab.id),
-    ]
-    const index = ids.indexOf(activeAddonTab?.id ?? document.tabId)
-    if (index < 0 || ids.length < 2) return
-    const id = ids[(index + step + ids.length) % ids.length]!
-    const addon = addonTabs.find((tab) => tab.id === id)
-    if (addon) addon.handle.show()
-    // Leaving an addon tab hid the editor, so restore its focus too.
-    else if (activeAddonTab) void focusDocument(id)
-    else selectTab(id)
+    const liveDocument = currentDocument.current
+    if (busyRef.current || settingsVisible.current || !liveDocument) return
+    const views = addonViews.snapshot()
+    const blank = blankTabsStore.snapshot()
+    const strip = buildTabStrip({
+      documentTabs: liveDocument.tabs,
+      blankTabs: blank.tabs,
+      addonTabs: tabViews(views),
+    })
+    const activeId = resolveActiveTabId({
+      activeAddonTabId: views.activeTab,
+      activeBlankTabId: blank.activeId,
+      documentTabId: liveDocument.tabId,
+      blankTabs: blank.tabs,
+    })
+    const next = nextCycledTab(strip, activeId, step)
+    if (!next) return
+    const wasHidden = Boolean(views.activeTab || blank.activeId)
+    if (next.kind === 'addon') {
+      blankTabsStore.deactivate()
+      tabViews(views)
+        .find((tab) => tab.id === next.id)
+        ?.handle.show()
+    } else if (next.kind === 'blank') {
+      selectBlankTab(next.id)
+    } else if (wasHidden) {
+      blankTabsStore.deactivate()
+      addonViews.selectDocument()
+      void focusDocument(next.id)
+    } else {
+      selectTab(next.id)
+    }
   }
 
   /** Restores a saved version History returned. */
   async function restoreChosen(chosen: HistoryResult) {
     if (!chosen.large) return chosen.restore(setError)
     const intent = settingsIntent.current
+    const launchedBlankId = blankTabsStore.snapshot().activeId
     startBusy()
     try {
       const next = await window.hibi.restoreVersion(chosen.version)
       if (!next) return
       await acceptOperationDocument(next, true)
-      showDocument(intent)
+      showDocument(intent, launchedBlankId)
     } catch (error) {
       setError(String(error))
     } finally {
@@ -2395,7 +2773,12 @@ function App() {
       openPalette()
       return
     }
+    if (command === 'quick-open') {
+      toggleQuickOpen()
+      return
+    }
     setPaletteOpen(false)
+    setQuickOpen(false)
     if (command === 'back' || command === 'forward') {
       if (busyRef.current && dropWhileBusy()) return
       // Only document history has to wait for the file operation.
@@ -2421,13 +2804,29 @@ function App() {
       return
     }
     switch (command) {
-      case 'close-tab':
-        if (activeAddonTab) activeAddonTab.handle.close()
-        else if (document?.tabs.some((tab) => tab.id === document.tabId))
+      case 'new-tab':
+        openBlankTab()
+        break
+      case 'close-tab': {
+        const views = addonViews.snapshot()
+        const blank = blankTabsStore.snapshot()
+        const liveDocument = currentDocument.current
+        const target = resolveCloseTabTarget({
+          activeAddonTabId: views.activeTab,
+          activeBlankTabId: blank.activeId,
+          documentTabId: liveDocument?.tabId,
+          openDocumentTabIds: (liveDocument?.tabs ?? []).map((tab) => tab.id),
+          blankTabs: blank.tabs,
+        })
+        if (!target) break
+        if (target.kind === 'addon') closeAddonTab(target.id)
+        else if (target.kind === 'blank') closeBlankTab(target.id)
+        else
           void applyDocumentOperation(() =>
-            window.hibi.closeDocumentTab(document.tabId),
+            window.hibi.closeDocumentTab(target.id),
           )
         break
+      }
       case 'back':
       case 'forward':
         void applyDocumentOperation(() => window.hibi.navigateDocument(command))
@@ -2490,6 +2889,34 @@ function App() {
         break
       case 'find':
         openFind()
+        break
+      case 'workspace-search':
+        showTitlebar()
+        setSettingsOpen(false)
+        setZen(false)
+        if (rightSidebarOpen && rightSidebarView === 'search') {
+          setSearchFocusTick((tick) => tick + 1)
+        } else {
+          selectSidebarView('search', undefined, 'left')
+          setSearchFocusTick((tick) => tick + 1)
+        }
+        break
+      case 'show-backlinks':
+        if (
+          rightSidebarOpen &&
+          !zen &&
+          !settingsOpen &&
+          rightSidebarView === 'backlinks'
+        )
+          closeRightSidebar()
+        else if (
+          sidebarOpen &&
+          !zen &&
+          !settingsOpen &&
+          sidebarView === 'backlinks'
+        )
+          closeSidebar(false)
+        else selectSidebarView('backlinks', undefined, 'right')
         break
       case 'settings':
         toggleSettings()
@@ -2967,6 +3394,7 @@ function App() {
         },
       })
   }
+  const editorHidden = !!activeAddonTab || !!activeBlankTab
   const renderPane = (side: PaneSide) => {
     const paneDocument = splitTabs
       ? documentRuntime.get(splitTabs[side])
@@ -3008,26 +3436,32 @@ function App() {
         data-side={splitTabs ? side : undefined}
         data-active={active}
         id={active ? 'document-editor-panel' : 'split-document-editor-panel'}
-        hidden={!!activeAddonTab}
+        hidden={editorHidden}
         role={
           splitTabs
             ? 'region'
-            : paneDocument?.tabsEnabled === false && addonTabs.length === 0
+            : paneDocument?.tabsEnabled === false &&
+                addonTabs.length === 0 &&
+                blankTabs.length === 0
               ? 'region'
               : 'tabpanel'
         }
         aria-label={
           splitTabs
             ? `Editing ${paneDocument?.name ?? 'document'}`
-            : paneDocument?.tabsEnabled === false && addonTabs.length === 0
+            : paneDocument?.tabsEnabled === false &&
+                addonTabs.length === 0 &&
+                blankTabs.length === 0
               ? paneDocument.name
               : undefined
         }
         aria-labelledby={
           !splitTabs &&
           paneDocument &&
-          (paneDocument.tabsEnabled || addonTabs.length > 0) &&
-          !activeAddonTab
+          (paneDocument.tabsEnabled ||
+            addonTabs.length > 0 ||
+            blankTabs.length > 0) &&
+          !editorHidden
             ? `document-tab-${paneDocument.tabId}`
             : undefined
         }
@@ -3265,6 +3699,7 @@ function App() {
             ? settingsSidebarOpen
             : (sidebarOpen || rightSidebarOpen) && !zen) &&
           !paletteOpen &&
+          !quickOpen &&
           !dialogs.isOpen()
         ) {
           event.preventDefault()
@@ -3276,7 +3711,8 @@ function App() {
           event.key === 'Escape' &&
           findOpen &&
           !settingsOpen &&
-          !paletteOpen
+          !paletteOpen &&
+          !quickOpen
         ) {
           event.preventDefault()
           setFindOpen(false)
@@ -3286,6 +3722,7 @@ function App() {
           event.key === 'Escape' &&
           settingsOpen &&
           !paletteOpen &&
+          !quickOpen &&
           !dialogs.isOpen()
         ) {
           event.preventDefault()
@@ -3337,9 +3774,11 @@ function App() {
         addonTabs={addonTabs}
         activeAddonTab={activeAddonTab?.id ?? null}
         onSelectAddonTab={selectAddonTab}
-        onCloseAddonTab={(id) =>
-          addonTabs.find((tab) => tab.id === id)?.handle.close()
-        }
+        onCloseAddonTab={closeAddonTab}
+        blankTabs={blankTabs}
+        activeBlankTab={activeBlankTab}
+        onSelectBlankTab={selectBlankTab}
+        onCloseBlankTab={closeBlankTab}
         splitTabs={splitTabs}
         sidebarOpen={settingsOpen ? settingsSidebarOpen : sidebarOpen}
         onSidebar={toggleSidebar}
@@ -3348,6 +3787,8 @@ function App() {
         sidebarOverlay={sidebarResize.overlay}
         hotkeys={hotkeys}
         platform={info?.platform ?? 'darwin'}
+        quickOpen={quickOpen}
+        onQuickOpen={toggleQuickOpen}
         document={document}
         settingsOpen={settingsOpen}
         mode={mode}
@@ -3369,6 +3810,30 @@ function App() {
             )
           }
         </PaletteFrame>
+      )}
+      {quickOpen && (
+        <Suspense fallback={null}>
+          <FileFinder
+            entries={workspace?.entries ?? []}
+            {...(document?.tabs ? { tabs: document.tabs } : {})}
+            activePath={workspace?.activePath ?? null}
+            recentPaths={recentPaths}
+            platform={info?.platform ?? 'darwin'}
+            onClose={() => setQuickOpen(false)}
+            onOpen={(path) => {
+              setQuickOpen(false)
+              void openFile(path)
+            }}
+            {...(document?.tabsEnabled && document.tabs.length
+              ? {
+                  onOpenRight: (path: string) => {
+                    setQuickOpen(false)
+                    void openFileToRight(path)
+                  },
+                }
+              : {})}
+          />
+        </Suspense>
       )}
       {introductionOpen && (
         <Suspense fallback={null}>
@@ -3458,6 +3923,20 @@ function App() {
           }))
         }}
       />
+      {sidebarOpen && !zen && !settingsOpen && sidebarView === 'search' && (
+        <Suspense fallback={null}>
+          <WorkspaceSearch
+            overlay={sidebarResize.overlay}
+            onDismiss={() => closeSidebar(false)}
+            open
+            resize={documentSidebarResize}
+            workspace={workspace}
+            revision={document?.contentVersion}
+            focusRequest={searchFocusTick}
+            onSelectMatch={openSearchMatch}
+          />
+        </Suspense>
+      )}
       {sidebarOpen && !zen && !settingsOpen && sidebarView === 'backlinks' && (
         <Suspense fallback={null}>
           <BacklinksSidebar
@@ -3504,6 +3983,24 @@ function App() {
           }))
         }}
       />
+      {rightSidebarOpen &&
+        !zen &&
+        !settingsOpen &&
+        rightSidebarView === 'search' && (
+          <Suspense fallback={null}>
+            <WorkspaceSearch
+              side="right"
+              overlay={rightSidebarResize.overlay}
+              onDismiss={closeRightSidebar}
+              open
+              resize={documentRightSidebarResize}
+              workspace={workspace}
+              revision={document?.contentVersion}
+              focusRequest={searchFocusTick}
+              onSelectMatch={openSearchMatch}
+            />
+          </Suspense>
+        )}
       {rightSidebarOpen &&
         !zen &&
         !settingsOpen &&
@@ -3620,42 +4117,50 @@ function App() {
           (sidebarResize.overlay && (sidebarOpen || rightSidebarOpen) && !zen)
         }
       >
-        {!activeAddonTab && <EditorToolbar mode={mode} typing={typing} />}
-        {!activeAddonTab &&
-          (focusRecoveryNeeded || notifications.length > 0) && (
-            <div className="view-notifications">
-              {focusRecoveryNeeded && (
-                <DocumentNotice
-                  title="Could not restore document focus"
-                  message="Editing is paused to protect unsent changes."
-                  variant="warning"
-                >
-                  <Button onClick={() => void retryDocumentFocus()}>
-                    Retry document focus
-                  </Button>
-                </DocumentNotice>
-              )}
-              {notifications.map(({ id, notification }) => (
-                <DocumentNotice key={id} {...notification} />
-              ))}
-            </div>
-          )}
+        {!editorHidden && <EditorToolbar mode={mode} typing={typing} />}
+        {!editorHidden && (focusRecoveryNeeded || notifications.length > 0) && (
+          <div className="view-notifications">
+            {focusRecoveryNeeded && (
+              <DocumentNotice
+                title="Could not restore document focus"
+                message="Editing is paused to protect unsent changes."
+                variant="warning"
+              >
+                <Button onClick={() => void retryDocumentFocus()}>
+                  Retry document focus
+                </Button>
+              </DocumentNotice>
+            )}
+            {notifications.map(({ id, notification }) => (
+              <DocumentNotice key={id} {...notification} />
+            ))}
+          </div>
+        )}
         <div
           className="split-tab-pages"
-          data-split={!!splitTabs && !activeAddonTab}
+          data-split={!!splitTabs && !editorHidden}
         >
           {(splitTabs ? (['left', 'right'] as const) : (['left'] as const)).map(
             renderPane,
           )}
         </div>
-        {!activeAddonTab && (
+        {!editorHidden && (
           <TabSplitDrop
             disabled={busy}
             onSplit={(id) => void splitDocumentTab(id)}
           />
         )}
+        {activeBlankTab && BlankTabBody && (
+          <BlankTabBody
+            tabId={activeBlankTab}
+            hotkeys={hotkeys}
+            platform={info?.platform ?? 'darwin'}
+            onQuickOpen={toggleQuickOpen}
+            onNewPage={() => runAction('new')}
+          />
+        )}
         <AddonTab hidden={settingsOpen} />
-        <AddonPanel hidden={settingsOpen || zen || !!activeAddonTab} />
+        <AddonPanel hidden={settingsOpen || zen || editorHidden} />
       </div>
       {failed && (
         <p role="alert">

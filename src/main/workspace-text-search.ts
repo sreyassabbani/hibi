@@ -82,6 +82,7 @@ let client: SearchWorker | null = null
 let root = ''
 let extensions = ''
 let stopping: Promise<unknown> = Promise.resolve()
+let warmupTimer: ReturnType<typeof setTimeout> | null = null
 
 const changed = () => new Error('This search changed. Start again.')
 
@@ -243,6 +244,10 @@ function release(session: Session) {
 }
 
 function stop() {
+  if (warmupTimer) {
+    clearTimeout(warmupTimer)
+    warmupTimer = null
+  }
   for (const session of groups.values()) release(session)
   for (const session of sessions.values()) release(session)
   cursors.clear()
@@ -292,6 +297,55 @@ function failure(
   message: string,
 ): OperationResult<never, QueryFailure> {
   return { ok: false, code, message }
+}
+
+export function warmWorkspaceTextSearch(): void {
+  const selected = workspaceRoot()
+  const target = workspaceChangeCursor().target
+  if (!selected || !target) return
+  if (client && root === selected && !client.failed) return
+  if (warmupTimer) clearTimeout(warmupTimer)
+  warmupTimer = setTimeout(() => {
+    warmupTimer = null
+    void (async () => {
+      const currentSelected = workspaceRoot()
+      const currentTarget = workspaceChangeCursor().target
+      if (!currentSelected || !currentTarget) return
+      const supported = documentExtensions()
+      const showAllFiles = await showAllWorkspaceFiles()
+      const key = JSON.stringify([supported, showAllFiles])
+      if (
+        client &&
+        root === currentSelected &&
+        extensions === key &&
+        !client.failed
+      )
+        return
+      if (
+        client &&
+        (root !== currentSelected || extensions !== key || client.failed)
+      )
+        stop()
+      await stopping
+      await workspaceIndexCacheReady()
+      if (
+        workspaceRoot() !== currentSelected ||
+        workspaceChangeCursor().target?.workspaceId !==
+          currentTarget.workspaceId ||
+        client
+      )
+        return
+      root = currentSelected
+      extensions = key
+      client = new SearchWorker(
+        currentSelected,
+        currentTarget.workspaceId,
+        showAllFiles,
+        supported,
+      )
+    })().catch(() => {})
+  }, 150)
+  warmupTimer.unref()
 }
 
 export async function queryWorkspaceText(

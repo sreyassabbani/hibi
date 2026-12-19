@@ -9,7 +9,9 @@ export const HOTKEY_CHANNELS = {
 export const actions = [
   { id: 'palette', label: 'Command palette', category: 'app', key: 'k' },
   { id: 'new', label: 'New document', category: 'file', key: 'n' },
+  { id: 'new-tab', label: 'New tab', category: 'file', key: 't' },
   { id: 'close-tab', label: 'Close tab', category: 'file', key: 'w' },
+  { id: 'quick-open', label: 'Quick open…', category: 'file', key: 'p' },
   { id: 'open', label: 'Open document…', category: 'file', key: 'o' },
   {
     id: 'open-workspace',
@@ -23,6 +25,12 @@ export const actions = [
   { id: 'export-pdf', label: 'Export as PDF…', category: 'file', key: '' },
   { id: 'history', label: 'History', category: 'file', key: '' },
   { id: 'find', label: 'Find in document', category: 'edit', key: 'f' },
+  {
+    id: 'workspace-search',
+    label: 'Search in workspace',
+    category: 'edit',
+    key: 'shift+f',
+  },
   { id: 'settings', label: 'Open settings', category: 'preferences', key: ',' },
   {
     id: 'focus-notifications',
@@ -56,6 +64,12 @@ export const actions = [
     label: 'Toggle right sidebar',
     category: 'view',
     key: '',
+  },
+  {
+    id: 'show-backlinks',
+    label: 'Toggle backlinks',
+    category: 'view',
+    key: ';',
   },
   { id: 'toggle-zen', label: 'Toggle zen mode', category: 'view', key: '' },
   { id: 'normal', label: 'Normal view', category: 'view', key: 'shift+[' },
@@ -105,7 +119,16 @@ export function restoreHotkeys(
   }
   // New navigation defaults yield to an existing user binding.
   const defaults = defaultHotkeys(platform)
-  for (const id of ['back', 'forward', 'previous-tab', 'next-tab'] as const) {
+  for (const id of [
+    'back',
+    'forward',
+    'previous-tab',
+    'next-tab',
+    'new-tab',
+    'quick-open',
+    'workspace-search',
+    'show-backlinks',
+  ] as const) {
     const occupied = Object.entries(next).some(
       ([other, value]) => other !== id && value === defaults[id],
     )
@@ -296,6 +319,16 @@ export function accelerator(shortcut: string): string {
     arrowdown: 'Down',
     arrowleft: 'Left',
     arrowright: 'Right',
+    tab: 'Tab',
+    space: 'Space',
+    enter: 'Enter',
+    escape: 'Escape',
+    backspace: 'Backspace',
+    delete: 'Delete',
+    home: 'Home',
+    end: 'End',
+    pageup: 'PageUp',
+    pagedown: 'PageDown',
   }
   return shortcut
     ? shortcut
@@ -303,6 +336,18 @@ export function accelerator(shortcut: string): string {
         .map((key) => keys[key] ?? key)
         .join('+')
     : ''
+}
+
+export function commandForShortcut(
+  shortcut: string,
+  hotkeys: Hotkeys,
+): AppCommand | undefined {
+  if (!shortcut) return undefined
+  const assigned = actions.find(({ id }) => hotkeys[id] === shortcut)?.id
+  if (assigned) return assigned
+  if (shortcut === 'ctrl+tab') return 'next-tab'
+  if (shortcut === 'ctrl+shift+tab') return 'previous-tab'
+  return undefined
 }
 
 export function shortcutLabels(shortcut: string, platform: string): string[] {

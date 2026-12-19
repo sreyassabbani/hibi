@@ -70,6 +70,7 @@ import {
   type AppCommand,
   accelerator,
   actions,
+  commandForShortcut,
   HOTKEY_CHANNELS,
   shortcutFromEvent,
 } from '../shared/hotkeys'
@@ -1359,6 +1360,14 @@ function createWindow(
       event.preventDefault()
       if (!input.isAutoRepeat)
         window.webContents.send(ADDON_HOTKEY_CHANNELS.invoke, addon)
+      return
+    }
+    const fallback = shortcut
+      ? commandForShortcut(shortcut, hotkeys)
+      : undefined
+    if (fallback) {
+      event.preventDefault()
+      if (!input.isAutoRepeat) sendCommand(window, fallback)
     }
   })
   let allowClose = false
@@ -1666,6 +1675,16 @@ function installMenu(): void {
           click: command('new'),
         },
         {
+          label: 'New tab',
+          accelerator: accelerator(hotkeys['new-tab']),
+          click: command('new-tab'),
+        },
+        {
+          label: 'Quick open…',
+          accelerator: accelerator(hotkeys['quick-open']),
+          click: command('quick-open'),
+        },
+        {
           label: 'Open…',
           accelerator: accelerator(hotkeys.open),
           click: command('open'),
@@ -1730,6 +1749,16 @@ function installMenu(): void {
           label: 'Find in document',
           accelerator: accelerator(hotkeys.find),
           click: command('find'),
+        },
+        {
+          label: 'Search in workspace',
+          accelerator: accelerator(hotkeys['workspace-search']),
+          click: command('workspace-search'),
+        },
+        {
+          label: 'Toggle backlinks',
+          accelerator: accelerator(hotkeys['show-backlinks']),
+          click: command('show-backlinks'),
         },
         {
           label: 'Settings',
@@ -3125,6 +3154,11 @@ if (!app.requestSingleInstanceLock()) {
       )
       observeWorkspace((change) => {
         documentMedia.invalidate(change)
+        if (workspaceRoot()) {
+          void import('./workspace-text-search').then((module) =>
+            module.warmWorkspaceTextSearch(),
+          )
+        }
         mainWindow?.webContents.send(WORKSPACE_CHANNELS.headerChanged, change)
         if (legacyWorkspaceListeners)
           mainWindow?.webContents.send(

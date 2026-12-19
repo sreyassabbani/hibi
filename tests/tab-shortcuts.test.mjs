@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultHotkeys, restoreHotkeys } from '../src/shared/hotkeys.ts'
+import {
+  accelerator,
+  commandForShortcut,
+  defaultHotkeys,
+  restoreHotkeys,
+} from '../src/shared/hotkeys.ts'
 
 test('tab navigation defaults use the platform modifier', () => {
   assert.equal(defaultHotkeys('darwin')['previous-tab'], 'meta+alt+arrowleft')
@@ -34,4 +39,16 @@ test('explicit tab navigation bindings and cleared bindings survive restore', ()
   const restored = restoreHotkeys(stored, 'darwin')
   assert.equal(restored['previous-tab'], stored['previous-tab'])
   assert.equal(restored['next-tab'], '')
+})
+
+test('Control+Tab and Control+Shift+Tab cycle tabs without breaking user overrides', () => {
+  const defaults = defaultHotkeys('darwin')
+  assert.equal(commandForShortcut('ctrl+tab', defaults), 'next-tab')
+  assert.equal(commandForShortcut('ctrl+shift+tab', defaults), 'previous-tab')
+  assert.equal(
+    commandForShortcut('ctrl+tab', { ...defaults, find: 'ctrl+tab' }),
+    'find',
+  )
+  assert.equal(accelerator('ctrl+tab'), 'Ctrl+Tab')
+  assert.equal(accelerator('ctrl+shift+tab'), 'Ctrl+Shift+Tab')
 })

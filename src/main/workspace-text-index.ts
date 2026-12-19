@@ -902,7 +902,10 @@ export class WorkspaceTextIndex {
       done = false
     const started = performance.now()
     try {
-      while (matches.length < limit && steps++ < 16) {
+      while (
+        matches.length < limit &&
+        steps++ < (matches.length ? Math.max(16, Math.min(limit, 64)) : 16)
+      ) {
         if (Atomics.load(query.cancel, 0)) throw stale()
         const next = query.buffered
           ? { done: false as const, value: query.buffered }
@@ -921,7 +924,7 @@ export class WorkspaceTextIndex {
           bytes += size
           matches.push(next.value)
         }
-        if (performance.now() - started >= 8) break
+        if (performance.now() - started >= (matches.length ? 24 : 8)) break
       }
       if (done) this.queries.delete(id)
       matches.sort(

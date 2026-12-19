@@ -1225,6 +1225,9 @@
   "2e25100afbf0": [
     "src/addons/diagnostics/Settings.tsx"
   ],
+  "3b7ea51793e9": [
+    "src/renderer/src/WorkspaceSearch.tsx"
+  ],
   "63c62e141b68": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
@@ -1250,6 +1253,7 @@
     "src/addons/ui-preview/index.tsx",
     "src/renderer/src/AddonInstallChooser.tsx",
     "src/renderer/src/CommandPalette.tsx",
+    "src/renderer/src/FileFinder.tsx",
     "src/ui/DialogProvider.tsx"
   ],
   "8be57fbed5f6": [
@@ -1258,9 +1262,6 @@
   "61362082d4bb": [
     "src/renderer/src/addon-views.ts",
     "src/renderer/src/addons.ts"
-  ],
-  "5d3b18dbef3a": [
-    "src/renderer/src/PaletteFrame.tsx"
   ],
   "c8df66c5fe3f": [
     "src/ui/DialogProvider.tsx"
@@ -1352,7 +1353,6 @@
   ],
   "0347f794d69c": [
     "src/main/index.ts",
-    "src/renderer/src/PaletteFrame.tsx",
     "src/shared/hotkeys.ts"
   ],
   "ecf83f59ca6c": [
@@ -1856,6 +1856,9 @@
   ],
   "a491f369baa5": [
     "src/addons/mcp-server/tools.ts"
+  ],
+  "0f389636d8e7": [
+    "src/renderer/src/BlankTabPage.tsx"
   ],
   "72b5c3e0383d": [
     "src/renderer/src/WorkspaceSettings.tsx"
@@ -2797,6 +2800,9 @@
   ],
   "7bf10c8e9c81": [
     "src/main/document.ts"
+  ],
+  "abc7e9892806": [
+    "src/renderer/src/FileFinder.tsx"
   ],
   "5e43497ec5da": [
     "src/main/workspace-files.ts"
@@ -4379,7 +4385,8 @@
     "src/shared/document-journal.ts"
   ],
   "5ea5fbe811db": [
-    "src/renderer/src/CommandPalette.tsx"
+    "src/renderer/src/CommandPalette.tsx",
+    "src/renderer/src/FileFinder.tsx"
   ],
   "c1ebc7817870": [
     "src/renderer/src/DependencySettings.tsx"
@@ -4425,6 +4432,10 @@
   ],
   "c116a4594ad5": [
     "src/main/background.ts"
+  ],
+  "1e08fda9c966": [
+    "src/main/index.ts",
+    "src/shared/hotkeys.ts"
   ],
   "a25d48f8077d": [
     "src/renderer/src/WorkspaceSidebar.tsx",
@@ -4487,6 +4498,9 @@
   "7930b28a10a9": [
     "src/addons/dictionary/index.tsx"
   ],
+  "17d558b60b5e": [
+    "src/renderer/src/FileFinder.tsx"
+  ],
   "61d62d11fed2": [
     "src/main/imports.ts"
   ],
@@ -4495,6 +4509,9 @@
   ],
   "56db8832782f": [
     "src/addons/graph/Panel.tsx"
+  ],
+  "4b4d7ac22cee": [
+    "src/renderer/src/WorkspaceSearch.tsx"
   ],
   "14e1a5e07d2c": [
     "src/renderer/src/AddonGarden.tsx"
@@ -4586,6 +4603,7 @@
   "50d5797e87c0": [
     "src/addons/graph/Panel.tsx",
     "src/addons/tags/Panel.tsx",
+    "src/renderer/src/WorkspaceSearch.tsx",
     "src/renderer/src/WorkspaceSettings.tsx"
   ],
   "1fc0c785332e": [
@@ -4755,6 +4773,7 @@
   ],
   "ed077f3d8125": [
     "src/renderer/src/CommandPalette.tsx",
+    "src/renderer/src/FileFinder.tsx",
     "src/renderer/src/formatted/link-controls.ts",
     "src/renderer/src/main.tsx",
     "src/renderer/src/workspace-menu.ts"
@@ -4822,6 +4841,9 @@
   "7693e6fba57c": [
     "src/addons/graph/Panel.tsx"
   ],
+  "3c884efdaeba": [
+    "src/renderer/src/BlankTabPage.tsx"
+  ],
   "eb2763638c78": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
@@ -4834,6 +4856,9 @@
   "ad5aa51d2d83": [
     "src/main/workspace-actions.ts",
     "src/main/workspace.ts"
+  ],
+  "218717a46218": [
+    "src/renderer/src/WorkspaceSearch.tsx"
   ],
   "eb8ed4796035": [
     "src/addons/mcp-server/tools.ts"
@@ -4849,6 +4874,9 @@
   ],
   "b0dea4a4624f": [
     "src/addons/documentation/index.tsx"
+  ],
+  "6ebbeda8836c": [
+    "src/renderer/src/FileFinder.tsx"
   ],
   "48a7ae24583b": [
     "src/renderer/src/ImportDialog.tsx"
@@ -4880,6 +4908,9 @@
   "c85807ee9dcb": [
     "src/addons/ui-preview/index.tsx"
   ],
+  "0527d4d9f20e": [
+    "src/renderer/src/FileFinder.tsx"
+  ],
   "6a9084025c4b": [
     "src/renderer/src/WorkspaceSidebar.tsx"
   ],
@@ -4903,6 +4934,9 @@
   ],
   "45fb43016315": [
     "src/renderer/src/main.tsx"
+  ],
+  "e612cd0b5918": [
+    "src/renderer/src/FileFinder.tsx"
   ],
   "ca381c1e76e6": [
     "src/renderer/src/Introduction.tsx",
@@ -5405,6 +5439,17 @@
   ],
   "239c9fef4eb8": [
     "src/addons/quick-note/index.tsx"
+  ],
+  "2d7db0a8d56f": [
+    "src/renderer/src/FileFinder.tsx",
+    "src/renderer/src/Titlebar.tsx"
+  ],
+  "d23e5c4fb249": [
+    "src/renderer/src/Titlebar.tsx"
+  ],
+  "4f0b3ff29cd3": [
+    "src/main/index.ts",
+    "src/shared/hotkeys.ts"
   ],
   "8b08c7f62693": [
     "src/addons/ui-preview/index.tsx"
@@ -5985,7 +6030,9 @@
     "src/addons/mermaid/Settings.tsx"
   ],
   "49c266baaaa7": [
-    "src/addons/math/PackageSettings.tsx"
+    "src/addons/math/PackageSettings.tsx",
+    "src/renderer/src/AddonSidebar.tsx",
+    "src/renderer/src/WorkspaceSearch.tsx"
   ],
   "af8d1197c93c": [
     "src/addons/math/PackageSettings.tsx"
@@ -5993,14 +6040,15 @@
   "0a12d684f979": [
     "src/addons/documentation/ExportDialog.tsx"
   ],
-  "00ff7398c308": [
-    "src/renderer/src/PaletteFrame.tsx"
-  ],
-  "baad3d0583e1": [
-    "src/renderer/src/PaletteFrame.tsx"
-  ],
   "ea582e69cce7": [
     "src/site/main.tsx"
+  ],
+  "d5c76ec49f12": [
+    "src/main/index.ts",
+    "src/shared/hotkeys.ts"
+  ],
+  "c629a638e11e": [
+    "src/renderer/src/WorkspaceSearch.tsx"
   ],
   "0a57174b2c85": [
     "src/addons/math/PackageSettings.tsx"
@@ -6011,11 +6059,17 @@
   "32392c06e0d5": [
     "src/addons/dictionary/SideView.tsx"
   ],
+  "e978b00de465": [
+    "src/renderer/src/WorkspaceSearch.tsx"
+  ],
   "255b076dd828": [
     "src/renderer/src/SettingsScreen.tsx"
   ],
   "57054c5a04be": [
     "src/renderer/src/SettingsScreen.tsx"
+  ],
+  "17f924241968": [
+    "src/renderer/src/WorkspaceSearch.tsx"
   ],
   "86760f746e97": [
     "src/addons/ui-preview/index.tsx"
@@ -8084,6 +8138,10 @@
   "2b065c7c9ce4": [
     "src/renderer/src/Introduction.tsx"
   ],
+  "4fe32c37f448": [
+    "src/main/index.ts",
+    "src/shared/hotkeys.ts"
+  ],
   "ce3ec6bfc92b": [
     "src/addons/editor-width/index.ts"
   ],
@@ -8167,6 +8225,9 @@
   "60ba8fb149f0": [
     "src/addons/obsidian/CommunityBrowser.tsx"
   ],
+  "36b89662c2f6": [
+    "src/renderer/src/WorkspaceSearch.tsx"
+  ],
   "d8b8392e2c54": [
     "src/addons/dictionary/SideView.tsx",
     "src/addons/dictionary/index.tsx",
@@ -8219,6 +8280,9 @@
   ],
   "47561c884131": [
     "src/addons/slash-commands/hibi-addon.json"
+  ],
+  "5838dec825f0": [
+    "src/renderer/src/WorkspaceSearch.tsx"
   ],
   "38c14037e93b": [
     "src/addons/typst/BlockContent.tsx",
