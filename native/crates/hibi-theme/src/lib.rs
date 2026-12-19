@@ -100,6 +100,94 @@ pub fn colorscheme(id: &str) -> Option<&'static Colorscheme> {
 pub const DEFAULT_LIGHT: &str = "hibi-light";
 pub const DEFAULT_DARK: &str = "hibi-dark";
 
+/// Which appearance the app follows (`ColorschemePreferences.mode` in `src/shared/colorschemes.ts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Mode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Mode {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    /// The stable id stored in preferences.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.id() == id)
+    }
+
+    /// The appearance this mode resolves to, given whether the system is dark.
+    pub const fn appearance(self, system_dark: bool) -> Appearance {
+        match self {
+            Self::Light => Appearance::Light,
+            Self::Dark => Appearance::Dark,
+            Self::System if system_dark => Appearance::Dark,
+            Self::System => Appearance::Light,
+        }
+    }
+}
+
+impl From<Appearance> for Mode {
+    fn from(appearance: Appearance) -> Self {
+        match appearance {
+            Appearance::Light => Self::Light,
+            Appearance::Dark => Self::Dark,
+        }
+    }
+}
+
+impl Appearance {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+/// A bundled colorscheme by id, only if it has the requested appearance. Electron's picker lists
+/// each appearance separately and falls back to the default when an id doesn't match.
+pub fn colorscheme_for(appearance: Appearance, id: &str) -> Option<&'static Colorscheme> {
+    colorscheme(id).filter(|scheme| scheme.appearance == appearance)
+}
+
+/// `colorschemeGroups` from `src/ui/colorscheme-groups.ts` over the bundled schemes of one
+/// appearance: ungrouped schemes first (group `""`), then each group in the order it appears.
+/// Group names that are blank or longer than 60 characters count as none.
+pub fn colorscheme_groups(
+    appearance: Appearance,
+) -> Vec<(&'static str, Vec<&'static Colorscheme>)> {
+    let mut found: Vec<(&'static str, Vec<&'static Colorscheme>)> = vec![("", Vec::new())];
+    for scheme in BUNDLED.iter().filter(|s| s.appearance == appearance) {
+        let group = scheme
+            .group
+            .filter(|g| !g.trim().is_empty() && g.chars().count() <= 60)
+            .unwrap_or("");
+        match found.iter_mut().find(|(name, _)| *name == group) {
+            Some((_, list)) => list.push(scheme),
+            None => found.push((group, vec![scheme])),
+        }
+    }
+    found
+}
+
 /// Motion tokens from `tokens.css`.
 pub mod motion {
     /// A CSS `cubic-bezier(x1, y1, x2, y2)` timing function.
@@ -177,7 +265,49 @@ mod tests {
         assert_eq!(dark.colors.background.rgb(), 0x181818);
         assert_eq!(dark.colors.ink.rgb(), 0xe4e9e9);
         // `selection` is accent mixed 22% into background, rounded per channel.
-        assert_eq!(light.colors.selection, Rgba8 { r: 0xc8, g: 0xdc, b: 0xdd, a: 255 });
+        assert_eq!(
+            light.colors.selection,
+            Rgba8 {
+                r: 0xc8,
+                g: 0xdc,
+                b: 0xdd,
+                a: 255
+            }
+        );
+    }
+
+    #[test]
+    fn modes_resolve_against_the_system_appearance() {
+        assert_eq!(Mode::System.appearance(true), Appearance::Dark);
+        assert_eq!(Mode::System.appearance(false), Appearance::Light);
+        assert_eq!(Mode::Light.appearance(true), Appearance::Light);
+        assert_eq!(Mode::Dark.appearance(false), Appearance::Dark);
+        for mode in Mode::ALL {
+            assert_eq!(Mode::parse(mode.id()), Some(mode));
+        }
+        assert_eq!(Mode::parse("sepia"), None);
+    }
+
+    #[test]
+    fn colorschemes_are_only_found_for_their_own_appearance() {
+        assert!(colorscheme_for(Appearance::Dark, "catppuccin-frappe").is_some());
+        assert!(colorscheme_for(Appearance::Light, "catppuccin-frappe").is_none());
+        assert!(colorscheme_for(Appearance::Light, "missing").is_none());
+    }
+
+    #[test]
+    fn groups_list_every_scheme_of_the_appearance_once() {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let groups = colorscheme_groups(appearance);
+            assert_eq!(groups[0].0, "");
+            let listed: usize = groups.iter().map(|(_, list)| list.len()).sum();
+            let expected = BUNDLED
+                .iter()
+                .filter(|s| s.appearance == appearance)
+                .count();
+            assert_eq!(listed, expected);
+            assert!(listed > 0);
+        }
     }
 
     #[test]

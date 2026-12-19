@@ -62,6 +62,8 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
         run,
     };
     vec![
+        // An empty menu name puts the item in the app menu, where macOS keeps Settings.
+        command("", "Settings…", "mod+,", guarded!(crate::settings::toggle)),
         command("File", "New Tab", "mod+t", guarded!(State::new_tab)),
         command("File", "New Note", "mod+n", guarded!(State::new_note)),
         command("File", "Open…", "mod+o", guarded!(open)),
@@ -93,9 +95,12 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
 
 pub fn menu() -> impl Iterator<Item = MenuItem<State>> {
     COMMANDS.iter().map(|c| {
-        MenuItem::new(c.label, c.run)
-            .menu(c.menu)
-            .key_equivalent(c.shortcut.clone())
+        let item = MenuItem::new(c.label, c.run).key_equivalent(c.shortcut.clone());
+        if c.menu.is_empty() {
+            item
+        } else {
+            item.menu(c.menu)
+        }
     })
 }
 

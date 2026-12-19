@@ -6,7 +6,7 @@ use std::time::Instant;
 const DT: f64 = 1.0 / 60.0;
 
 fn runtime(state: State) -> Runtime<State> {
-    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(false, 2.0));
+    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(true, 2.0));
     rt.frame(0.0);
     rt
 }
@@ -52,7 +52,7 @@ fn open_only_selected_files_and_preserve_buffers_on_close_and_reopen() {
     let original = std::fs::read_to_string(&path).unwrap();
     let mut rt = runtime(State::load(None).unwrap());
     assert!(rt.state.tabs.is_empty() && rt.state.notes.is_empty());
-    assert_eq!(rt.state.theme, "catppuccin-frappe");
+    assert_eq!(rt.state.ui.scheme(true).id, "catppuccin-frappe");
     command(&mut rt, 't');
     assert!(matches!(rt.state.active, Some(Tab::Blank(_))));
     command(&mut rt, 'o');
@@ -145,7 +145,7 @@ fn narrow_window_reveals_new_tabs_and_sidebar_selections() {
 fn selection_survives_hover_press_and_pointer_exit() {
     for id in [DEFAULT_THEME, DEFAULT_DARK, DEFAULT_LIGHT] {
         let mut state = State::load(None).unwrap();
-        state.theme = id;
+        state.ui.forced = Some(id);
         state.samples();
         let mut rt = runtime(state);
         rt.click("file-1");
