@@ -26,6 +26,7 @@ fn runtime(notes: &[(&str, &str)], view: View) -> Runtime<State> {
     }
     state.set_views(view);
     let mut rt = app(state).headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.window_focus(true);
     for _ in 0..5 {
         rt.frame(DT);
     }
@@ -258,4 +259,402 @@ fn a_drag_that_starts_in_the_other_pane_selects_text() {
     assert_eq!(edit.anchor, 7);
     assert!(edit.focus > 11, "{}..{}", edit.anchor, edit.focus);
     assert_eq!(rt.state.editor(), "note-source");
+}
+
+/// Presses the middle of tab `key` and moves the pointer to `to` in steps, without releasing.
+fn drag_tab(rt: &mut Runtime<State>, key: &str, to: (f32, f32)) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    for step in 1..=8 {
+        let part = step as f32 / 8.0;
+        rt.pointer_move(x + (to.0 - x) * part, y + (to.1 - y) * part);
+        rt.frame(DT);
+    }
+}
+
+fn release(rt: &mut Runtime<State>, at: (f32, f32)) {
+    rt.pointer_up(at.0, at.1);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+}
+
+/// A point a part of the way across and halfway down the page.
+fn on_page(rt: &Runtime<State>, across: f32) -> (f32, f32) {
+    let [x, y, w, h] = rt.state.panes.drag.page.get();
+    (x + w * across, y + h / 2.0)
+}
+
+fn three() -> Runtime<State> {
+    let notes = [("a.md", "# A"), ("b.md", "# B"), ("c.md", "# C")];
+    let mut rt = runtime(&notes, View::Normal);
+    rt.click("t-note-0");
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn tabs_of(rt: &Runtime<State>) -> Option<[Tab; 2]> {
+    rt.state.panes.split.map(|split| split.tabs)
+}
+
+#[test]
+fn a_tab_dragged_to_the_right_half_opens_beside_the_one_on_screen() {
+    let mut rt = three();
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-1", right);
+    assert!(rt.find("split-drop").is_some(), "the preview shows");
+    assert!(rt.find("split-drop-label").is_some());
+    assert_eq!(
+        rt.state.active,
+        Some(Tab::Note(0)),
+        "a drag selects nothing"
+    );
+
+    // It goes away over the left half, and comes back.
+    let left = on_page(&rt, 0.25);
+    rt.pointer_move(left.0, left.1);
+    rt.frame(DT);
+    assert!(rt.find("split-drop").is_none());
+    rt.pointer_move(right.0, right.1);
+    rt.frame(DT);
+    assert!(rt.find("split-drop").is_some());
+
+    release(&mut rt, right);
+    assert!(rt.find("split-drop").is_none());
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(1)]));
+    assert_eq!(rt.state.side(), Side::Right);
+    rt.ime(Ime::Commit("typed ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[1].edit.text.contains("typed "));
+}
+
+#[test]
+fn a_tab_dropped_on_the_left_half_or_cancelled_changes_nothing() {
+    let mut rt = three();
+    let order = rt.state.tabs.clone();
+    let left = on_page(&rt, 0.25);
+    drag_tab(&mut rt, "t-note-1", left);
+    release(&mut rt, left);
+    assert_eq!(tabs_of(&rt), None);
+    assert_eq!(rt.state.tabs, order);
+    assert_eq!(rt.state.active, Some(Tab::Note(0)));
+
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-1", right);
+    assert!(rt.find("split-drop").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("split-drop").is_none(), "Escape cancels");
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), None);
+    assert_eq!(rt.state.tabs, order);
+}
+
+#[test]
+fn tabs_still_reorder_within_the_strip() {
+    let mut rt = three();
+    let (x, y) = rt.find("t-note-2").unwrap();
+    let to = (x + 30.0, y + 6.0);
+    drag_tab(&mut rt, "t-note-0", to);
+    assert!(rt.find("split-drop").is_none());
+    release(&mut rt, to);
+    assert_eq!(rt.state.tabs, [Tab::Note(1), Tab::Note(2), Tab::Note(0)]);
+    assert_eq!(tabs_of(&rt), None);
+    // A click still selects.
+    rt.click("t-note-2");
+    assert_eq!(rt.state.active, Some(Tab::Note(2)));
+}
+
+#[test]
+fn dragging_in_a_split_pairs_the_tab_with_the_side_in_use() {
+    let mut rt = three();
+    // The only tab, or the one on screen, shows beside itself.
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-0", right);
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(0)]));
+    rt.ime(Ime::Commit("both ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.contains("both "));
+    assert!(rt.find("note-editor").is_some() && rt.find("note-editor-right").is_some());
+
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-1", right);
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(1)]));
+    // With the right side in use, its tab moves to the left.
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-2", right);
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(1), Tab::Note(2)]));
+    // Closing either side ends the split.
+    rt.update(|s: &mut State, tx| s.close_tab("note-1", tx));
+    rt.frame(DT);
+    assert_eq!(tabs_of(&rt), None);
+    assert_eq!(rt.state.active, Some(Tab::Note(2)));
+}
+
+/// The middle of the mirrored caret, if it shows.
+fn mirror(rt: &mut Runtime<State>) -> Option<(f32, f32)> {
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+    rt.find("mirror-caret")
+}
+
+#[test]
+fn the_other_pane_shows_where_the_caret_is() {
+    let note = "héllo 👩‍👩‍👧 wide\r\nsecond 😀 line\r\n";
+    let mut rt = runtime(&[("a.md", note)], View::Beside);
+    press(&mut rt, "note-source", 0);
+    let mut before: Option<(f32, f32)> = None;
+    // Before and after the emoji family, at the end of the line, and on the next line.
+    let stops = [
+        0,
+        note.find('👩').unwrap(),
+        note.find(" wide").unwrap(),
+        note.find('\r').unwrap(),
+        note.find("second").unwrap(),
+        note.find(" line").unwrap(),
+    ];
+    for at in stops {
+        rt.state.notes[0].edit.set_caret(at);
+        rt.update(|_: &mut State, _| {});
+        let shown = mirror(&mut rt).expect("a mirrored caret");
+        // It is in the formatted pane, on the caret's line.
+        let line = rt.text_line("note-editor", at).unwrap().rect;
+        assert!(
+            (line[1]..line[1] + line[3]).contains(&shown.1) && shown.0 >= line[0] - 1.0,
+            "{at}: {shown:?} on {line:?}"
+        );
+        if let Some(before) = before {
+            assert!(
+                shown.1 > before.1 || shown.0 > before.0,
+                "{at}: {shown:?} after {before:?}"
+            );
+        }
+        before = Some(shown);
+    }
+    assert_eq!(rt.state.editor(), "note-source", "focus stays put");
+    assert!(rt.state.notes[0].edit.focused);
+
+    // It follows the focus to the other pane.
+    press(&mut rt, "note-editor", 0);
+    let shown = mirror(&mut rt).expect("a mirrored caret");
+    let [x, _, w, _] = rt.state.panes.places[1].rect.get();
+    assert!((x..x + w).contains(&shown.0), "in the source pane");
+
+    // A selection has none, and neither does a view without the second pane.
+    rt.state.notes[0].edit.set_selection(0, 5);
+    rt.update(|_: &mut State, _| {});
+    assert!(mirror(&mut rt).is_none());
+    rt.state.notes[0].edit.set_caret(3);
+    rt.click("preview-toggle");
+    assert!(mirror(&mut rt).is_none());
+}
+
+#[test]
+fn the_mirrored_caret_leaves_with_the_keyboard_and_scrolls_nothing() {
+    let note = long_note();
+    let mut rt = runtime(&[("a.md", &note)], View::Beside);
+    rt.state.ui.prefs.editor.sync_scroll = false;
+    press(&mut rt, "note-source", 0);
+    assert!(mirror(&mut rt).is_some());
+    wheel(&mut rt, "document", 2000.0);
+    let there = offset(&rt, "document");
+    rt.state.notes[0].edit.set_caret(2);
+    rt.update(|_: &mut State, _| {});
+    mirror(&mut rt);
+    assert_eq!(offset(&rt, "document"), there, "it scrolls nothing");
+
+    key(&mut rt, Key::Command('p'), Mods::CMD);
+    assert!(mirror(&mut rt).is_none(), "the palette has the keyboard");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(mirror(&mut rt).is_some());
+
+    rt.window_focus(false);
+    assert!(mirror(&mut rt).is_none(), "another window has the keyboard");
+    rt.window_focus(true);
+    assert!(mirror(&mut rt).is_some());
+}
+
+/// Where the column `key` is drawn after each of `frames` more frames.
+fn lefts(rt: &mut Runtime<State>, key: &str, frames: usize) -> Vec<f32> {
+    (0..frames)
+        .map(|_| {
+            rt.frame(DT);
+            let found = rt.elements().into_iter().find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k == key || k.ends_with(&format!("/{key}")))
+            });
+            found.map(|e| e.rect[0]).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn panes_slide_between_views_without_overshoot() {
+    let mut rt = runtime(&[("a.md", "# One\n\ntwo\n")], View::Normal);
+    rt.click("t-note-0");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let [page, _, width, _] = rt.state.panes.drag.page.get();
+    for (button, pane, from) in [
+        // The source comes in from the left as the formatted text moves right.
+        ("beside-toggle", "document-source", -width / 2.0),
+        ("source-toggle", "document", 0.0),
+        // The formatted text comes back from off the right.
+        ("preview-toggle", "document", width),
+    ] {
+        rt.click(button);
+        let path = lefts(&mut rt, pane, 40);
+        let end = *path.last().unwrap() - page;
+        assert!(end.abs() < 1.0, "{button}: ends at {end}");
+        let started = path[0] - page;
+        if from == 0.0 {
+            assert!(
+                path.iter().all(|x| (x - page).abs() < 1.0),
+                "{button}: {path:?}"
+            );
+            continue;
+        }
+        assert!(
+            started * from > 0.0 && started.abs() > from.abs() * 0.5,
+            "{button}: starts at {started} of {from}"
+        );
+        // Straight home, and there in about the pane's time.
+        assert!(
+            path.windows(2)
+                .all(|w| (w[1] - page).abs() <= (w[0] - page).abs() + 0.01),
+            "{button}: {path:?}"
+        );
+        assert!((path[18] - page).abs() < 1.0, "{button}: {path:?}");
+    }
+    rt.click("note-editor");
+    assert_eq!(rt.state.editor(), "note-editor");
+}
+
+#[test]
+fn reduced_motion_changes_views_at_once() {
+    let mut rt = runtime(&[("a.md", "# One\n\ntwo\n")], View::Normal);
+    rt.set_system_reduced_motion(true);
+    rt.click("t-note-0");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let [page, ..] = rt.state.panes.drag.page.get();
+    for (button, pane) in [
+        ("beside-toggle", "document-source"),
+        ("preview-toggle", "document"),
+    ] {
+        rt.click(button);
+        let path = lefts(&mut rt, pane, 3);
+        assert!(path.iter().all(|x| (x - page).abs() < 1.0), "{path:?}");
+    }
+}
+
+#[test]
+fn changing_the_view_keeps_the_reading_place() {
+    let note = long_note();
+    let mut rt = runtime(&[("a.md", &note)], View::Normal);
+    rt.click("t-note-0");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    // The caret is at the end of the note, and the top of the note is on screen.
+    let (x, y) = rt.find("document").unwrap();
+    for _ in 0..3 {
+        rt.wheel(x, y, 100_000.0);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    }
+    assert_eq!(offset(&rt, "document"), 0.0);
+    for button in ["beside-toggle", "source-toggle", "preview-toggle"] {
+        rt.click(button);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        assert_eq!(offset(&rt, "document"), 0.0, "{button}");
+    }
+    // Going to the caret still shows it.
+    rt.ime(Ime::Commit("x".into()));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert!(offset(&rt, "document") > 1000.0);
+}
+
+/// The box of the element keyed `key`, or whose key path ends with it.
+fn boxes(rt: &mut Runtime<State>, key: &str) -> Vec<[f32; 4]> {
+    let path = format!("/{key}");
+    let found = rt.elements().into_iter();
+    found
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k == key || k.ends_with(&path))
+        })
+        .map(|e| e.rect)
+        .collect()
+}
+
+#[test]
+fn a_press_on_a_sides_heading_or_margin_gives_it_the_keyboard() {
+    let notes = [("a.md", "# A"), ("b.md", "# B")];
+    let mut rt = runtime(&notes, View::Normal);
+    rt.click("t-note-0");
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let headings = boxes(&mut rt, "split-heading");
+    let left = boxes(&mut rt, "document")[0];
+    let margin = (left[0] + 20.0, left[1] + left[3] - 30.0);
+    let heading = |i: usize| (headings[i][0] + headings[i][2] / 2.0, headings[i][1] + 16.0);
+    for (at, side, note) in [
+        (margin, Side::Left, 0),
+        (heading(1), Side::Right, 1),
+        (heading(1), Side::Right, 1),
+        (heading(0), Side::Left, 0),
+    ] {
+        rt.pointer_down(at.0, at.1);
+        rt.frame(DT);
+        rt.pointer_up(at.0, at.1);
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.side(), side);
+        let before = rt.state.notes[note].edit.text.len();
+        rt.ime(Ime::Commit("!".into()));
+        rt.frame(DT);
+        assert_eq!(rt.state.notes[note].edit.text.len(), before + 1, "{at:?}");
+    }
+}
+
+#[test]
+fn a_narrow_window_shows_only_the_side_in_use() {
+    let notes = [("a.md", "# A"), ("b.md", "# B")];
+    let mut state = State::load(None).unwrap();
+    for (title, text) in notes {
+        state.add(title.into(), Origin::Draft, text.into());
+    }
+    let mut rt = app(state).headless_runtime((680.0, 600.0), Env::new(true, 2.0));
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    rt.update(|s: &mut State, tx| s.select_tab("note-0", tx));
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    assert!(rt.find("note-editor-right").is_some() && rt.find("note-editor").is_none());
+    assert!(rt.find("close-split").is_some());
+    rt.click("t-note-0");
+    rt.frame(DT);
+    assert!(rt.find("note-editor").is_some() && rt.find("note-editor-right").is_none());
 }

@@ -50,7 +50,13 @@ pub fn confirm_quit(k: &Kit, overlays: &mut Vec<El>) {
 
 /// The title bar: the sidebar's views and toggle beside the traffic lights, then the tabs, the
 /// note's views, Quick open and Settings, as in `Titlebar.tsx`.
-pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
+pub fn header(
+    s: &State,
+    cx: &mut Cx<State>,
+    theme: &Colors,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) -> El {
     let chrome = cx.chrome_insets();
     let leading = (chrome.leading + metrics::SPACE_2).max(80.0);
     let width = if s.sidebar || s.ui.open {
@@ -106,7 +112,7 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
     let quick = commands::with_shortcut(s, "Quick open", "quick-open");
     let settings = commands::with_shortcut(s, "Settings", "settings");
     let right = commands::with_shortcut(s, "Toggle right sidebar", "toggle-right-sidebar");
-    bar.child(tabs(s, cx, k))
+    bar.child(tabs(s, cx, k, overlays))
         .children(
             s.active_note()
                 .is_some()
@@ -160,7 +166,7 @@ pub fn zen_bar(theme: &Colors, k: &Kit) -> El {
         )
 }
 
-fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
+fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let active = s.active.map(Tab::key);
     let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
     let items = titles.iter().map(|(tab, (title, changed))| {
@@ -189,7 +195,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
             (width - metrics::CONTROL_HEIGHT - metrics::SPACE_1 - 2.0 * fade).clamp(44.0, 200.0)
         })
         .unwrap_or(200.0);
-    TabStrip::new("tabs", TabOrientation::Horizontal)
+    let strip = TabStrip::new("tabs", TabOrientation::Horizontal)
         .tabs(items)
         .active(active.as_deref())
         .label("Documents")
@@ -208,8 +214,9 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
         .on_reorder(State::reorder)
         .on_select(State::select_tab)
         .on_close(State::close_tab)
-        .trailing_action(plus)
-        .build(k)
+        .trailing_action(plus);
+    // The layer carries a tab dragged off the strip.
+    crate::split_drag::strip(strip).build_layered(k, overlays)
 }
 
 /// The page of a new tab, and of a window with no tabs (`BlankTabPage.tsx`). Known workspaces

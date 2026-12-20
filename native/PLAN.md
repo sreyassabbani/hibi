@@ -34,11 +34,16 @@ and renaming a note doesn't rewrite links to it in Obsidian vaults.
 
 Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
 `.typ` or `.tex` file's source next to its pages. The Markdown panes share
-one note and synchronize scrolling by text. **Open to the right**, **Split right**
-and ⌘↵ in Quick Open show a second tab beside the first, and each side keeps its
-own view. Compared with Electron, a tab can't be dragged to the right half of the
-page to split it, the other pane doesn't mirror the caret, and changing views
-doesn't animate.
+one note, synchronize scrolling by text, and the pane you aren't typing in
+shows where the caret is. Changing views slides the panes and blinks their
+content as Electron does, keeps your place, and is instant under reduced
+motion. **Open to the right**, **Split right**, ⌘↵ in Quick Open, and dragging
+a tab onto the right half of the page show a second tab beside the first, and
+each side keeps its own view. A narrow window shows only the side in use. As in
+Electron, the divider stays in the middle, no command moves between the sides,
+and a file dragged from the sidebar doesn't open on the page. Compared with
+Electron, a dragged tab leaves the strip while it is off it, and a note shown
+on both sides has one caret and selection between them.
 
 The source and live-preview modes share a Rune text model and its undo history.
 The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian

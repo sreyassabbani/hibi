@@ -250,7 +250,7 @@ fn note_items(s: &State, index: usize) -> Vec<Item> {
     })];
     if s.can_split() {
         items.push(item("open-to-right", "Open to the right", move |s, tx| {
-            s.split_right(Tab::Note(index), tx)
+            s.open_tab_right(Tab::Note(index), tx)
         }));
     }
     items.push(item("save-as", "Save as…", move |s, tx| {

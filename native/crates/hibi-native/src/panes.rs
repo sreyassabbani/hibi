@@ -5,16 +5,16 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use hibi_theme::{Colors, metrics};
+use hibi_theme::{Colors, metrics, type_scale};
 use rune::{
-    CaretStyle, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row,
-    text, text_input,
+    CaretStyle, Cx, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
+    TextHighlight, TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit::Kit;
 
 use crate::preview::{self, Preview};
 use crate::session::{State, Tab};
-use crate::{BODY, UI, color, commands, editor_find, other_file, shell, ui, workspace};
+use crate::{BODY, SANS, color, commands, editor_find, other_file, shell, ui, workspace};
 
 /// How a note shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,6 +133,12 @@ pub struct Panes {
     /// Which pane of each side the other one follows: the last one scrolled or used.
     leads: [Part; 2],
     places: [Place; 4],
+    pub drag: crate::split_drag::SplitDrag,
+    /// Whether the window had the keyboard when it was last drawn.
+    window_focused: Cell<bool>,
+    motion: crate::view_motion::ViewMotion,
+    /// Set for the frame after a view change, which leaves each column where it was scrolled.
+    keeps_place: Cell<bool>,
 }
 
 impl Default for Place {
@@ -213,6 +219,10 @@ impl State {
         if !self.active_note().is_some_and(|i| self.has_views(i)) {
             return;
         }
+        let index = self.active_note().unwrap_or_default();
+        let from = self.view_of(self.side(), index);
+        self.panes.motion.change(self.side(), from, view);
+        self.panes.keeps_place.set(true);
         let side = self.side() as usize;
         self.panes.views[side] = view;
         self.panes.parts[side] = Part::Main;
@@ -235,6 +245,14 @@ impl State {
             split.side = pane.side;
             self.active = Some(split.tabs[side]);
             self.side_changed(tx);
+        }
+    }
+
+    /// Gives the keyboard to the editor of the side in use, without scrolling to its caret.
+    fn focus_side(&mut self, tx: &mut Tx) {
+        if self.active_note().is_some() {
+            self.panes.keeps_place.set(true);
+            tx.focus(self.editor(), false);
         }
     }
 
@@ -262,12 +280,14 @@ impl State {
         }
     }
 
-    /// Runs `open`, which makes a tab active, and shows that tab beside the one now on screen.
-    pub fn open_right(&mut self, open: impl FnOnce(&mut Self, &mut Tx), tx: &mut Tx) {
-        let left = self
-            .panes
-            .split
-            .map_or(self.active, |split| Some(split.tabs[0]));
+    /// Runs `open`, which makes a tab active, and shows that tab on the right, beside `left`.
+    fn open_beside(
+        &mut self,
+        left: Option<Tab>,
+        open: impl FnOnce(&mut Self, &mut Tx),
+        tx: &mut Tx,
+    ) {
+        let split = self.panes.split;
         let view = self.view_mode();
         self.error = None;
         open(self, tx);
@@ -279,7 +299,11 @@ impl State {
         if self.error.is_some() || !self.tabs.contains(&left) || matches!(left, Tab::Blank(_)) {
             return;
         }
-        if self.panes.split.is_none() {
+        // A side that keeps its tab keeps its view. A new one takes the view in use.
+        if split.is_none_or(|s| s.side == Side::Left || s.tabs[0] != left) {
+            self.panes.views[0] = view;
+        }
+        if split.is_none_or(|s| s.side == Side::Right || s.tabs[1] != right) {
             self.panes.views[1] = view;
         }
         self.panes.split = Some(Split {
@@ -294,8 +318,35 @@ impl State {
         self.panes.split.is_some() || matches!(self.active, Some(Tab::Note(_) | Tab::Other(_)))
     }
 
-    /// Shows `tab` beside the one on screen.
+    /// Shows `tab` beside the tab in use, which takes the left side, as Split right and dropping
+    /// a tab on the page do. The tab in use can show beside itself.
     pub fn split_right(&mut self, tab: Tab, tx: &mut Tx) {
+        let left = self.active;
+        self.open_beside(
+            left,
+            |s, tx| {
+                s.open_tab(tab);
+                s.focus_active(tx);
+            },
+            tx,
+        );
+    }
+
+    /// The tab that stays on the left when something opens to the right.
+    fn left_tab(&self) -> Option<Tab> {
+        self.panes
+            .split
+            .map_or(self.active, |split| Some(split.tabs[0]))
+    }
+
+    /// Runs `open`, which makes a tab active, and shows that tab on the right, beside the left
+    /// side as it is, as Open to the right does.
+    pub fn open_right(&mut self, open: impl FnOnce(&mut Self, &mut Tx), tx: &mut Tx) {
+        let left = self.left_tab();
+        self.open_beside(left, open, tx);
+    }
+
+    pub fn open_tab_right(&mut self, tab: Tab, tx: &mut Tx) {
         self.open_right(
             |s, tx| {
                 s.open_tab(tab);
@@ -451,18 +502,25 @@ impl State {
 }
 
 /// The page, or both pages of a split.
-pub fn pages(s: &State, theme: &Colors, kit: &Kit) -> El {
+pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
+    s.panes.window_focused.set(cx.window_focused());
+    s.panes.motion.reduced.set(cx.system_reduced_motion());
+    let keeps_place = s.panes.keeps_place.take();
     s.typeset.begin();
     let mut images = s.images.begin();
     let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);
-    let sides: &[Side] = if s.panes.split.is_some() {
-        &[Side::Left, Side::Right]
-    } else {
-        &[Side::Left]
+    let sides: &[Side] = match s.panes.split {
+        // A narrow window has room for one side, as in Electron.
+        Some(split) if cx.window_size().0 <= NARROW => match split.side {
+            Side::Left => &[Side::Left],
+            Side::Right => &[Side::Right],
+        },
+        Some(_) => &[Side::Left, Side::Right],
+        None => &[Side::Left],
     };
     for &side in sides {
         let page = match s.tab_of(side) {
-            Some(Tab::Note(i)) => note(s, side, i, &mut images, theme, kit),
+            Some(Tab::Note(i)) => note(s, side, i, keeps_place, &mut images, theme, kit),
             Some(Tab::Other(i)) => other_file::page(s, i, theme, kit),
             Some(Tab::Blank(_)) | None => shell::welcome(s, theme, kit),
         };
@@ -473,7 +531,7 @@ pub fn pages(s: &State, theme: &Colors, kit: &Kit) -> El {
             .min_w(0.0)
             .h_full();
         if s.panes.split.is_some() {
-            if side == Side::Right {
+            if side == Side::Right && sides.len() > 1 {
                 shown = shown.child(el().w(1.0).h_full().fill(color(theme.border)));
             }
             column = column
@@ -481,6 +539,8 @@ pub fn pages(s: &State, theme: &Colors, kit: &Kit) -> El {
                     if inside(&point) && s.side() != side && !s.modal() {
                         let part = s.panes.parts[side as usize];
                         s.activate(Pane { side, part }, tx);
+                        // A press on text gives it the keyboard itself. This one missed.
+                        s.focus_side(tx);
                     }
                 })
                 .child(heading(s, side, theme, kit));
@@ -489,6 +549,9 @@ pub fn pages(s: &State, theme: &Colors, kit: &Kit) -> El {
     }
     shown
 }
+
+/// The window width at which a split shows only the side in use (`max-width: 700px`).
+const NARROW: f32 = 700.0;
 
 fn inside(point: &PointerEvent) -> bool {
     (0.0..=point.w).contains(&point.x) && (0.0..=point.h).contains(&point.y)
@@ -506,6 +569,11 @@ fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
     };
     row()
         .key("split-heading")
+        .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
+            if inside(&point) && s.side() == side && !s.modal() {
+                s.focus_side(tx);
+            }
+        })
         .w_full()
         .min_h(32.0)
         .px(metrics::SPACE_3)
@@ -514,7 +582,7 @@ fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], color(theme.border))
         .child(
             text(if changed { format!("{name} •") } else { name })
-                .font(UI)
+                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
                 .color(color(ink))
                 .truncate()
                 .grow(1.0)
@@ -530,6 +598,7 @@ fn note(
     s: &State,
     side: Side,
     index: usize,
+    keeps_place: bool,
     images: &mut preview::ImageView<'_>,
     theme: &Colors,
     kit: &Kit,
@@ -548,38 +617,50 @@ fn note(
                 .px(s.ui.prefs.editor.padding as f32)
                 .child(preview::typeset::pages(s, index, engine, theme))
         } else {
-            editor(s, main, index, Some(images), theme, kit)
+            editor(s, main, index, keeps_place, Some(images), theme, kit)
         };
         scroller(s, main, index, view == View::Beside, content, theme, kit)
     };
-    let body = match view {
-        View::Normal => formatted(images),
+    let beside = (view == View::Beside).then(|| {
+        scroller(
+            s,
+            source,
+            index,
+            true,
+            editor(s, source, index, keeps_place, None, theme, kit),
+            theme,
+            kit,
+        )
+    });
+    let divider = beside.is_some().then(|| {
+        el().key("divider")
+            .w(1.0)
+            .h_full()
+            .fill(color(theme.border))
+            .motion(Spring::NONE)
+    });
+    let shown = match view {
         View::Source => scroller(
             s,
             main,
             index,
             false,
-            editor(s, main, index, None, theme, kit),
+            editor(s, main, index, keeps_place, None, theme, kit),
             theme,
             kit,
         ),
-        View::Beside => row()
-            .key("side-by-side")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(scroller(
-                s,
-                source,
-                index,
-                true,
-                editor(s, source, index, None, theme, kit),
-                theme,
-                kit,
-            ))
-            .child(el().w(1.0).h_full().fill(color(theme.border)))
-            .child(formatted(images)),
+        View::Normal | View::Beside => formatted(images),
     };
+    // The same boxes hold the panes in every view, so a column keeps its scroll position and can
+    // slide as it arrives.
+    let body = row()
+        .key("view")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(s.panes.motion.source_slot(side, beside))
+        .children(divider)
+        .child(s.panes.motion.pane(main, shown));
     col()
         .key("note")
         .w_full()
@@ -591,7 +672,7 @@ fn note(
                 .then(|| editor_find::bar(s, index, kit))
                 .flatten(),
         )
-        .child(body)
+        .child(s.panes.motion.page(side, body))
 }
 
 /// A text field over the note: formatted if it can load `images`, or its source.
@@ -599,6 +680,7 @@ fn editor(
     s: &State,
     pane: Pane,
     index: usize,
+    keeps_place: bool,
     images: Option<&mut preview::ImageView<'_>>,
     theme: &Colors,
     kit: &Kit,
@@ -625,7 +707,7 @@ fn editor(
         } else {
             "Note"
         })
-        .reveal_caret_on_focus(true)
+        .reveal_caret_on_focus(!keeps_place)
         .spellcheck(s.ui.prefs.editor.spell_check && formatted)
         .w_full()
         .color(color(theme.ink))
@@ -664,10 +746,31 @@ fn editor(
     let field = if in_use {
         field.text_highlights(editor_find::highlights(s, index, kit))
     } else {
-        field
+        field.text_highlights(mirrored_caret(s, pane, index, theme))
     };
     crate::block_drag::gutter(s, pane, index, field, theme, kit)
 }
+
+/// Where the caret is, drawn faintly in the other pane of Side-by-side view, as in
+/// `MirrorCursor.tsx`. Only a caret shows there, not a selection.
+fn mirrored_caret(s: &State, pane: Pane, index: usize, theme: &Colors) -> Option<TextHighlight> {
+    let edit = &s.notes[index].edit;
+    // The other side of a split has its own note and no caret.
+    let shown = pane.side == s.side()
+        && s.view_of(pane.side, index) == View::Beside
+        && s.panes.window_focused.get()
+        && edit.focused
+        && edit.anchor == edit.focus
+        && edit.preedit().is_none();
+    shown.then(|| {
+        TextHighlight::caret(edit.focus, color(theme.caret).alpha(0.35))
+            .caret_width(2.0)
+            .key(MIRROR)
+    })
+}
+
+/// The key of the mirrored caret.
+const MIRROR: &str = "mirror-caret";
 
 /// The scrolling column a note's content sits in. `linked` ones scroll with their neighbor.
 fn scroller(
