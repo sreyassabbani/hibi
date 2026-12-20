@@ -784,6 +784,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::editor_find::on_key(s, event, tx)
         || crate::vim::key(s, event, tx)
         || crate::slash::on_key(s, event, tx)
+        || crate::explorer::on_key(s, event, tx)
     {
         return true;
     }

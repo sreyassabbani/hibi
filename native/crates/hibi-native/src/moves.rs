@@ -35,28 +35,54 @@ pub fn join(folder: &str, name: &str) -> String {
     }
 }
 
-impl State {
-    /// Moves every entry of `paths` into `folder`, as dropping them does. An entry already there
-    /// stays. It stops at the first failure and says how far it got.
-    pub fn move_into(&mut self, paths: &[String], folder: &str) {
-        let moves: Vec<(String, String)> = selected_roots(paths)
-            .into_iter()
-            .filter_map(|from| {
-                let to = join(folder, leaf(&from));
-                (to != from).then_some((from, to))
-            })
-            .collect();
-        let total = moves.len();
-        for (done, (from, to)) in moves.into_iter().enumerate() {
-            if let Err(err) = self.move_entry(&from, &to) {
-                self.error = Some(if done == 0 {
-                    format!("Couldn’t move {from}. {err}")
-                } else {
-                    format!("Hibi moved {done} of {total} items, then stopped. {err}")
-                });
-                return;
-            }
+/// A group action that failed part way (`runEach`).
+pub struct Stopped {
+    pub done: usize,
+    pub message: String,
+}
+
+/// Runs `step` on each path and stops at the first failure, saying how far it got.
+pub fn run_each(
+    paths: &[String],
+    verb: &str,
+    mut step: impl FnMut(&str) -> io::Result<()>,
+) -> Result<(), Stopped> {
+    for (done, path) in paths.iter().enumerate() {
+        if let Err(err) = step(path) {
+            let message = if done == 0 {
+                format!("Couldn’t {} {path}. {err}", imperative(verb))
+            } else {
+                format!(
+                    "Hibi {verb} {done} of {} items, then stopped. {err}",
+                    paths.len()
+                )
+            };
+            return Err(Stopped { done, message });
         }
+    }
+    Ok(())
+}
+
+fn imperative(verb: &str) -> &str {
+    match verb {
+        "moved" => "move",
+        "copied" => "copy",
+        "duplicated" => "duplicate",
+        _ => "move to trash",
+    }
+}
+
+impl State {
+    /// Moves every entry of `paths` into `folder`, as dropping them or "Move to…" does. An entry
+    /// already there stays.
+    pub fn move_into(&mut self, paths: &[String], folder: &str) -> Result<(), Stopped> {
+        let moves: Vec<String> = selected_roots(paths)
+            .into_iter()
+            .filter(|from| join(folder, leaf(from)) != *from)
+            .collect();
+        run_each(&moves, "moved", |from| {
+            self.move_entry(from, &join(folder, leaf(from)))
+        })
     }
 
     /// Moves `from` to `to`, a path within the workspace with the new name, and follows it with

@@ -8,6 +8,7 @@ use hibi_theme::metrics;
 use rune::{El, PointerPress, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, TextInput, context_menu};
 
+use crate::moves::{leaf, selected_roots};
 use crate::session::{Origin, State, Tab};
 use crate::{UI, editing, formatting};
 
@@ -19,6 +20,8 @@ const LINK_ADDRESS: &str = "link-address";
 pub enum Target {
     /// A workspace file or folder, by its path from the root.
     Entry(String),
+    /// Several of them, selected together.
+    Group(Vec<String>),
     /// The empty space below the workspace tree.
     Root,
     Tab(Tab),
@@ -35,13 +38,14 @@ pub enum Target {
 enum Prompt {
     Link(Box<LinkPrompt>),
     Place {
-        path: String,
+        /// The entry, or the selected entries of a group.
+        paths: Vec<String>,
         copy: bool,
         destination: TextEdit,
         error: Option<String>,
     },
     Trash {
-        path: String,
+        paths: Vec<String>,
     },
 }
 
@@ -91,10 +95,16 @@ pub fn format_link(s: &mut State, image: bool, tx: &mut Tx) {
     tx.focus_when_shown(LINK_ADDRESS, false);
 }
 
-fn ask_place(s: &mut State, path: String, copy: bool, tx: &mut Tx) {
+fn ask_place(s: &mut State, paths: Vec<String>, copy: bool, tx: &mut Tx) {
+    // One entry is asked for its new path, a group for the folder to go into.
+    let suggested = match paths.as_slice() {
+        [path] => path.as_str(),
+        [first, ..] => first.rsplit_once('/').map_or("", |(parent, _)| parent),
+        [] => return,
+    };
     s.menus.prompt = Some(Prompt::Place {
-        destination: TextEdit::new(&path),
-        path,
+        destination: TextEdit::new(suggested),
+        paths,
         copy,
         error: None,
     });
@@ -171,12 +181,12 @@ fn entry_items(s: &State, path: &str) -> Vec<Item> {
         item(
             "copy",
             "Copy to…",
-            own(|s, p, tx| ask_place(s, p.into(), true, tx)),
+            own(|s, p, tx| ask_place(s, vec![p.into()], true, tx)),
         ),
         item(
             "move",
             "Move to…",
-            own(|s, p, tx| ask_place(s, p.into(), false, tx)),
+            own(|s, p, tx| ask_place(s, vec![p.into()], false, tx)),
         ),
         item(
             "copy-path",
@@ -194,7 +204,67 @@ fn entry_items(s: &State, path: &str) -> Vec<Item> {
             ..item(
                 "delete",
                 "Move to trash",
-                own(|s, p, _| s.menus.prompt = Some(Prompt::Trash { path: p.into() })),
+                own(|s, p, _| {
+                    s.menus.prompt = Some(Prompt::Trash {
+                        paths: vec![p.into()],
+                    });
+                }),
+            )
+            .separated()
+        },
+    ]);
+    items
+}
+
+/// The actions on several selected entries (`workspaceGroupMenuItems`).
+fn group_items(s: &State, paths: &[String]) -> Vec<Item> {
+    let roots = selected_roots(paths);
+    let own = |paths: &[String], run: fn(&mut State, Vec<String>, &mut Tx)| {
+        let paths = paths.to_vec();
+        move |s: &mut State, tx: &mut Tx| run(s, paths.clone(), tx)
+    };
+    let mut items = Vec::new();
+    if paths.iter().all(|path| !s.is_folder(path)) {
+        items.push(item(
+            "open",
+            "Open",
+            own(&roots, |s, p, tx| s.open_entries(&p, tx)),
+        ));
+    }
+    items.extend([
+        item(
+            "duplicate",
+            "Duplicate",
+            own(&roots, |s, p, _| s.duplicate_entries(&p)),
+        ),
+        item(
+            "copy",
+            "Copy to…",
+            own(&roots, |s, p, tx| ask_place(s, p, true, tx)),
+        ),
+        item(
+            "move",
+            "Move to…",
+            own(&roots, |s, p, tx| ask_place(s, p, false, tx)),
+        ),
+        item(
+            "copy-path",
+            "Copy relative paths",
+            own(paths, |s, p, tx| s.copy_paths(&p, false, tx)),
+        ),
+        item(
+            "copy-absolute-path",
+            "Copy absolute paths",
+            own(paths, |s, p, tx| s.copy_paths(&p, true, tx)),
+        ),
+        Item {
+            danger: true,
+            ..item(
+                "delete",
+                "Move to trash",
+                own(&roots, |s, paths, _| {
+                    s.menus.prompt = Some(Prompt::Trash { paths });
+                }),
             )
             .separated()
         },
@@ -282,6 +352,10 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
             let name = path.rsplit('/').next().unwrap_or(path);
             (format!("Actions for {name}"), entry_items(s, path))
         }
+        Target::Group(paths) => (
+            format!("Actions for {} items", paths.len()),
+            group_items(s, paths),
+        ),
         Target::Root => (
             "Workspace actions".into(),
             vec![
@@ -404,12 +478,12 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
     match &s.menus.prompt {
         Some(Prompt::Link(prompt)) => link_dialog(prompt, k, overlays),
         Some(Prompt::Place {
-            path,
+            paths,
             copy,
             destination,
             error,
-        }) => place_dialog(path, *copy, destination, error.as_deref(), k, overlays),
-        Some(Prompt::Trash { path }) => trash_dialog(s, path, k, overlays),
+        }) => place_dialog(paths, *copy, destination, error.as_deref(), k, overlays),
+        Some(Prompt::Trash { paths }) => trash_dialog(s, paths, k, overlays),
         None => {}
     }
 }
@@ -436,7 +510,7 @@ fn footer(confirm: El, k: &Kit) -> El {
 
 fn place(s: &mut State, tx: &mut Tx) {
     let Some(Prompt::Place {
-        path,
+        paths,
         copy,
         destination,
         ..
@@ -444,12 +518,35 @@ fn place(s: &mut State, tx: &mut Tx) {
     else {
         return;
     };
-    let (path, copy, to) = (path.clone(), *copy, destination.text.trim().to_owned());
-    match s.place_entry(&path, &to, copy) {
-        Ok(()) => dismiss(s, tx),
-        Err(err) => {
+    let (paths, copy, to) = (paths.clone(), *copy, destination.text.trim().to_owned());
+    // What goes wrong before anything happened stays in the dialog, to be corrected.
+    let failed = match paths.as_slice() {
+        [path] => s
+            .place_entry(path, &to, copy)
+            .err()
+            .map(|err| err.to_string()),
+        _ => {
+            let folder = to.trim_end_matches('/');
+            let result = if copy {
+                s.copy_into(&paths, folder)
+            } else {
+                s.move_into(&paths, folder)
+            };
+            match result {
+                Err(stopped) if stopped.done > 0 => {
+                    dismiss(s, tx);
+                    s.error = Some(stopped.message);
+                    return;
+                }
+                result => result.err().map(|stopped| stopped.message),
+            }
+        }
+    };
+    match failed {
+        None => dismiss(s, tx),
+        Some(message) => {
             if let Some(Prompt::Place { error, .. }) = &mut s.menus.prompt {
-                *error = Some(err.to_string());
+                *error = Some(message);
             }
         }
     }
@@ -540,7 +637,7 @@ fn link_dialog(prompt: &LinkPrompt, k: &Kit, overlays: &mut Vec<El>) {
 }
 
 fn place_dialog(
-    path: &str,
+    paths: &[String],
     copy: bool,
     destination: &TextEdit,
     error: Option<&str>,
@@ -548,9 +645,20 @@ fn place_dialog(
     overlays: &mut Vec<El>,
 ) {
     let verb = if copy { "Copy" } else { "Move" };
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let (name, field, description) = match paths {
+        [path] => (
+            leaf(path).to_owned(),
+            "Destination path",
+            "Enter a path within this workspace, including the file or folder name.",
+        ),
+        _ => (
+            format!("{} items", paths.len()),
+            "Destination folder",
+            "Enter a folder within this workspace. Leave it empty to use the workspace root.",
+        ),
+    };
     let input = TextInput::new(destination)
-        .label("Destination path")
+        .label(field)
         .width(None)
         .on_edit(|s: &mut State| match &mut s.menus.prompt {
             Some(Prompt::Place { destination, .. }) => destination,
@@ -579,7 +687,7 @@ fn place_dialog(
         .build(k)
         .key("prompt-confirm");
     Dialog::new("prompt", format!("{verb} {name}"))
-        .description("Enter a path within this workspace, including the file or folder name.")
+        .description(description)
         .open(true)
         .width(420.0)
         .fit()
@@ -590,23 +698,37 @@ fn place_dialog(
         .build(k, overlays);
 }
 
-fn trash_dialog(s: &State, path: &str, k: &Kit, overlays: &mut Vec<El>) {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let mut description = if s.is_folder(path) {
-        "This includes every file and folder inside it."
-    } else {
-        "You can recover it from the system trash."
-    }
-    .to_owned();
-    if s.has_unsaved_under(path) {
+fn trash_dialog(s: &State, paths: &[String], k: &Kit, overlays: &mut Vec<El>) {
+    let folder = paths.iter().any(|path| s.is_folder(path));
+    let (name, mut description) = match paths {
+        [path] => (
+            leaf(path).to_owned(),
+            if folder {
+                "This includes every file and folder inside it."
+            } else {
+                "You can recover it from the system trash."
+            }
+            .to_owned(),
+        ),
+        _ => (
+            format!("{} items", paths.len()),
+            if folder {
+                "This includes every file and folder inside the selected folders."
+            } else {
+                "You can recover them from the system trash."
+            }
+            .to_owned(),
+        ),
+    };
+    if paths.iter().any(|path| s.has_unsaved_under(path)) {
         description.push_str(" Unsaved edits stay open in their tabs so you can save them again.");
     }
-    let target = path.to_owned();
+    let targets = paths.to_vec();
     let confirm = Button::new("Move to trash")
         .variant(ButtonVariant::Danger)
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.menus.prompt = None;
-            s.trash_entry(&target, tx);
+            s.trash_entries(&targets, tx);
         })
         .build(k)
         .key("prompt-confirm");
@@ -636,7 +758,7 @@ pub fn prompt_scene(s: &mut State) {
     let path = "Projects/Hibi/Roadmap.md".to_owned();
     s.menus.prompt = Some(Prompt::Place {
         destination: TextEdit::new(&path),
-        path,
+        paths: vec![path],
         copy: false,
         error: None,
     });

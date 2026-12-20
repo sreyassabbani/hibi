@@ -1,5 +1,5 @@
-//! The workspace tree's own interactions, as in Electron's `Sidebar.tsx`: dragging rows into
-//! folders.
+//! The workspace tree's own interactions, as in Electron's `Sidebar.tsx`: selecting several rows,
+//! dragging them into folders, and the actions on a selection.
 //!
 //! A drop lands in the folder under the pointer: a folder row's own folder, a file row's parent,
 //! or the workspace root below the last row. Unlike Electron, a closed folder also opens when the
@@ -8,11 +8,15 @@
 use std::path::PathBuf;
 
 use hibi_theme::{Colors, metrics};
-use rune::{DragPayload, El, PayloadHover, PayloadHoverPhase, Tx, WakeKey, row, text};
+use rune::{
+    DragPayload, El, Key, KeyEvent, Mods, PayloadHover, PayloadHoverPhase, PointerPress, Tx,
+    WakeKey, row, text,
+};
 use rune_kit::Kit;
 
+use crate::menus::{self, Target};
 use crate::session::State;
-use crate::{UI, color};
+use crate::{UI, color, ui};
 
 const EXPAND_WAKE: WakeKey = WakeKey::new(0x4849_4254);
 /// How long the pointer rests on a closed folder before it opens.
@@ -74,6 +78,56 @@ impl State {
     pub fn drop_target(&self) -> Option<&str> {
         let over = self.explorer.over.as_ref().filter(|over| over.valid)?;
         Some(&over.folder)
+    }
+}
+
+/// A right click on a row outside the selection picks it, then the menu acts on the selection.
+pub fn menu(s: &mut State, id: &str, at: PointerPress, _: &mut Tx) {
+    if let Some(ws) = &mut s.workspace
+        && !ws.tree.is_selected(id)
+    {
+        ws.tree.select(id);
+    }
+    let picked = s.picked(id);
+    let target = if picked.len() > 1 {
+        Target::Group(picked)
+    } else {
+        Target::Entry(id.to_owned())
+    };
+    menus::open(s, target, at);
+}
+
+/// Space adds the row under the cursor to the selection or takes it out. The tree would
+/// otherwise open it, as Return does.
+pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.modal()
+        || event.mods != Mods::NONE
+        || !matches!(&event.key, Key::Text(t) if t == " ")
+        || !tx.focus_within(crate::workspace::TREE)
+    {
+        return false;
+    }
+    let Some(ws) = &mut s.workspace else {
+        return false;
+    };
+    let Some(cursor) = ws.tree.cursor().map(str::to_owned) else {
+        return false;
+    };
+    if ws.tree.editing().is_some() {
+        return false;
+    }
+    let on = !ws.tree.is_selected(&cursor);
+    ws.tree.set_selected(&cursor, on);
+    true
+}
+
+/// The selection's fill. One selected row has the list's gliding highlight; in a group, each row
+/// is filled, as in Electron.
+pub fn mark(row: El, group: bool, active: rune::Color) -> El {
+    if group {
+        row.fill(active).hover(active).press(active)
+    } else {
+        ui::selected(row, crate::sidebar::SELECTION, active, 0.0)
     }
 }
 
@@ -171,7 +225,9 @@ fn dropped(s: &mut State, id: &str, dragged: &Dragged, tx: &mut Tx) {
     if !s.accepts(dragged, &folder) {
         return;
     }
-    s.move_into(&dragged.paths, &folder);
+    if let Err(stopped) = s.move_into(&dragged.paths, &folder) {
+        s.error = Some(stopped.message);
+    }
     if !folder.is_empty()
         && let Some(ws) = &mut s.workspace
     {
@@ -194,9 +250,12 @@ fn highlight(el: El, k: &Kit) -> El {
 }
 
 /// A tree row with its drag and drop behavior.
-pub fn row_el(s: &State, id: &str, el: El, k: &Kit, theme: &Colors) -> El {
-    let picked = s.picked(id).len();
-    let label = if picked > 1 {
+pub fn row_el(s: &State, id: &str, el: El, picked: usize, k: &Kit, theme: &Colors) -> El {
+    let selected = s
+        .workspace
+        .as_ref()
+        .is_some_and(|ws| ws.tree.is_selected(id));
+    let label = if selected && picked > 1 {
         format!("{picked} items")
     } else {
         crate::moves::leaf(id).to_owned()

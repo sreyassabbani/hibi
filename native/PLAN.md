@@ -32,10 +32,16 @@ move it to the workspace root. A file row stands for its folder. A move never
 replaces anything, and open tabs keep their text and undo history. Unlike
 Electron, a closed folder also opens when a dragged row rests on it.
 
+⌘-click adds or removes a row, ⇧-click selects a range and ⇧ with the arrows
+extends it, Space toggles the row under the cursor and ⌘A selects every row.
+Dragging a selected row moves the whole selection, and its menu opens, copies,
+moves, duplicates or trashes all of it. A group action stops at the first
+failure and says how far it got. Unlike Electron, plain arrows select the row
+they move to.
+
 Differences from Electron in the file explorer: **New file** creates the empty
-file at once instead of keeping it in memory until the first save, rows select
-one at a time, and renaming a note doesn't rewrite links to it in Obsidian
-vaults.
+file at once instead of keeping it in memory until the first save, and renaming
+a note doesn't rewrite links to it in Obsidian vaults.
 
 Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
 `.typ` or `.tex` file's source next to its pages. The Markdown panes share

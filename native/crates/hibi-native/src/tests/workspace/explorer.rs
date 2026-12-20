@@ -1,6 +1,7 @@
-//! Dragging rows to move them.
+//! Selecting rows, and dragging them to move them.
 
 use super::*;
+use rune::PhysicalInput;
 
 /// Where the row for `key` is on screen.
 fn at(rt: &mut Runtime<State>, key: &str) -> (f32, f32) {
@@ -205,4 +206,223 @@ fn the_drop_highlight_uses_the_accent_and_keeps_rows_in_place() {
     settle(&mut rt);
     assert_eq!(row_of(&rt, "notes").rect, before);
     drop_at(&mut rt, EMPTY);
+}
+
+fn selected(rt: &Runtime<State>) -> Vec<String> {
+    rt.state.selection()
+}
+
+fn click_with(rt: &mut Runtime<State>, key: &str, mods: Mods) {
+    settle(rt);
+    rt.physical_input(PhysicalInput::Modifiers(mods));
+    rt.click(key);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+    settle(rt);
+}
+
+fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    settle(rt);
+}
+
+fn right_click(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = at(rt, key);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(rt);
+}
+
+fn choose(rt: &mut Runtime<State>, item: &str) {
+    rt.click(&format!("menu-{item}"));
+    settle(rt);
+}
+
+fn three() -> Dir {
+    let dir = fixture();
+    dir.file("workspace/Bravo.md", "bravo");
+    dir.file("workspace/Charlie.md", "charlie");
+    dir
+}
+
+#[test]
+fn command_and_shift_clicks_select_several_rows_without_opening_them() {
+    let dir = three();
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    click_with(&mut rt, "Charlie.md", Mods::CMD);
+    assert_eq!(selected(&rt), ["Alpha.md", "Charlie.md"]);
+    assert_eq!(rt.state.tabs, [Tab::Note(0)], "a toggle opens nothing");
+    click_with(&mut rt, "Alpha.md", Mods::CMD);
+    assert_eq!(selected(&rt), ["Charlie.md"]);
+    // A range runs from the last row clicked.
+    click_with(&mut rt, "notes", Mods::SHIFT);
+    assert_eq!(selected(&rt), ["notes", "Alpha.md"]);
+    assert!(
+        rt.find("notes/Beta.md").is_none(),
+        "a range click opens no folder"
+    );
+    // A plain click picks one row and opens it.
+    rt.click("Bravo.md");
+    assert_eq!(selected(&rt), ["Bravo.md"]);
+    assert_eq!(rt.state.tabs.len(), 2);
+}
+
+#[test]
+fn a_group_fills_every_row_and_one_row_keeps_the_gliding_highlight() {
+    let dir = three();
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    let active = color(
+        hibi_theme::colorscheme(DEFAULT_THEME)
+            .unwrap()
+            .colors
+            .active,
+    );
+    assert_eq!(highlight(&rt).1, Some(active));
+    click_with(&mut rt, "Charlie.md", Mods::CMD);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some(sidebar::SELECTION)),
+        "a group has no gliding highlight"
+    );
+    for key in ["Alpha.md", "Charlie.md"] {
+        let (x, y) = at(&mut rt, key);
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let row = row_of(&rt, key);
+        assert_eq!(row.effective_fill, Some(active), "{key}");
+        assert_eq!((row.rect[0], row.rect[2]), (0.0, metrics::SIDEBAR_WIDTH));
+        assert_eq!(row.radius, 0.0);
+    }
+    assert_ne!(row_of(&rt, "Bravo.md").effective_fill, Some(active));
+}
+
+#[test]
+fn the_keyboard_extends_toggles_and_selects_all() {
+    let dir = three();
+    let mut rt = open(&dir, false);
+    click_with(&mut rt, "Alpha.md", Mods::CMD);
+    assert_eq!(selected(&rt), ["Alpha.md"]);
+    press(&mut rt, Key::Down, Mods::SHIFT);
+    press(&mut rt, Key::Down, Mods::SHIFT);
+    assert_eq!(selected(&rt), ["Alpha.md", "Bravo.md", "Charlie.md"]);
+    press(&mut rt, Key::Up, Mods::SHIFT);
+    assert_eq!(selected(&rt), ["Alpha.md", "Bravo.md"]);
+    press(&mut rt, Key::Text(" ".into()), Mods::NONE);
+    assert_eq!(
+        selected(&rt),
+        ["Alpha.md"],
+        "space takes the cursor row out"
+    );
+    press(&mut rt, Key::Text(" ".into()), Mods::NONE);
+    assert_eq!(selected(&rt), ["Alpha.md", "Bravo.md"]);
+    assert!(rt.state.tabs.is_empty(), "space opens nothing");
+    command(&mut rt, 'a');
+    settle(&mut rt);
+    assert_eq!(
+        selected(&rt),
+        ["notes", "Alpha.md", "Bravo.md", "Charlie.md", "image.png"]
+    );
+}
+
+#[test]
+fn dragging_a_selected_row_moves_the_selection_and_another_row_moves_alone() {
+    let dir = three();
+    let mut rt = open(&dir, false);
+    click_with(&mut rt, "Alpha.md", Mods::CMD);
+    click_with(&mut rt, "Bravo.md", Mods::CMD);
+    drag(&mut rt, "Bravo.md", "notes");
+    for name in ["Alpha.md", "Bravo.md"] {
+        assert!(dir.0.join("workspace/notes").join(name).exists(), "{name}");
+    }
+    assert_eq!(selected(&rt), ["notes/Alpha.md", "notes/Bravo.md"]);
+
+    click_with(&mut rt, "notes/Alpha.md", Mods::CMD);
+    drag(&mut rt, "Charlie.md", "notes");
+    assert!(dir.0.join("workspace/notes/Charlie.md").exists());
+    assert!(dir.0.join("workspace/notes/Alpha.md").exists());
+    assert_eq!(selected(&rt), ["notes/Charlie.md"]);
+}
+
+#[test]
+fn a_group_move_stops_at_a_taken_name_and_says_how_far_it_got() {
+    let dir = three();
+    dir.file("workspace/notes/Bravo.md", "theirs");
+    let mut rt = open(&dir, false);
+    click_with(&mut rt, "Alpha.md", Mods::CMD);
+    click_with(&mut rt, "Bravo.md", Mods::CMD);
+    click_with(&mut rt, "Charlie.md", Mods::CMD);
+    drag(&mut rt, "Alpha.md", "notes");
+    let error = rt.state.error.clone().unwrap();
+    assert!(
+        error.starts_with("Hibi moved 1 of 3 items, then stopped."),
+        "{error}"
+    );
+    assert_eq!(dir.read("workspace/notes/Bravo.md"), "theirs");
+    assert_eq!(dir.read("workspace/Bravo.md"), "bravo");
+    assert_eq!(dir.read("workspace/Charlie.md"), "charlie");
+    assert!(dir.0.join("workspace/notes/Alpha.md").exists());
+}
+
+#[test]
+fn the_menu_of_a_selection_acts_on_all_of_it() {
+    let dir = three();
+    let mut rt = open(&dir, false);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.state.trash = |path| std::fs::remove_file(path);
+    click_with(&mut rt, "Alpha.md", Mods::CMD);
+    click_with(&mut rt, "Bravo.md", Mods::CMD);
+
+    right_click(&mut rt, "Bravo.md");
+    let items: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.key.as_deref()?.strip_prefix("menu-").map(str::to_owned))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "open",
+            "duplicate",
+            "copy",
+            "move",
+            "copy-path",
+            "copy-absolute-path",
+            "delete"
+        ]
+    );
+    choose(&mut rt, "copy-path");
+    let copied = clipboard.text().map(|text| text.to_string());
+    assert_eq!(copied.as_deref(), Some("Alpha.md\nBravo.md"));
+
+    right_click(&mut rt, "Alpha.md");
+    choose(&mut rt, "move");
+    assert_eq!(selected(&rt).len(), 2, "the dialog keeps the selection");
+    type_text(&mut rt, "notes");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert!(dir.0.join("workspace/notes/Alpha.md").exists());
+    assert!(dir.0.join("workspace/notes/Bravo.md").exists());
+    let tree = &mut rt.state.workspace.as_mut().unwrap().tree;
+    tree.set_expanded("notes", true);
+
+    right_click(&mut rt, "notes/Alpha.md");
+    choose(&mut rt, "delete");
+    rt.click("prompt-cancel");
+    settle(&mut rt);
+    assert_eq!(selected(&rt).len(), 2, "cancelling keeps the selection");
+    right_click(&mut rt, "notes/Alpha.md");
+    choose(&mut rt, "delete");
+    rt.click("prompt-confirm");
+    settle(&mut rt);
+    assert!(!dir.0.join("workspace/notes/Alpha.md").exists());
+    assert!(!dir.0.join("workspace/notes/Bravo.md").exists());
+
+    // A row outside the selection gets its own menu and replaces it.
+    click_with(&mut rt, "Charlie.md", Mods::CMD);
+    right_click(&mut rt, "notes");
+    assert!(rt.find("menu-rename").is_some());
+    assert_eq!(selected(&rt), ["notes"]);
 }

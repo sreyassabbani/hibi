@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use hibi_workspace::ops;
 use rune::Tx;
 
+use crate::moves::{Stopped, join, leaf, run_each, selected_roots};
 use crate::session::{Note, Origin, State, Tab};
 
 impl State {
@@ -64,6 +65,35 @@ impl State {
         }
     }
 
+    /// Copies every entry of `paths` into `folder`, stopping at the first failure.
+    pub fn copy_into(&mut self, paths: &[String], folder: &str) -> Result<(), Stopped> {
+        run_each(&selected_roots(paths), "copied", |path| {
+            self.place_entry(path, &join(folder, leaf(path)), true)
+        })
+    }
+
+    pub fn duplicate_entries(&mut self, paths: &[String]) {
+        let Some(root) = self.root() else { return };
+        let result = run_each(&selected_roots(paths), "duplicated", |path| {
+            ops::duplicate(&root, path).map(|_| ())
+        });
+        self.rescan();
+        self.error = result.err().map(|stopped| stopped.message);
+    }
+
+    pub fn open_entries(&mut self, paths: &[String], tx: &mut Tx) {
+        for path in paths {
+            self.open_workspace_file(path, tx);
+        }
+    }
+
+    pub fn trash_entries(&mut self, paths: &[String], tx: &mut Tx) {
+        let result = run_each(&selected_roots(paths), "moved to trash", |path| {
+            self.try_trash(path, tx)
+        });
+        self.error = result.err().map(|stopped| stopped.message);
+    }
+
     pub fn duplicate_entry(&mut self, rel: &str, _: &mut Tx) {
         let Some(root) = self.root() else { return };
         match ops::duplicate(&root, rel) {
@@ -76,7 +106,7 @@ impl State {
 
     /// Moves or copies `rel` to `destination`, a path within the workspace with the new name.
     pub fn place_entry(&mut self, rel: &str, destination: &str, copy: bool) -> io::Result<()> {
-        let Some(root) = self.root() else {
+        let Some(root) = self.root().filter(|_| destination != rel) else {
             return Ok(());
         };
         if !copy {
@@ -128,7 +158,15 @@ impl State {
             }
         }
         let expanded = self.expanded_folders();
+        let follow = |id: &str| {
+            let below = id
+                .strip_prefix(from)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+            below.map_or_else(|| id.to_owned(), |below| format!("{to}{below}"))
+        };
+        let picked: Vec<String> = self.selection().iter().map(|id| follow(id)).collect();
         self.rescan();
+        self.select(&picked);
         if let Some(ws) = &mut self.workspace {
             for folder in expanded {
                 let below = folder
@@ -149,6 +187,21 @@ impl State {
         } else {
             rel.to_owned()
         });
+    }
+
+    pub fn copy_paths(&mut self, paths: &[String], absolute: bool, tx: &mut Tx) {
+        let Some(root) = self.root() else { return };
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|rel| {
+                if absolute {
+                    root.join(rel).display().to_string()
+                } else {
+                    rel.clone()
+                }
+            })
+            .collect();
+        tx.copy(paths.join("\n"));
     }
 
     pub fn reveal_entry(&mut self, rel: &str, tx: &mut Tx) {
@@ -182,15 +235,12 @@ impl State {
 
     /// Moves an entry to the system trash and closes its notes. A note with unsaved edits stays
     /// open, marked as missing, so its text is never lost.
-    pub fn trash_entry(&mut self, rel: &str, tx: &mut Tx) {
-        let Some(root) = self.root() else { return };
-        let path = match ops::locate(&root, rel) {
-            Ok(path) => path,
-            Err(err) => return self.report(&format!("move {rel} to trash"), &err),
+    fn try_trash(&mut self, rel: &str, tx: &mut Tx) -> io::Result<()> {
+        let Some(root) = self.root() else {
+            return Ok(());
         };
-        if let Err(err) = (self.trash)(&path) {
-            return self.report(&format!("move {rel} to trash"), &err);
-        }
+        let path = ops::locate(&root, rel)?;
+        (self.trash)(&path)?;
         let closing: Vec<Tab> = self
             .notes_under(&path)
             .filter(|(_, note)| !note.changed())
@@ -206,5 +256,6 @@ impl State {
         }
         self.rescan();
         self.focus_active(tx);
+        Ok(())
     }
 }
