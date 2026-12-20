@@ -399,15 +399,19 @@ fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
     assert!(rt.find("ws-compilers-group").is_some());
     assert!(rt.find("ws-justfile-group").is_some());
 
-    // Pick a Build recipe and verify it persists in preferences.json without touching the repo.
+    // Pick a Build recipe and verify it persists in the workspace, not in preferences.json.
     rt.click("ws-build-recipe-trigger");
     rt.frame(DT);
     rt.click("ws-build-recipe-option-build");
     rt.frame(DT);
-    let saved = prefs::Prefs::load(Some(prefs_path.clone()));
+    let mut saved = prefs::Prefs::load(Some(prefs_path.clone()));
+    saved.read_workspace(&ws).unwrap();
     assert_eq!(
         saved.workspace_prefs(&ws).build_recipe.as_deref(),
         Some("build")
     );
-    assert!(!ws.join(".hibi").exists());
+    assert_eq!(
+        std::fs::read_to_string(ws.join(".hibi/workspace.json")).unwrap(),
+        "{\n  \"buildRecipe\": \"build\"\n}\n"
+    );
 }

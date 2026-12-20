@@ -21,6 +21,14 @@ file against the last saved copy before writing. Change shortcuts in
 **Settings → Hotkeys**. Quitting with edits asks for confirmation, including
 edits in closed tabs.
 
+## Page title
+
+The title above a note is its file name. Press Enter or click anywhere else to
+rename it. The file is renamed at once and unsaved text is written with it.
+Escape cancels. In a workspace, naming a new note creates `<title>.md` in the
+workspace folder, and never replaces a file. Without a workspace, a new note
+takes the name and waits for ⌘S.
+
 ## Files and the sidebar
 
 Drag a file or folder onto a folder to move it there, or below the last row to
@@ -146,9 +154,13 @@ window commands.
 ## Workspace tools
 
 Open **Settings → Workspace settings** and choose a workspace, or right-click
-a workspace in the sidebar and choose **Workspace settings…**. Compiler
-overrides and Build, Export PDF, and Clean recipe selections are saved on this
-Mac. With `just` installed, run configured recipes from the workspace settings
+a workspace in the sidebar and choose **Workspace settings…**. Keybindings,
+Typst display math, and the justfile choices are saved in the folder, in
+`.hibi/workspace.json`, so they travel with it. Compiler overrides stay on this
+Mac: a folder never chooses which program runs. Settings saved by earlier
+versions move into the folder the first time they are read. The file is read
+when the workspace opens and when its settings page shows, not while it is
+open. With `just` installed, run configured recipes from the workspace settings
 or the command palette. Recipes read the files on disk. A recipe that takes
 an argument receives the active note’s folder relative to the workspace.
 

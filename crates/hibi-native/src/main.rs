@@ -46,6 +46,7 @@ mod undo_tree;
 mod view_motion;
 mod vim;
 mod workspace;
+mod workspace_prefs;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -364,7 +365,8 @@ fn app(state: State) -> App<State> {
     };
     let mut app = spec
         .with_state(state)
-        .on_close_request(|s, _| {
+        .on_close_request(|s, tx| {
+            s.commit_typed_title(tx);
             if s.defer_exit() {
                 CloseResponse::Defer
             } else {
@@ -372,7 +374,8 @@ fn app(state: State) -> App<State> {
                 CloseResponse::Close
             }
         })
-        .on_quit_request(|s, _| {
+        .on_quit_request(|s, tx| {
+            s.commit_typed_title(tx);
             if s.defer_exit() {
                 QuitResponse::Defer
             } else {

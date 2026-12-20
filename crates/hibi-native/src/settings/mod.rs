@@ -149,6 +149,8 @@ pub struct Ui {
     pub export_recipe_select: SelectState,
     pub clean_recipe_select: SelectState,
     pub workspace_keys_select: SelectState,
+    /// The workspace page last shown: the list, or one workspace.
+    shown_workspaces: Option<Option<std::path::PathBuf>>,
     /// Why the last change could not be saved.
     pub error: Option<String>,
     /// The shortcut each command answers to now. Rebuilt from preferences on every change.
@@ -197,6 +199,7 @@ impl Ui {
             export_recipe_select: SelectState::new(),
             clean_recipe_select: SelectState::new(),
             workspace_keys_select: SelectState::new(),
+            shown_workspaces: None,
             error: None,
             recorders: HashMap::new(),
             hotkey_filter: TextEdit::new(""),
@@ -275,12 +278,22 @@ impl Ui {
 /// Keeps the window frame and the native menu in step with the settings. Runs on the first frame
 /// and after every handler.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    // However the page was reached, it shows what the workspaces' files say now.
+    let shown =
+        (s.ui.open && s.ui.section == Section::Workspace).then(|| s.ui.selected_workspace.clone());
+    let arrived = shown != s.ui.shown_workspaces;
+    if arrived {
+        s.ui.shown_workspaces.clone_from(&shown);
+        if let Some(selected) = &shown {
+            s.workspace_settings_shown(selected.as_deref());
+        }
+    }
     s.ui.sync(tx);
     // The sidebar lists other files as soon as the choice changes.
     if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
-        return s.rescan();
+        return s.rescan() || arrived;
     }
-    false
+    arrived && shown.is_some()
 }
 
 pub fn toggle(s: &mut State, tx: &mut Tx) {
