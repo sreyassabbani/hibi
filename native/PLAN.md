@@ -39,9 +39,22 @@ moves, duplicates or trashes all of it. A group action stops at the first
 failure and says how far it got. Unlike Electron, plain arrows select the row
 they move to.
 
+In Obsidian vaults, renaming or moving a note or folder rewrites wikilinks
+(including aliases and headings), Markdown links, embeds, percent-encoded paths,
+relative paths, and YAML front-matter links outside code, following the vault's
+`alwaysUpdateLinks` setting or asking first. Notes open with unsaved edits take
+the rewritten links as an undoable edit without losing those edits, and if a
+file cannot be written, the move and earlier writes roll back (reporting any
+file that changed again before rollback).
+
+Drag the inner edge of the left or right sidebar to resize it between 152 and
+480 pt (keeping room for the editor in narrow windows), double-click the edge to
+reset it to 256 pt, or drag 48 pt past the minimum to collapse it. The splitter
+also accepts keyboard focus (`←`/`→`, `⇧` for larger steps, `Home`, `End` and
+`Enter` to reset), and both widths are saved in `preferences.json`.
+
 Differences from Electron in the file explorer: **New file** creates the empty
-file at once instead of keeping it in memory until the first save, and renaming
-a note doesn't rewrite links to it in Obsidian vaults.
+file at once instead of keeping it in memory until the first save.
 
 Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
 `.typ` or `.tex` file's source next to its pages. The Markdown panes share
