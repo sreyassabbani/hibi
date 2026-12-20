@@ -118,6 +118,12 @@ plus CPU frame work over 200 alternating inserts and backspaces:
 | 6 KB | 17.4 ms median, 19.5 ms p95 | 3.4 ms median, 3.7 ms p95 |
 | 64 KB | 320 ms median, 326 ms p95 | 39 ms median, 42 ms p95 |
 
+The later native-port build, on an Apple M4, took 4.8 ms median and 6.9 ms p95
+on a 6,272-byte Markdown sample. On a 66,640-byte sample it took 97.2 ms
+median and 120.9 ms p95. Rebuilding the larger sample with no edit took
+66.2 ms in formatted view and 0.35 ms in source view. Compare runs on the
+same fixture when measuring a regression.
+
 Lezer now reuses its last tree instead of parsing the whole note on every key,
 and block gaps go on the field before its spans, because Rune maps every span
 again for each widget added after them. Most of the rest in a long note is
@@ -140,6 +146,11 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   Virtualizing the formatted viewport is the change most directly supported
   by that profile. Keep shared undo, IME, and accessibility in its acceptance
   tests.
+- **Preview geometry and pointer actions can share parsed data.** The note
+  caches a block tree, while the formatted view reconstructs node ancestry on
+  each build. Pointer hit testing builds a second preview to recover checkbox
+  and link targets. Cache those targets and ancestry by document revision so
+  mouse actions can look up a byte offset directly.
 - **Edits now have one notification path.** `State::edited` updates parsed
   spans, open views, workspace search, backlinks and autosave after mutating
   the text model. Typing and programmatic actions use the same path, including
@@ -264,9 +275,13 @@ Electron baseline, measured 2026-12-19 on an M4:
 |---|---|---|---|
 | Warm launch → editable | 792 ms (Electron floor 452) | **≤ 200 ms** | cold p50 ≤ 150 ms |
 | Memory, idle with a note open | ~505 MB RSS | **≤ 80 MB** | ≤ 50 MiB at rest |
-| App size | ~280 MB | **≤ 30 MB** | — |
+| App size, uncompressed arm64 bundle | 375 MB | **≤ 30 MB** | — |
 | Typing latency (input → present) | not measured | **p95 ≤ 16.7 ms** | p95 ≤ 16.7 ms |
 | Clean build / incremental | 6.5 s (Vite 8) | release ≤ 3 min / incremental ≤ 10 s | hot reload 1–8 s |
+
+The current native arm64 distribution bundle is 48.0 MB. The two app sizes
+are sums of file sizes before compression. The native bundle uses separately
+installed compilers and their caches.
 
 ## Framework: Rune (recommended) vs GPUI
 
