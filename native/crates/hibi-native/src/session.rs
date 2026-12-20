@@ -46,7 +46,7 @@ pub struct Note {
     pub nodes: Vec<Node>,
     block_tree: OnceCell<crate::blocks::BlockTree>,
     /// The parents and children of `nodes`, and what clicking them does.
-    pub tree: OnceCell<crate::preview::Tree>,
+    pub syntax_tree: OnceCell<crate::preview::Tree>,
     pub hits: OnceCell<Vec<crate::preview::Hit>>,
     /// Read from `nodes` when the outline first needs them.
     pub headings: OnceCell<Vec<crate::note_index::Heading>>,
@@ -70,7 +70,7 @@ impl Note {
             helix: Default::default(),
             nodes: Vec::new(),
             block_tree: OnceCell::new(),
-            tree: OnceCell::new(),
+            syntax_tree: OnceCell::new(),
             hits: OnceCell::new(),
             headings: OnceCell::new(),
             conflict: None,
@@ -84,7 +84,7 @@ impl Note {
     pub fn reparse(&mut self, parser: &Parser) {
         self.headings.take();
         self.block_tree.take();
-        self.tree.take();
+        self.syntax_tree.take();
         self.hits.take();
         if !self.is_formatted() {
             self.nodes.clear();

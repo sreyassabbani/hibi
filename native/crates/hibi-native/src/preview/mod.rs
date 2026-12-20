@@ -174,7 +174,7 @@ impl Tree {
 
     /// The tree of a note's nodes, built once for each parse.
     fn of(note: &Note) -> Cow<'_, Self> {
-        let tree = note.tree.get_or_init(|| Self::new(&note.nodes));
+        let tree = note.syntax_tree.get_or_init(|| Self::new(&note.nodes));
         if tree.parent.len() == note.nodes.len() {
             Cow::Borrowed(tree)
         } else {
