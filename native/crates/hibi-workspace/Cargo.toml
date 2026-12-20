@@ -9,3 +9,6 @@ publish = false
 # FSEvents on macOS. Recursion and event coalescing come from the OS.
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 serde_json = "1"
+# Exclusive renames.
+libc = "0.2"
+trash = { version = "5", default-features = false }

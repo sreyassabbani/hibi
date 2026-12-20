@@ -11,7 +11,7 @@ use rune_kit::{Kit, TextInput, glyphs};
 
 use super::{Section, nav_row};
 use crate::session::State;
-use crate::{SANS, color, commands};
+use crate::{SANS, color, commands, ui};
 
 /// One row the search can find. `key` is the element key of the row on its page.
 struct Entry {
@@ -41,7 +41,19 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
-            "setting-autosave",
+            "setting-spell-check",
+            "Spell check",
+            "spelling dictionary writing",
+        ),
+        entry(
+            Section::Editor,
+            "setting-markdown-markers",
+            "Show Markdown markers",
+            "syntax formatting hints writing",
+        ),
+        entry(
+            Section::Editor,
+            "setting-autosave-enabled",
             "Autosave",
             "saving drafts files",
         ),
@@ -50,6 +62,18 @@ fn index() -> Vec<Entry> {
             "setting-autosave-delay",
             "Save after",
             "autosave delay seconds wait",
+        ),
+        entry(
+            Section::Editor,
+            "setting-default-view",
+            "Default view",
+            "normal source layout",
+        ),
+        entry(
+            Section::Editor,
+            "setting-editor-padding",
+            "Content padding",
+            "margin width layout",
         ),
         entry(
             Section::Appearance,
@@ -69,13 +93,24 @@ fn index() -> Vec<Entry> {
             "Dark colorscheme",
             "theme colors",
         ),
+        entry(
+            Section::Appearance,
+            "setting-status-bar",
+            "Status bar",
+            "window words characters",
+        ),
+        entry(
+            Section::Appearance,
+            "setting-focus-outlines",
+            "Focus outlines",
+            "keyboard border",
+        ),
     ];
-    for i in commands::listed() {
-        let info = commands::info(&commands::all()[i]);
+    for info in commands::all() {
         entries.push(entry(
             Section::Hotkeys,
             &format!("hotkey-row-{}", info.id),
-            info.label,
+            info.name,
             info.category,
         ));
     }
@@ -180,13 +215,11 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
                 .on_select(move |s: &mut State, tx: &mut Tx| pick(s, section, &key, tx))
                 .build(k)
                 .key(format!("search-hit-{}", hit.key))
-                .radius(metrics::RADIUS_CONTROL)
-                .pl(metrics::SPACE_5)
-                .pr(metrics::SPACE_1);
+                .radius(0.0)
+                .pl(metrics::SPACE_4 + metrics::SPACE_5)
+                .pr(metrics::SPACE_3);
             if selected {
-                row = row
-                    .hover(rune::Color::TRANSPARENT)
-                    .press(rune::Color::TRANSPARENT);
+                row = ui::selected(row, super::SELECTION, k.c.pressed, 0.0);
             }
             out.push(row);
         }

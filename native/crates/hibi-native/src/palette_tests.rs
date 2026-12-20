@@ -176,13 +176,13 @@ fn command_palette_filters_and_runs_toggle_sidebar() {
     command(&mut rt, 'k');
     let all: Vec<_> = commands::all()
         .iter()
-        .filter(|c| c.id != "command-palette")
-        .map(|c| c.label)
+        .filter(|c| c.id != "palette")
+        .map(|c| c.name)
         .collect();
     assert_eq!(names(&rt), all);
 
     type_text(&mut rt, "toggle sid");
-    assert_eq!(names(&rt), ["Toggle Sidebar"]);
+    assert_eq!(names(&rt), ["Toggle sidebar"]);
     assert!(rt.state.sidebar);
     press(&mut rt, Key::Enter, Mods::default());
     assert!(!rt.state.palette.is_open());
@@ -193,9 +193,49 @@ fn command_palette_filters_and_runs_toggle_sidebar() {
     type_text(&mut rt, "sidebar");
     let toggle = commands::all()
         .iter()
-        .find(|c| c.id == "toggle-sidebar")
+        .position(|c| c.id == "toggle-sidebar")
         .unwrap();
-    assert_eq!(key_caps(toggle.key), ["⌘", "/"]);
+    assert_eq!(rt.state.ui.keymap.keycaps(toggle), ["⌘", "/"]);
     rt.click("palette-row-0");
     assert!(rt.state.sidebar);
+}
+
+#[test]
+fn one_highlight_glides_between_results_and_honors_reduced_motion() {
+    // The highlight inside the selected result. Reduce Motion fades the old one out in place.
+    let highlight = |rt: &Runtime<State>| {
+        let path = format!("{}/palette-selection", row_key(rt.state.palette.selected));
+        rt.elements()
+            .iter()
+            .find(|e| e.path.ends_with(&path))
+            .expect("a highlighted result")
+            .rect
+    };
+    for reduced in [false, true] {
+        let mut rt = samples();
+        rt.set_system_reduced_motion(reduced);
+        command(&mut rt, 'k');
+        rt.settle_all();
+        let row = |rt: &Runtime<State>, i: usize| rt.presented(&row_key(i)).unwrap().0;
+        let start = highlight(&rt);
+        assert_eq!(start, row(&rt, 0));
+        let (x, y) = rt.find(&row_key(3)).unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.0);
+        rt.frame(0.045);
+        let (mid, target) = (highlight(&rt), row(&rt, 3));
+        if reduced {
+            assert_eq!(mid, target);
+        } else {
+            assert!(
+                start[1] < mid[1] && mid[1] < target[1],
+                "{start:?} {mid:?} {target:?}"
+            );
+        }
+        press(&mut rt, Key::Up, Mods::default());
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(highlight(&rt), row(&rt, 2));
+    }
 }

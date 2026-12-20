@@ -1,5 +1,6 @@
 //! A tab is a view onto a session note. Closing a view never discards its buffer or undo stack.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 use hibi_lezer_md::{Parser, Span as Node};
@@ -8,10 +9,12 @@ use rune::{TextEdit, Tx, Waker};
 use rune_kit::shell::{TabDragState, TabReorder};
 
 use crate::EDITOR;
+use crate::menus::Menus;
 use crate::palette::Palette;
 use crate::prefs::Prefs;
 use crate::settings::Ui;
-use crate::workspace::{Autosave, Workspace};
+use crate::sidebar::{Backlinks, Search, View};
+use crate::workspace::Workspace;
 
 pub const DEMO: &str = "# Field notes\n\n## A quieter desk\n\nKeep ideas close to where you find them. Start a paragraph, mark something **important**, or leave yourself a *small reminder*.\n\n## Next steps\n\n- Read the [Hibi guide](https://docs.hibi.garden/)\n- Try an inline command such as `git status`\n- Add a sentence to [[Reading list]]\n\n> Writing is a way of paying attention.\n";
 pub const READING: &str = "# Reading list\n\n- The Shape of Design\n- A Pattern Language\n- The Practice of Everyday Life\n";
@@ -38,6 +41,8 @@ pub struct Note {
     pub original: String,
     pub edit: TextEdit,
     pub nodes: Vec<Node>,
+    /// Read from `nodes` when the outline first needs them.
+    pub headings: OnceCell<Vec<crate::note_index::Heading>>,
     pub conflict: Option<Conflict>,
     /// Clock time of the latest edit not yet saved. Autosave waits a delay after it.
     pub edited_at: Option<f64>,
@@ -54,6 +59,7 @@ impl Note {
             original: source,
             edit,
             nodes: Vec::new(),
+            headings: OnceCell::new(),
             conflict: None,
             edited_at: None,
             save_failed: false,
@@ -63,6 +69,7 @@ impl Note {
     }
 
     pub fn reparse(&mut self, parser: &Parser) {
+        self.headings.take();
         self.nodes = parser.parse(&self.edit.text).unwrap_or_else(|err| {
             eprintln!("Hibi preview: {err}");
             Vec::new()
@@ -115,6 +122,8 @@ pub struct State {
     pub drag: TabDragState,
     next_blank: usize,
     pub sidebar: bool,
+    /// What the sidebar shows.
+    pub view: View,
     pub source: bool,
     pub ui: Ui,
     pub error: Option<String>,
@@ -123,9 +132,14 @@ pub struct State {
     /// Where recent workspaces are kept. Unset in tests unless they inject a temporary folder.
     pub recents: Option<Recents>,
     pub recent: Vec<PathBuf>,
-    pub autosave: Autosave,
     pub waker: Option<Waker>,
     pub palette: Palette,
+    pub find: crate::editor_find::EditorFind,
+    pub search: Search,
+    pub backlinks: Backlinks,
+    pub menus: Menus,
+    /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
+    pub trash: fn(&Path) -> std::io::Result<()>,
 }
 
 impl State {
@@ -138,18 +152,22 @@ impl State {
             next_blank: 0,
             drag: TabDragState::new(),
             sidebar: true,
+            view: View::default(),
             source: false,
-            ui: Ui::load(Prefs::default_path()),
+            ui: Ui::new(Prefs::default()),
             error: None,
             confirm_quit: false,
             workspace: None,
             recents: None,
             recent: Vec::new(),
-            autosave: Autosave::default(),
             waker: None,
             palette: Palette::default(),
+            find: crate::editor_find::EditorFind::default(),
+            search: Search::default(),
+            backlinks: Backlinks::default(),
+            menus: Menus::default(),
+            trash: hibi_workspace::ops::trash,
         };
-        s.autosave = crate::settings::autosave(&s.ui.prefs);
         if let Some(path) = path {
             s.open_file(path)?;
         }
@@ -160,6 +178,19 @@ impl State {
         match self.active {
             Some(Tab::Note(i)) => Some(i),
             _ => None,
+        }
+    }
+
+    /// Whether a dialog or the palette owns the keyboard and pointer.
+    pub fn modal(&self) -> bool {
+        self.confirm_quit || self.palette.is_open() || self.menus.is_open()
+    }
+
+    /// Shows the active note's Markdown source, or its formatted view.
+    pub fn show_source(&mut self, source: bool, tx: &mut Tx) {
+        if self.active_note().is_some() {
+            self.source = source;
+            crate::editor_find::view_changed(self, tx);
         }
     }
 
@@ -247,41 +278,30 @@ impl State {
     /// Reads preferences from `path` instead of the default location.
     pub fn with_prefs(mut self, path: Option<PathBuf>) -> Self {
         self.ui = Ui::load(path);
-        self.autosave = crate::settings::autosave(&self.ui.prefs);
+        self.source = self.ui.prefs.editor.source;
         self
     }
 
-    /// Open the note a `[[wikilink]]` names. The workspace comes first: the name matches a file
-    /// ignoring case and an implied `.md`; a folder path must match the end of the file's path;
-    /// otherwise the shortest path wins, as in Obsidian. Then session notes outside the workspace
-    /// by title. A `#heading` or `|alias` suffix is ignored. A missing note opens nothing.
+    /// Opens the note a `[[wikilink]]` in the active note names. The workspace comes first, by
+    /// the rules in [`crate::links`]. Then a session note outside it with that title. A missing
+    /// or ambiguous note opens nothing.
     pub fn open_link(&mut self, target: &str, tx: &mut Tx) {
-        let link = target
-            .split(['#', '|'])
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_lowercase();
-        let link = link.strip_suffix(".md").unwrap_or(&link).to_owned();
-        let name = |path: &str| {
-            let path = path.to_lowercase();
-            path.strip_suffix(".md").unwrap_or(&path).to_owned()
-        };
-        let file = self
-            .workspace_files()
-            .into_iter()
-            .filter(|rel| {
-                let rel = name(rel);
-                rel == link || rel.ends_with(&format!("/{link}"))
-            })
-            .min_by_key(|rel| (rel.matches('/').count(), rel.len()));
-        if let Some(rel) = file {
+        let target = target.split('|').next().unwrap_or("").trim();
+        let from = self.active_relative().unwrap_or_default();
+        let paths = crate::links::Paths::new(self.workspace_files());
+        if let Some(rel) = paths.wiki(&from, target).filter(|rel| *rel != from) {
+            let rel = rel.to_owned();
             self.open_workspace_file(&rel, tx);
-        } else if let Some(i) = {
-            // Session notes have no folders, so only the link's last component can match.
-            let leaf = link.rsplit('/').next().unwrap_or(&link);
-            self.notes.iter().position(|n| name(&n.title) == leaf)
-        } {
+            return;
+        }
+        let name = |title: &str| {
+            let title = title.to_lowercase();
+            title.strip_suffix(".md").unwrap_or(&title).to_owned()
+        };
+        // Session notes have no folders, so only the link's last component can match.
+        let link = name(target.split('#').next().unwrap_or("").trim());
+        let leaf = link.rsplit('/').next().unwrap_or("");
+        if let Some(i) = self.notes.iter().position(|n| name(&n.title) == leaf) {
             self.open_note(i);
             self.focus_active(tx);
         }
@@ -295,9 +315,13 @@ impl State {
             tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
         }
         self.reveal_active(tx);
-        if let Some(i) = self.active_note() {
+        let note = self.active_note();
+        let focus_find = crate::editor_find::reset_on_tab_change(self, note, tx);
+        if let Some(i) = note {
             tx.scroll_into_view_in("files", format!("file-{i}"));
-            tx.focus(EDITOR, false);
+            if !focus_find {
+                tx.focus(EDITOR, false);
+            }
         } else {
             tx.blur();
         }
@@ -327,6 +351,28 @@ impl State {
             self.active = self.tabs.get(i).or_else(|| self.tabs.last()).copied();
         }
         self.focus_active(tx);
+    }
+
+    /// Closes every tab whose position `keep` refuses, then shows `tab` if the active one closed.
+    pub fn keep_tabs(&mut self, tab: Tab, keep: impl Fn(usize) -> bool, tx: &mut Tx) {
+        let mut position = 0;
+        self.tabs.retain(|_| {
+            position += 1;
+            keep(position - 1)
+        });
+        if self
+            .active
+            .is_none_or(|active| !self.tabs.contains(&active))
+        {
+            self.active = Some(tab);
+        }
+        self.focus_active(tx);
+    }
+
+    pub fn close_active(&mut self, tx: &mut Tx) {
+        if let Some(tab) = self.active {
+            self.close_tab(&tab.key(), tx);
+        }
     }
 
     pub fn reorder(&mut self, change: TabReorder, _: &mut Tx) {

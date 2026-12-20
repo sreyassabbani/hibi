@@ -1,6 +1,6 @@
 //! Preferences saved in `~/Library/Application Support/Hibi Native/preferences.json`.
 //!
-//! The file is a JSON object. This module owns the `colorscheme` key and keeps every other key
+//! The file is a JSON object. This module owns the keys named below and keeps every other key
 //! exactly as it found it, so other features can add their own without losing each other's data.
 //! Tests never touch the real file: [`Prefs::default_path`] is `None` under `cfg(test)`, and a
 //! test passes its own temporary path to [`Prefs::load`].
@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme, colorscheme_for};
 use serde_json::{Map, Value};
@@ -19,9 +19,56 @@ const KEY: &str = "colorscheme";
 const HOTKEYS: &str = "hotkeys";
 const AUTOSAVE: &str = "autosave";
 const STARTUP: &str = "startup";
+const EDITOR: &str = "editor";
+const WINDOW: &str = "window";
 
-/// Electron's autosave delays in milliseconds (`autosave-preferences.ts`).
-pub const AUTOSAVE_DELAYS: [u32; 5] = [1000, 2000, 5000, 10000, 30000];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Autosave {
+    pub enabled: bool,
+    /// Seconds after the last edit, one of [`Self::DELAYS`].
+    pub delay: u64,
+}
+
+impl Autosave {
+    pub const DELAYS: [u64; 5] = [1, 2, 5, 10, 30];
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            delay: 2,
+        }
+    }
+}
+
+/// How notes look and behave while editing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Editor {
+    pub spell_check: bool,
+    /// Show Markdown syntax on the line being edited in the formatted view.
+    pub markers: bool,
+    /// Start in the source view instead of the formatted one.
+    pub source: bool,
+    /// Points of space beside the text, a multiple of 4 up to [`Self::MAX_PADDING`].
+    pub padding: u64,
+}
+
+impl Editor {
+    pub const MAX_PADDING: u64 = 96;
+    pub const DEFAULT_PADDING: u64 = hibi_theme::metrics::EDITOR_PADDING as u64;
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            spell_check: true,
+            markers: true,
+            source: false,
+            padding: Self::DEFAULT_PADDING,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -34,9 +81,12 @@ pub struct Prefs {
     /// Shortcut overrides by Electron command id. An empty value means unassigned; a missing id
     /// uses the command's default. Values are Rune shortcut strings such as `super+slash`.
     pub hotkeys: BTreeMap<String, String>,
-    pub autosave: bool,
-    /// Milliseconds, one of [`AUTOSAVE_DELAYS`].
-    pub autosave_delay: u32,
+    pub autosave: Autosave,
+    pub editor: Editor,
+    /// Show the status bar under the note.
+    pub status_bar: bool,
+    /// Outline the control that has keyboard focus.
+    pub focus_outlines: bool,
     /// Reopen the most recent workspace at launch.
     pub reopen_workspace: bool,
 }
@@ -57,8 +107,10 @@ impl Default for Prefs {
             light: default_id(Appearance::Light).into(),
             dark: default_id(Appearance::Dark).into(),
             hotkeys: BTreeMap::new(),
-            autosave: true,
-            autosave_delay: 2000,
+            autosave: Autosave::default(),
+            editor: Editor::default(),
+            status_bar: true,
+            focus_outlines: true,
             reopen_workspace: true,
         }
     }
@@ -74,8 +126,7 @@ impl Prefs {
         if let Some(path) = std::env::var_os("HIBI_PREFS") {
             return Some(path.into());
         }
-        let home = std::env::var_os("HOME")?;
-        Some(Path::new(&home).join("Library/Application Support/Hibi Native/preferences.json"))
+        hibi_workspace::Recents::default_directory().map(|dir| dir.join("preferences.json"))
     }
 
     /// Reads the file at `path`. A missing, unreadable or malformed file gives the defaults, and a
@@ -88,14 +139,30 @@ impl Prefs {
         let Some(path) = &prefs.path else {
             return prefs;
         };
-        let Ok(text) = fs::read_to_string(path) else {
-            return prefs;
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) => {
+                prefs.autosave.enabled = err.kind() == io::ErrorKind::NotFound
+                    && !path.with_extension("json.bad").exists();
+                return prefs;
+            }
         };
         match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(root)) => prefs.root = root,
             _ => {
                 let _ = fs::rename(path, path.with_extension("json.bad"));
+                prefs.autosave.enabled = false;
                 return prefs;
+            }
+        }
+        if let Some(autosave) = prefs.root.get(AUTOSAVE) {
+            prefs.autosave.enabled = autosave.get("enabled").and_then(Value::as_bool) == Some(true);
+            if let Some(delay) = autosave
+                .get("delay")
+                .and_then(Value::as_u64)
+                .filter(|delay| Autosave::DELAYS.contains(delay))
+            {
+                prefs.autosave.delay = delay;
             }
         }
         if let Some(Value::Object(table)) = prefs.root.get(KEY) {
@@ -120,15 +187,6 @@ impl Prefs {
                 .filter(|(_, v)| v.len() <= 60)
                 .collect();
         }
-        if let Some(Value::Object(table)) = prefs.root.get(AUTOSAVE) {
-            if let Some(on) = table.get("enabled").and_then(Value::as_bool) {
-                prefs.autosave = on;
-            }
-            let delay = table.get("delay").and_then(Value::as_u64);
-            if let Some(delay) = delay.filter(|d| AUTOSAVE_DELAYS.iter().any(|a| u64::from(*a) == *d)) {
-                prefs.autosave_delay = delay as u32;
-            }
-        }
         if let Some(on) = prefs
             .root
             .get(STARTUP)
@@ -137,6 +195,30 @@ impl Prefs {
         {
             prefs.reopen_workspace = on;
         }
+        let flag = |table: &str, key: &str, default: bool| {
+            let value = prefs.root.get(table).and_then(|t| t.get(key));
+            value.and_then(Value::as_bool).unwrap_or(default)
+        };
+        let defaults = Editor::default();
+        let editor = Editor {
+            spell_check: flag(EDITOR, "spellCheck", defaults.spell_check),
+            markers: flag(EDITOR, "markdownMarkers", defaults.markers),
+            source: flag(EDITOR, "sourceView", defaults.source),
+            padding: prefs
+                .root
+                .get(EDITOR)
+                .and_then(|t| t.get("padding"))
+                .and_then(Value::as_u64)
+                .filter(|p| *p <= Editor::MAX_PADDING)
+                .unwrap_or(defaults.padding),
+        };
+        let (status_bar, focus_outlines) = (
+            flag(WINDOW, "statusBar", true),
+            flag(WINDOW, "focusOutlines", true),
+        );
+        prefs.editor = editor;
+        prefs.status_bar = status_bar;
+        prefs.focus_outlines = focus_outlines;
         prefs
     }
 
@@ -145,41 +227,44 @@ impl Prefs {
             return Ok(());
         };
         let mut root = self.root.clone();
-        let table = match root.entry(KEY).or_insert_with(|| Value::Object(Map::new())) {
-            Value::Object(table) => table,
-            other => {
-                *other = Value::Object(Map::new());
-                other.as_object_mut().expect("just replaced with an object")
+        fn object<'a>(root: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+            let slot = root.entry(key).or_insert_with(|| Value::Object(Map::new()));
+            if !slot.is_object() {
+                *slot = Value::Object(Map::new());
             }
-        };
+            slot.as_object_mut().expect("just made an object")
+        }
+        let table = object(&mut root, KEY);
         table.insert("mode".into(), self.mode.id().into());
         table.insert("light".into(), self.light.clone().into());
         table.insert("dark".into(), self.dark.clone().into());
         if self.hotkeys.is_empty() {
             root.remove(HOTKEYS);
         } else {
-            let table = self.hotkeys.iter().map(|(k, v)| (k.clone(), v.clone().into()));
+            let table = self
+                .hotkeys
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone().into()));
             root.insert(HOTKEYS.into(), Value::Object(table.collect()));
         }
-        let object = |root: &mut Map<String, Value>, key: &str| -> &mut Map<String, Value> {
-            let slot = root.entry(key).or_insert_with(|| Value::Object(Map::new()));
-            if !slot.is_object() {
-                *slot = Value::Object(Map::new());
-            }
-            slot.as_object_mut().expect("just made an object")
-        };
         let table = object(&mut root, AUTOSAVE);
-        table.insert("enabled".into(), self.autosave.into());
-        table.insert("delay".into(), self.autosave_delay.into());
+        table.insert("enabled".into(), self.autosave.enabled.into());
+        table.insert("delay".into(), self.autosave.delay.into());
         object(&mut root, STARTUP).insert("reopenWorkspace".into(), self.reopen_workspace.into());
+        let table = object(&mut root, EDITOR);
+        table.insert("spellCheck".into(), self.editor.spell_check.into());
+        table.insert("markdownMarkers".into(), self.editor.markers.into());
+        table.insert("sourceView".into(), self.editor.source.into());
+        table.insert("padding".into(), self.editor.padding.into());
+        let table = object(&mut root, WINDOW);
+        table.insert("statusBar".into(), self.status_bar.into());
+        table.insert("focusOutlines".into(), self.focus_outlines.into());
         let mut text = serde_json::to_string_pretty(&Value::Object(root))?;
         text.push('\n');
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let temporary = path.with_extension("json.tmp");
-        fs::write(&temporary, text)?;
-        fs::rename(&temporary, path)
+        hibi_workspace::write_atomic(path, &text)
     }
 
     /// The colorscheme chosen for `appearance`, or the default when the saved id is unknown.
@@ -275,8 +360,10 @@ mod tests {
         fs::write(&path, "{ not json").unwrap();
         let prefs = Prefs::load(Some(path.clone()));
         assert_eq!(prefs.mode, Mode::System);
+        assert!(!prefs.autosave.enabled);
         assert!(path.with_extension("json.bad").exists());
         assert!(!path.exists());
+        assert!(!Prefs::load(Some(path.clone())).autosave.enabled);
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 }

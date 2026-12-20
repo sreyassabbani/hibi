@@ -1,6 +1,10 @@
 //! Workspace interactions, driven through `Runtime` over temporary folders.
 
+mod files;
+mod navigation;
+
 use super::*;
+use crate::session::Conflict;
 use hibi_workspace::Recents;
 use rune::FileDialogKind;
 use std::path::PathBuf;
@@ -56,7 +60,7 @@ fn fixture() -> Dir {
 fn open(dir: &Dir, autosave: bool) -> Runtime<State> {
     let mut state = State::load(None).unwrap();
     state.use_recents(Recents::new(&dir.support()));
-    state.autosave.enabled = autosave;
+    state.ui.prefs.autosave.enabled = autosave;
     state.open_workspace(&dir.0.join("workspace")).unwrap();
     runtime(state)
 }
@@ -166,14 +170,10 @@ fn the_selected_row_keeps_its_fill_through_hover_and_press() {
             .iter()
             .find(|e| e.key.as_deref() == Some("Alpha.md") && e.role == "treeitem")
             .unwrap();
-        assert_eq!(row.rect[0], metrics::SPACE_2, "{stage}");
-        assert_eq!(
-            row.rect[2],
-            metrics::SIDEBAR_WIDTH - 2.0 * metrics::SPACE_2,
-            "{stage}"
-        );
-        assert_eq!(row.radius, metrics::RADIUS_CONTROL);
-        assert_eq!(row.effective_fill, Some(selected), "{stage}");
+        assert_eq!(row.rect[0], 0.0, "{stage}");
+        assert_eq!(row.rect[2], metrics::SIDEBAR_WIDTH, "{stage}");
+        assert_eq!(row.radius, 0.0);
+        assert_eq!(highlight(&rt), (row.rect, Some(selected)), "{stage}");
     }
 }
 
@@ -270,6 +270,43 @@ fn autosave_can_be_off_and_unsaved_edits_still_block_quitting() {
 }
 
 #[test]
+fn editor_settings_control_autosave_and_persist() {
+    let dir = fixture();
+    let path = dir.support().join("preferences.json");
+    let state = State::load(Some(&dir.0.join("workspace/Alpha.md")))
+        .unwrap()
+        .with_prefs(Some(path.clone()));
+    let mut rt = runtime(state);
+    command(&mut rt, ',');
+    rt.click("settings-editor");
+    rt.click("autosave-delay-trigger");
+    rt.frame(DT);
+    rt.click("autosave-delay-option-5");
+    rt.frame(DT);
+    assert_eq!(rt.state.ui.prefs.autosave.delay, 5);
+
+    rt.click("settings-back");
+    type_text(&mut rt, "mine ");
+    let edited = rt.state.notes[0].edit.text.clone();
+    for _ in 0..180 {
+        rt.frame(DT);
+    }
+    assert_eq!(dir.read("workspace/Alpha.md"), "# Alpha\n");
+    command(&mut rt, ',');
+    rt.click("autosave-enabled");
+    rt.click("settings-back");
+    for _ in 0..300 {
+        rt.frame(DT);
+    }
+    assert_eq!(dir.read("workspace/Alpha.md"), "# Alpha\n");
+    let prefs = crate::prefs::Prefs::load(Some(path));
+    assert_eq!(prefs.autosave.delay, 5);
+    assert!(!prefs.autosave.enabled);
+    command(&mut rt, 's');
+    assert_eq!(dir.read("workspace/Alpha.md"), edited);
+}
+
+#[test]
 fn an_outside_write_reloads_a_clean_note_silently() {
     let dir = fixture();
     let mut rt = open(&dir, false);
@@ -330,6 +367,45 @@ fn saving_after_an_outside_change_replaces_the_file_with_the_buffer() {
     assert_eq!(dir.read("workspace/Alpha.md"), mine);
     assert_eq!(rt.state.notes[0].conflict, None);
     assert!(!rt.state.notes[0].changed());
+}
+
+#[test]
+fn a_loose_file_with_no_watcher_is_checked_before_autosave() {
+    let dir = fixture();
+    let state = State::load(Some(&dir.0.join("workspace/Alpha.md"))).unwrap();
+    let mut rt = runtime(state);
+    rt.update(|s: &mut State, tx| s.focus_active(tx));
+    rt.frame(DT);
+    type_text(&mut rt, "mine ");
+    let mine = rt.state.notes[0].edit.text.clone();
+    dir.file("workspace/Alpha.md", "theirs");
+    for _ in 0..240 {
+        rt.frame(DT);
+    }
+    assert_eq!(dir.read("workspace/Alpha.md"), "theirs");
+    assert_eq!(rt.state.notes[0].edit.text, mine);
+    assert_eq!(rt.state.notes[0].conflict, Some(Conflict::Changed));
+    assert!(rt.find("document-notice").is_some());
+    command(&mut rt, 's');
+    assert_eq!(dir.read("workspace/Alpha.md"), mine);
+}
+
+#[test]
+fn save_as_refuses_a_file_already_open_before_touching_it() {
+    let dir = fixture();
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    command(&mut rt, 'n');
+    type_text(&mut rt, "My draft");
+    command(&mut rt, 's');
+    rt.resolve_file_dialog(Some(dir.0.join("workspace/Alpha.md")))
+        .unwrap();
+    rt.frame(DT);
+    assert_eq!(dir.read("workspace/Alpha.md"), "# Alpha\n");
+    let draft = &rt.state.notes[rt.state.active_note().unwrap()];
+    assert_eq!(draft.edit.text, "My draft");
+    assert!(draft.changed());
+    assert!(rt.state.error.as_deref().unwrap().contains("already open"));
 }
 
 #[test]
@@ -567,15 +643,17 @@ fn wikilinks_open_workspace_notes_by_name_or_folder_path() {
             .text
             .clone()
     };
-    // Several folders hold Beta.md: the shortest path wins, and a #heading or |alias is ignored.
+    // Several folders hold Beta.md, so the bare name is ambiguous and opens nothing.
+    rt.update(|s: &mut State, tx| s.open_link("Beta", tx));
+    rt.frame(DT);
+    assert_eq!(rt.state.active_note(), None);
+    // From a note beside one of them, that one wins. A #heading or |alias is ignored.
+    dir.file("workspace/notes/Plan.md", "[[Beta]]\n");
+    let plan = dir.0.join("workspace/notes/Plan.md");
+    rt.state.open_file(&plan).unwrap();
     rt.update(|s: &mut State, tx| s.open_link("Beta#Intro|the beta", tx));
     rt.frame(DT);
-    assert!(rt.state.active_note().is_some());
-    assert_eq!(
-        active(&rt),
-        "# Beta\n",
-        "notes/Beta.md and archive/Beta.md tie on depth; the shorter path wins"
-    );
+    assert_eq!(active(&rt), "# Beta\n");
     rt.update(|s: &mut State, tx| s.open_link("deeper/still/Beta", tx));
     rt.frame(DT);
     assert_eq!(active(&rt), "# Deep beta\n");

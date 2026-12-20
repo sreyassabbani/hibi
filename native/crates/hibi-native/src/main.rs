@@ -1,4 +1,10 @@
 mod commands;
+mod editor_find;
+mod files;
+mod icons;
+mod links;
+mod menus;
+mod note_index;
 mod palette;
 mod prefs;
 mod preview;
@@ -7,9 +13,11 @@ mod settings;
 #[cfg(test)]
 mod settings_tests;
 mod shell;
+mod sidebar;
 mod status;
 #[cfg(test)]
 mod tests;
+mod ui;
 mod workspace;
 
 use std::path::Path;
@@ -44,11 +52,18 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
     let preview = if s.source {
         Preview::default()
     } else {
-        Preview::new(&note.edit.text, &note.nodes, note.active_lines(), theme)
+        let active = if s.ui.prefs.editor.markers {
+            note.active_lines()
+        } else {
+            usize::MAX..usize::MAX
+        };
+        Preview::new(&note.edit.text, &note.nodes, active, theme)
     };
     let mut editor = text_input(&note.edit, BODY)
         .key(EDITOR)
         .label("Note")
+        .reveal_caret_on_focus(true)
+        .spellcheck(s.ui.prefs.editor.spell_check && !s.source)
         .w_full()
         .color(color(theme.ink))
         .caret_color(color(theme.caret))
@@ -60,6 +75,7 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .span_styles(preview.spacing)
         .strikes(preview.strikes)
         .line_fills(preview.fills)
+        .text_highlights(editor_find::highlights(s, index, kit))
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
             s.notes[index].reparse(&s.parser);
@@ -73,7 +89,7 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         editor = editor.line_widget(gap.at, gap.height, preview::gap_widget(gap, theme));
     }
 
-    col()
+    let document = col()
         .key("document")
         .grow(1.0)
         .min_w(0.0)
@@ -87,25 +103,37 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
             col()
                 .w_full()
                 .max_w(800.0)
-                .px(metrics::EDITOR_PADDING)
+                .px(s.ui.prefs.editor.padding as f32)
                 .py(metrics::SPACE_6)
                 .children(workspace::notice(s, index, theme, kit))
                 .child(editor),
-        )
+        );
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .children(editor_find::bar(s, index, kit))
+        .child(document)
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Follow the system live: `system_dark` changes mark the view dirty, so this reruns.
     let scheme = s.ui.scheme(cx.system_dark());
     let theme = &scheme.colors;
-    let kit = shell::kit(scheme);
+    let kit = ui::kit(scheme);
+    let ring = if s.ui.prefs.focus_outlines {
+        color(theme.accent)
+    } else {
+        Color::TRANSPARENT
+    };
+    cx.focus_ring(2.0, -2.0, ring);
     let mut overlays = Vec::new();
     let body = if s.ui.open {
         settings::screen(s, scheme, &kit, &mut overlays)
     } else {
         match s.active_note() {
             Some(i) => document(s, i, theme, &kit),
-            None => shell::welcome(s, theme),
+            None => shell::welcome(s, theme, &kit),
         }
     };
 
@@ -125,15 +153,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(shell::sidebar(s, theme, &kit))
+                .child(sidebar::sidebar(s, theme, &kit))
                 .child(body),
         )
-        .child(shell::footer(s, theme))
+        .children(s.ui.prefs.status_bar.then(|| shell::footer(s, theme)))
     };
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
     } else {
         palette::overlay(s, cx, theme, &kit, &mut overlays);
+        menus::overlay(s, &kit, &mut overlays);
     }
     rune_kit::root(base, overlays)
 }
@@ -147,13 +176,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // A `--scene` capture starts from defaults and never reads or writes saved recents or
-    // preferences, so captures are repeatable and leave the person's own setup alone.
-    let capture = std::env::args().any(|arg| arg == "--scene");
-    if capture {
-        state = state.with_prefs(None);
-    } else if let Some(dir) = hibi_workspace::Recents::default_directory() {
-        state.use_recents(hibi_workspace::Recents::new(&dir));
+    // Keep scripted runs and demo scenes independent of the user's settings and workspace.
+    let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
+    if !capture {
+        state = state.with_prefs(prefs::Prefs::default_path());
+        if let Some(dir) = hibi_workspace::Recents::default_directory() {
+            state.use_recents(hibi_workspace::Recents::new(&dir));
+        }
     }
     if path.is_none() && !capture {
         // HIBI_WORKSPACE opens a folder for this run. Otherwise reopen the last one.
@@ -187,7 +216,7 @@ fn settings_scene(s: &mut State, mode: Mode, section: settings::Section) {
     s.samples();
 }
 
-fn app(mut state: State) -> App<State> {
+fn app(state: State) -> App<State> {
     let menu = commands::menu(&state.ui.keymap, false);
     let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
@@ -199,12 +228,23 @@ fn app(mut state: State) -> App<State> {
         poll: Some(|s, now, tx| {
             // Settings keeps the window frame in step; the workspace drains file changes and autosaves.
             let synced = settings::poll(s, now, tx);
-            s.poll(now, tx) || synced
+            let workspace = s.poll(now, tx);
+            sidebar::poll(s, now, tx) || workspace || synced
         }),
         scenes: &[
             ("samples", State::samples),
+            ("recent", |s| {
+                s.recent = vec!["Garden".into(), "Writing".into()];
+                s.active = Some(session::Tab::Blank(0));
+                s.tabs = vec![session::Tab::Blank(0)];
+            }),
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
+            ("outline", sidebar::outline_scene),
+            ("backlinks", sidebar::backlinks_scene),
+            ("search", sidebar::search::scene),
+            ("file-menu", menus::scene),
+            ("move-prompt", menus::prompt_scene),
             ("palette", |s| {
                 s.samples();
                 palette::show(s, palette::Mode::QuickOpen);
@@ -255,6 +295,7 @@ fn app(mut state: State) -> App<State> {
                 s.ui.search = rune::TextEdit::new("tab");
             }),
             ("preview", preview::showcase),
+            ("editor-find", editor_find::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),
             ("preview-list", |s| preview::showcase_at(s, "- [x] A fin")),

@@ -29,6 +29,17 @@ fn quitting_checks_closed_drafts_and_cancel_keeps_them_recoverable() {
     assert_eq!(rt.request_close(), CloseResponse::Close);
 }
 
+/// Where the sidebar's one shared highlight is, and its fill.
+fn highlight(rt: &Runtime<State>) -> ([f32; 4], Option<Color>) {
+    let elements = rt.elements();
+    let mut found = elements
+        .iter()
+        .filter(|e| e.key.as_deref() == Some(sidebar::SELECTION));
+    let one = found.next().expect("a selected row");
+    assert!(found.next().is_none(), "only one row is highlighted");
+    (one.rect, one.effective_fill)
+}
+
 fn samples() -> Runtime<State> {
     let mut rt = runtime(State::load(None).unwrap());
     rt.click("samples");
@@ -173,10 +184,14 @@ fn selection_survives_hover_press_and_pointer_exit() {
                     .iter()
                     .find(|e| e.path.ends_with("t-note-1/pill"))
                     .unwrap();
-                assert_eq!(row.rect[0], metrics::SPACE_2);
-                assert_eq!(row.rect[2], metrics::SIDEBAR_WIDTH - 2.0 * metrics::SPACE_2);
-                assert_eq!(row.radius, metrics::RADIUS_CONTROL);
-                assert_eq!(row.effective_fill, Some(selected), "{id} row {stage}");
+                assert_eq!(row.rect[0], 0.0);
+                assert_eq!(row.rect[2], metrics::SIDEBAR_WIDTH);
+                assert_eq!(row.radius, 0.0);
+                assert_eq!(
+                    highlight(&rt),
+                    (row.rect, Some(selected)),
+                    "{id} row {stage}"
+                );
                 assert_eq!(tab.effective_fill, Some(selected), "{id} tab {stage}");
             }
         }

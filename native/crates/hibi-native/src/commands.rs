@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
-use rune::{Chord, FileDialogOptions, KeyEvent, MenuItem, Shortcut, ShortcutError, Tx};
+use rune::{Chord, El, FileDialogOptions, KeyEvent, MenuItem, Shortcut, ShortcutError, Tx};
 
-use crate::{State, palette};
+use rune_kit::{Keybind, Kit};
+
+use crate::{State, palette, sidebar};
 
 pub fn open(_: &mut State, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -33,10 +34,7 @@ pub fn open_workspace(_: &mut State, tx: &mut Tx) {
         ..Default::default()
     };
     tx.open_folder(options, |s: &mut State, result, tx| match result {
-        Ok(Some(path)) => match s.open_workspace(&path) {
-            Ok(()) => s.focus_active(tx),
-            Err(e) => s.error = Some(format!("Couldn’t open {}. {e}", path.display())),
-        },
+        Ok(Some(path)) => s.switch_workspace(&path, tx),
         Ok(None) => {}
         Err(e) => s.error = Some(format!("Couldn’t open the folder picker. {e}")),
     });
@@ -50,14 +48,17 @@ pub fn toggle_sidebar(s: &mut State, tx: &mut Tx) {
 }
 
 pub struct Command {
-    /// A stable name for the palette and tests.
+    /// Electron's id for the command (`src/shared/hotkeys.ts`), which preferences use too.
     pub id: &'static str,
+    /// The native menu that lists it. Empty for the app menu, where macOS keeps Settings.
     pub menu: &'static str,
+    /// Its menu and palette title.
     pub label: &'static str,
-    /// The key string the shortcut came from, such as `mod+alt+left`.
-    pub key: &'static str,
-    shortcut: Shortcut,
-    chord: Chord,
+    /// Its category and sentence-case name in the Hotkeys settings.
+    pub category: &'static str,
+    pub name: &'static str,
+    /// The default shortcut, such as `mod+alt+left`. Preferences can override it.
+    key: &'static str,
     pub run: fn(&mut State, &mut Tx),
 }
 
@@ -65,31 +66,43 @@ pub struct Command {
 macro_rules! guarded {
     ($run:expr) => {
         |s: &mut State, tx: &mut Tx| {
-            // The palette is modal: nothing underneath it reacts to menu items or shortcuts.
-            if !s.confirm_quit && !s.palette.is_open() {
+            // A modal owns the window: nothing underneath it reacts to menu items or shortcuts.
+            if !s.modal() {
                 ($run)(s, tx);
             }
         }
     };
 }
 
-// The native menu and Rune's window key handler must dispatch exactly the same commands.
-static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
-    let command = |id, menu, label, key: &'static str, run| Command {
-        id,
-        menu,
-        label,
-        key,
-        shortcut: key.parse().unwrap(),
-        chord: key.parse().unwrap(),
-        run,
-    };
-    vec![
-        // An empty menu name puts the item in the app menu, where macOS keeps Settings.
+/// Every command in menu order. The native menu, the window's key handler, the command palette
+/// and the Hotkeys settings all read this table, so adding a row here is all a command needs.
+static COMMANDS: &[Command] = &{
+    const fn command(
+        id: &'static str,
+        menu: &'static str,
+        label: &'static str,
+        category: &'static str,
+        name: &'static str,
+        key: &'static str,
+        run: fn(&mut State, &mut Tx),
+    ) -> Command {
+        Command {
+            id,
+            menu,
+            label,
+            category,
+            name,
+            key,
+            run,
+        }
+    }
+    [
         command(
             "settings",
             "",
             "Settings…",
+            "preferences",
+            "Open settings",
             "mod+,",
             guarded!(crate::settings::toggle),
         ),
@@ -97,21 +110,35 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "new-tab",
             "File",
             "New Tab",
+            "file",
+            "New tab",
             "mod+t",
             guarded!(State::new_tab),
         ),
         command(
-            "new-note",
+            "new",
             "File",
             "New Note",
+            "file",
+            "New document",
             "mod+n",
             guarded!(State::new_note),
         ),
-        command("open", "File", "Open…", "mod+o", guarded!(open)),
+        command(
+            "open",
+            "File",
+            "Open…",
+            "file",
+            "Open document…",
+            "mod+o",
+            guarded!(open),
+        ),
         command(
             "open-workspace",
             "File",
             "Open Workspace…",
+            "file",
+            "Open workspace…",
             "mod+shift+o",
             guarded!(open_workspace),
         ),
@@ -119,6 +146,8 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "quick-open",
             "File",
             "Quick Open…",
+            "file",
+            "Quick open…",
             "mod+p",
             palette::quick_open,
         ),
@@ -126,24 +155,89 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "save",
             "File",
             "Save",
+            "file",
+            "Save document",
             "mod+s",
             guarded!(State::save_active),
+        ),
+        command(
+            "saveAs",
+            "File",
+            "Save As…",
+            "file",
+            "Save as…",
+            "mod+shift+s",
+            guarded!(State::save_active_as),
         ),
         command(
             "close-tab",
             "File",
             "Close Tab",
+            "file",
+            "Close tab",
             "mod+w",
-            guarded!(|s: &mut State, tx: &mut Tx| {
-                if let Some(tab) = s.active {
-                    s.close_tab(&tab.key(), tx);
-                }
-            }),
+            guarded!(State::close_active),
+        ),
+        command(
+            "find",
+            "View",
+            "Find in Document…",
+            "edit",
+            "Find in document",
+            "mod+f",
+            guarded!(crate::editor_find::open),
+        ),
+        command(
+            "replace",
+            "View",
+            "Find and Replace…",
+            "edit",
+            "Find and replace",
+            "mod+alt+f",
+            guarded!(crate::editor_find::open_replace),
+        ),
+        command(
+            "normal",
+            "View",
+            "Normal View",
+            "view",
+            "Normal view",
+            "mod+shift+[",
+            guarded!(|s: &mut State, tx: &mut Tx| s.show_source(false, tx)),
+        ),
+        command(
+            "markdown",
+            "View",
+            "Source View",
+            "view",
+            "Source view",
+            "mod+shift+]",
+            guarded!(|s: &mut State, tx: &mut Tx| s.show_source(true, tx)),
+        ),
+        command(
+            "workspace-search",
+            "View",
+            "Search in Workspace…",
+            "edit",
+            "Search in workspace",
+            "mod+shift+f",
+            guarded!(sidebar::show_search),
+        ),
+        command(
+            "show-backlinks",
+            "View",
+            "Toggle Backlinks",
+            "view",
+            "Toggle backlinks",
+            "mod+;",
+            guarded!(sidebar::toggle_backlinks),
         ),
         command(
             "toggle-sidebar",
             "View",
             "Toggle Sidebar",
+            "view",
+            "Toggle sidebar",
             "mod+/",
             guarded!(toggle_sidebar),
         ),
@@ -151,6 +245,8 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "previous-tab",
             "View",
             "Previous Tab",
+            "view",
+            "Previous tab",
             "mod+alt+left",
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(-1, tx)),
         ),
@@ -158,101 +254,26 @@ static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "next-tab",
             "View",
             "Next Tab",
+            "view",
+            "Next tab",
             "mod+alt+right",
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
         ),
         command(
-            "command-palette",
+            "palette",
             "View",
             "Command Palette…",
+            "app",
+            "Command palette",
             "mod+k",
             palette::command_palette,
         ),
     ]
-});
+};
 
 /// Every command, in menu order.
 pub fn all() -> &'static [Command] {
-    &COMMANDS
-}
-
-// ---- The binding layer -------------------------------------------------------------------------
-//
-// `COMMANDS` holds each command's default key. Everything below is a lookup layer over that table,
-// so rows other features add to it get configurable shortcuts without touching this code.
-
-/// Electron's id, label and settings category for the commands it also has, in the order its
-/// Hotkeys list shows them (`src/shared/hotkeys.ts`). Native ids that differ from Electron's are
-/// mapped here, and preferences are saved under Electron's id.
-const ELECTRON: &[(&str, &str, &str, &str)] = &[
-    ("command-palette", "palette", "Command palette", "app"),
-    ("new-note", "new", "New document", "file"),
-    ("new-tab", "new-tab", "New tab", "file"),
-    ("close-tab", "close-tab", "Close tab", "file"),
-    ("quick-open", "quick-open", "Quick open…", "file"),
-    ("open", "open", "Open document…", "file"),
-    ("open-workspace", "open-workspace", "Open workspace…", "file"),
-    ("save", "save", "Save document", "file"),
-    ("import", "import", "Import into workspace…", "file"),
-    ("save-as", "saveAs", "Save as…", "file"),
-    ("export-pdf", "export-pdf", "Export as PDF…", "file"),
-    ("history", "history", "History", "file"),
-    ("find", "find", "Find in document", "edit"),
-    ("workspace-search", "workspace-search", "Search in workspace", "edit"),
-    ("settings", "settings", "Open settings", "preferences"),
-    ("focus-notifications", "focus-notifications", "Focus notifications", "app"),
-    ("previous-tab", "previous-tab", "Previous tab", "view"),
-    ("next-tab", "next-tab", "Next tab", "view"),
-    ("back", "back", "Go back", "view"),
-    ("forward", "forward", "Go forward", "view"),
-    ("toggle-sidebar", "toggle-sidebar", "Toggle sidebar", "view"),
-    ("toggle-right-sidebar", "toggle-right-sidebar", "Toggle right sidebar", "view"),
-    ("show-backlinks", "show-backlinks", "Toggle backlinks", "view"),
-    ("toggle-zen", "toggle-zen", "Toggle zen mode", "view"),
-    ("normal", "normal", "Normal view", "view"),
-    ("side-by-side", "side-by-side", "Side-by-side view", "view"),
-    ("markdown", "markdown", "Source view", "view"),
-    ("toggle-titlebar", "toggle-titlebar", "Toggle top bar auto-hide", "appearance"),
-];
-
-/// What the Hotkeys list shows for a command.
-pub struct Info {
-    /// The key preferences use: Electron's id for the command.
-    pub id: &'static str,
-    pub label: &'static str,
-    pub category: &'static str,
-}
-
-pub fn info(c: &Command) -> Info {
-    match ELECTRON.iter().find(|(native, ..)| *native == c.id) {
-        Some(&(_, id, label, category)) => Info {
-            id,
-            label,
-            category,
-        },
-        None => Info {
-            id: c.id,
-            label: c.label.trim_end_matches('…'),
-            category: if c.menu.is_empty() {
-                "app"
-            } else {
-                c.menu
-            },
-        },
-    }
-}
-
-/// Command indexes in Electron's list order, with commands it doesn't know after them.
-pub fn listed() -> Vec<usize> {
-    let rank = |c: &Command| {
-        ELECTRON
-            .iter()
-            .position(|(native, ..)| *native == c.id)
-            .unwrap_or(ELECTRON.len())
-    };
-    let mut order: Vec<usize> = (0..COMMANDS.len()).collect();
-    order.sort_by_key(|&i| rank(&COMMANDS[i]));
-    order
+    COMMANDS
 }
 
 /// Electron's `shortcutError` rules that the recorder doesn't already enforce. The modifier
@@ -339,7 +360,7 @@ impl Keymap {
         // Chosen shortcuts win over defaults, as in Electron's `restoreHotkeys`. Among chosen
         // ones the earlier command keeps a duplicate.
         for (i, c) in COMMANDS.iter().enumerate() {
-            let Some(key) = overrides.get(info(c).id) else {
+            let Some(key) = overrides.get(c.id) else {
                 continue;
             };
             let slot = Slot::parse(key);
@@ -401,6 +422,27 @@ impl Keymap {
     }
 }
 
+fn position(id: &str) -> Option<usize> {
+    COMMANDS.iter().position(|c| c.id == id)
+}
+
+/// `label` with the shortcut command `id` has now, for a tooltip: `Quick open (⌘P)`.
+pub fn with_shortcut(s: &State, label: &str, id: &str) -> String {
+    let caps = position(id).map_or_else(Vec::new, |i| s.ui.keymap.keycaps(i));
+    if caps.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label} ({})", caps.concat())
+    }
+}
+
+/// The keycaps of the shortcut command `id` has now, if it has one.
+pub fn keybind(s: &State, id: &str, k: &Kit) -> Option<El> {
+    let caps = s.ui.keymap.keycaps(position(id)?);
+    let keys: Vec<&str> = caps.iter().map(String::as_str).collect();
+    (!keys.is_empty()).then(|| Keybind::new(&keys).build(k))
+}
+
 impl Default for Keymap {
     fn default() -> Self {
         Self::new(&BTreeMap::new())
@@ -414,7 +456,7 @@ pub fn rebind(
     command: usize,
     shortcut: Option<&Shortcut>,
 ) {
-    let id = info(&COMMANDS[command]).id;
+    let id = COMMANDS[command].id;
     if shortcut == Keymap::default_shortcut(command).as_ref() {
         overrides.remove(id);
     } else {
@@ -449,6 +491,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A recorder is waiting for a chord, which must not run the command it names.
     if s.ui.recording() {
         return false;
+    }
+    if crate::editor_find::on_key(s, event, tx) {
+        return true;
     }
     let Some(i) = s.ui.keymap.find(event, tx) else {
         return false;

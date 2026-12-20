@@ -2,31 +2,19 @@
 //!
 //! The Electron reference is `src/renderer/src/{PaletteFrame,FileFinder,CommandPalette}.tsx` and the
 //! `.command-*` rules in `styles.css`. Ranking is `hibi_semantics::fuzzy`, a port of Hibi's matcher.
-//!
-//! # Repointing quick open at the workspace
-//!
-//! Quick open knows nothing about where files come from. Two functions are the whole seam:
-//!
-//! - [`quick_open_items`] lists the candidates. Each [`Item`] carries a slash-separated `path`
-//!   (the last component is the name, the rest is shown as the directory) and the handle
-//!   [`open_item`] needs to open it.
-//! - [`open_item`] opens one chosen item in a tab.
-//!
-//! Today both work on `State::notes`. When notes become workspace files, change those two
-//! functions and the [`Item::note`] field; nothing else here reads `State::notes`.
 
 use std::ops::Range;
 
 use hibi_semantics::fuzzy::{Match, Target, fuzzy_match, rank_targets, utf16_to_byte_ranges};
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{
-    Cx, El, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row,
-    spacer, text, text_input,
+    Cx, El, Icon, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, icon, rich,
+    row, spacer, text, text_input,
 };
-use rune_kit::{IconButton, Keybind, KeybindMetrics, Kit, glyphs, headless};
+use rune_kit::{IconButton, IconButtonVariant, Keybind, Kit, glyphs, headless};
 
 use crate::session::{Origin, State, Tab};
-use crate::{SANS, UI, color, commands};
+use crate::{SANS, UI, color, commands, icons, ui};
 
 const QUERY: &str = "palette-query";
 const RESULTS: &str = "palette-results";
@@ -43,7 +31,7 @@ pub enum Mode {
     Commands,
 }
 
-/// One quick-open candidate. See the module docs for how to repoint it.
+/// One quick-open candidate.
 #[derive(Clone, Debug)]
 pub struct Item {
     /// Slash-separated; the last component is the file name.
@@ -224,9 +212,9 @@ pub fn show(s: &mut State, mode: Mode) {
         Mode::Commands => commands::all()
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.id != "command-palette")
+            .filter(|(_, c)| c.id != "palette")
             .map(|(i, c)| Entry {
-                path: c.label.to_owned(),
+                path: c.name.to_owned(),
                 open: false,
                 recent: None,
                 action: Action::Run(i),
@@ -347,6 +335,24 @@ fn keycaps(keys: &[&str], k: &Kit) -> El {
     Keybind::new(keys).build(k)
 }
 
+/// The palette's icon for each command category (`categoryIcons` in `CommandPalette.tsx`).
+fn category_icon(category: &str) -> &'static Icon {
+    match category {
+        "file" => &icons::FILE_TEXT,
+        "edit" => &icons::SEARCH,
+        "preferences" => &icons::SLIDERS,
+        "appearance" => &icons::SUN,
+        _ => &icons::LAYOUT,
+    }
+}
+
+fn sentence_case(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
 fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let palette = &s.palette;
     let (index, m) = &palette.results[position];
@@ -356,6 +362,10 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let (ink, muted, accent) = (color(theme.ink), color(theme.muted), color(theme.accent));
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
     let selected = position == palette.selected;
+    let glyph = match &entry.action {
+        Action::Open(_) => &icons::FILE_TEXT,
+        Action::Run(i) => category_icon(commands::all()[*i].category),
+    };
 
     let mut copy = col().grow(1.0).min_w(0.0).child(
         marked(name, &name_marks, UI.lh(20.0), ink, accent).key(format!("palette-name-{position}")),
@@ -384,22 +394,19 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
                 s.palette.selected = position;
             }
         })
-        .child(
-            icon(&glyphs::FILE_TEXT, metrics::ICON_SIZE)
-                .color(muted)
-                .a11y_hidden(),
-        )
+        .child(icon(glyph, metrics::ICON_SIZE).color(muted).a11y_hidden())
         .child(copy);
-    if selected {
-        line = line.fill(color(theme.active));
-    }
     match &entry.action {
         Action::Open(item) if item.open => {
             line = line.child(text("Open").font(small).color(muted));
         }
         Action::Run(i) => {
             let command = &commands::all()[i.to_owned()];
-            line = line.child(text(command.menu).font(small).color(muted));
+            line = line.child(
+                text(sentence_case(command.category))
+                    .font(small)
+                    .color(muted),
+            );
             // The shortcut in effect, which the person may have changed in Settings.
             let caps = s.ui.keymap.keycaps(*i);
             if !caps.is_empty() {
@@ -408,6 +415,14 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             }
         }
         Action::Open(_) => {}
+    }
+    if selected {
+        line = ui::selected(
+            line,
+            "palette-selection",
+            color(theme.active),
+            metrics::RADIUS_CONTROL,
+        );
     }
     line
 }
@@ -456,6 +471,7 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
         .child(field)
         .child(
             IconButton::new(k.glyph.close)
+                .variant(IconButtonVariant::GhostMuted)
                 .label(close_label)
                 .build(k)
                 .key("palette-close")
@@ -500,22 +516,14 @@ fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
 }
 
 /// Pushes the palette's scrim and panel into `overlays` while it is open.
-pub fn overlay(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
+pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     let Some(mode) = s.palette.mode else { return };
-    let mut k = kit.clone();
-    k.metrics.keybind = Some(KeybindMetrics {
-        height: metrics::KEY_HEIGHT,
-        padding_x: 5.0,
-        border_width: 1.0,
-        ..KeybindMetrics::kit(&k)
-    });
-
     let mut list = col()
         .key("palette-list")
         .w_full()
         .padding(metrics::MENU_PADDING);
     for position in 0..s.palette.results.len() {
-        list = list.child(result_row(s, position, theme, &k));
+        list = list.child(result_row(s, position, theme, k));
     }
     let results = col()
         .key(RESULTS)
@@ -560,19 +568,16 @@ pub fn overlay(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit, overlay
         .fill(color(theme.background))
         .border(1.0, color(theme.border))
         .token_motion(k.motion.overlay)
-        .child(search_row(s, theme, &k))
+        .child(search_row(s, theme, k))
         .child(results);
     if let Some(empty) = empty {
         panel = panel.child(empty);
     }
-    let panel = k.elevate(panel.child(footer(s, theme, &k)), &k.elevation.overlay);
+    let panel = k.elevate(panel.child(footer(s, theme, k)), &k.elevation.overlay);
 
     // Electron anchors the palette at max(48px, 12vh) from the top, so the field stays put as the
     // list grows and shrinks.
-    let window_height = cx.layout_size("content").map_or(720.0, |size| {
-        size[1] + crate::TITLEBAR_HEIGHT + metrics::STATUS_BAR_HEIGHT
-    });
-    let top = (window_height * 0.12).max(48.0);
+    let top = (cx.window_size().1 * 0.12).max(48.0);
     headless::Dialog::new("palette")
         .open(true)
         .label(if mode == Mode::Commands {

@@ -6,6 +6,7 @@
 //! extending [`Section`], giving [`content`] an arm for it and listing its rows in
 //! [`search::index`] so the search finds them.
 
+mod about;
 mod appearance;
 mod general;
 mod hotkeys;
@@ -22,29 +23,15 @@ use rune::{
     el, row, text,
 };
 use rune_kit::shell::{Sidebar, SidebarRow};
-use rune_kit::{Kit, SelectState, ShortcutRecorderState, glyphs};
+use rune_kit::{Kit, SelectState, ShortcutRecorderState, Switch};
 
 use crate::commands::{self, Keymap};
 use crate::prefs::Prefs;
 use crate::session::State;
 use crate::status::Counter;
-use crate::workspace::Autosave;
-use crate::{SANS, color};
+use crate::{SANS, color, icons, ui};
 
 use appearance::appearance;
-
-pub use hotkeys::apply as bind;
-
-static BACK: Icon = Icon {
-    name: "hibi-arrow-left",
-    view: 24.0,
-    body: r#"<path d="m12 19-7-7 7-7M19 12H5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-static PALETTE: Icon = Icon {
-    name: "hibi-palette",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></g>"#,
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -52,15 +39,19 @@ pub enum Section {
     Editor,
     Appearance,
     Hotkeys,
+    About,
+    Credits,
 }
 
 impl Section {
-    /// Electron's order: workspace first, then editing, then the interface.
-    pub const ALL: [Self; 4] = [
+    /// Electron's order (`settings-categories.ts`).
+    pub const ALL: [Self; 6] = [
         Self::Workspace,
         Self::Editor,
         Self::Appearance,
         Self::Hotkeys,
+        Self::About,
+        Self::Credits,
     ];
 
     fn label(self) -> &'static str {
@@ -69,6 +60,8 @@ impl Section {
             Self::Editor => "Editor",
             Self::Appearance => "Appearance",
             Self::Hotkeys => "Hotkeys",
+            Self::About => "About",
+            Self::Credits => "Credits",
         }
     }
 
@@ -78,18 +71,35 @@ impl Section {
             Self::Editor => "settings-editor",
             Self::Appearance => "settings-appearance",
             Self::Hotkeys => "settings-hotkeys",
+            Self::About => "settings-about",
+            Self::Credits => "settings-credits",
         }
     }
 
     fn icon(self) -> &'static Icon {
         match self {
-            Self::Workspace => &glyphs::FOLDER,
-            Self::Editor => &glyphs::FILE_TEXT,
-            Self::Appearance => &PALETTE,
-            Self::Hotkeys => &glyphs::KEYBOARD,
+            Self::Workspace => &icons::FOLDER,
+            Self::Editor => &icons::FILE_TEXT,
+            Self::Appearance => &icons::PANEL_TOP,
+            Self::Hotkeys => &icons::KEYBOARD,
+            Self::About => &icons::FILE,
+            Self::Credits => &icons::SCROLL_TEXT,
+        }
+    }
+
+    /// What separates this page from the ones above it: a titled group, a plain rule or nothing.
+    fn divider(self) -> Option<&'static str> {
+        match self {
+            Self::Editor => Some("Editing"),
+            Self::Appearance => Some("Interface"),
+            Self::About => Some(""),
+            Self::Workspace | Self::Hotkeys | Self::Credits => None,
         }
     }
 }
+
+/// The highlight the settings sidebar shares between its rows.
+const SELECTION: &str = "settings-selection";
 
 /// What the native menu last received: each item's title and key equivalent.
 pub type MenuLog = Vec<(String, Option<Shortcut>)>;
@@ -97,7 +107,12 @@ pub type MenuLog = Vec<(String, Option<Shortcut>)>;
 fn menu_log(items: &[MenuItem<State>]) -> MenuLog {
     items
         .iter()
-        .map(|item| (item.title().to_owned(), item.key_equivalent_shortcut().cloned()))
+        .map(|item| {
+            (
+                item.title().to_owned(),
+                item.key_equivalent_shortcut().cloned(),
+            )
+        })
         .collect()
 }
 
@@ -112,6 +127,11 @@ pub struct Ui {
     pub dark_select: SelectState,
     pub delay_select: SelectState,
     pub license: bool,
+    /// The open entry on the Credits page.
+    pub credit: Option<&'static str>,
+    pub view_select: SelectState,
+    /// Why the last change could not be saved.
+    pub error: Option<String>,
     /// The shortcut each command answers to now. Rebuilt from preferences on every change.
     pub keymap: Keymap,
     /// One recorder per command (by command index), made when its row first draws.
@@ -151,6 +171,9 @@ impl Ui {
             dark_select: SelectState::new(),
             delay_select: SelectState::new(),
             license: false,
+            credit: None,
+            view_select: SelectState::new(),
+            error: None,
             recorders: HashMap::new(),
             hotkey_filter: TextEdit::new(""),
             hotkey_error: None,
@@ -165,7 +188,11 @@ impl Ui {
     /// Whether a shortcut recorder is waiting for a chord. The window's own shortcuts and the
     /// menu's key equivalents stand aside meanwhile, or recording ⌘T would open a tab.
     pub fn recording(&self) -> bool {
-        self.open && self.recorders.values().any(ShortcutRecorderState::is_recording)
+        self.open
+            && self
+                .recorders
+                .values()
+                .any(ShortcutRecorderState::is_recording)
     }
 
     /// Rebuilds the keymap after the saved shortcuts changed.
@@ -220,14 +247,6 @@ impl Ui {
     }
 }
 
-/// The autosave settings in preferences, as the workspace module runs them.
-pub fn autosave(prefs: &Prefs) -> Autosave {
-    Autosave {
-        enabled: prefs.autosave,
-        delay: f64::from(prefs.autosave_delay) / 1000.0,
-    }
-}
-
 /// Keeps the window frame and the native menu in step with the settings. Runs on the first frame
 /// and after every handler.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
@@ -239,16 +258,32 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
     if s.ui.open {
         s.focus_active(tx);
     } else {
+        s.find.hide();
         s.ui.open = true;
         s.ui.recorders.clear();
         s.ui.hotkey_error = None;
+        s.ui.error = None;
         tx.blur();
     }
 }
 
-fn save(s: &mut State) {
-    if let Err(err) = s.ui.prefs.save() {
-        s.error = Some(format!("Couldn’t save preferences. {err}"));
+/// Changes preferences and saves them. If saving fails, the previous choice stays in effect and
+/// the page says why, so what Settings shows always matches the file.
+fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
+    let mut prefs = s.ui.prefs.clone();
+    edit(&mut prefs);
+    match prefs.save() {
+        Ok(()) => {
+            s.ui.prefs = prefs;
+            s.ui.error = None;
+            true
+        }
+        Err(err) => {
+            s.ui.error = Some(format!(
+                "Couldn’t save this change. Your previous settings are still in use. {err}"
+            ));
+            false
+        }
     }
 }
 
@@ -266,14 +301,14 @@ pub fn screen(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) 
 
 fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
     let back = SidebarRow::new("Back to app")
-        .icon(&BACK)
+        .icon(&icons::ARROW_LEFT)
         .height(metrics::SIDEBAR_ROW_HEIGHT)
         .on_select(toggle)
         .build(k)
         .key("settings-back")
-        .radius(metrics::RADIUS_CONTROL)
-        .pl(metrics::SPACE_2)
-        .pr(metrics::SPACE_1);
+        .radius(0.0)
+        .pl(metrics::SPACE_4)
+        .pr(metrics::SPACE_3);
     let searching = search::active(s);
     let mut list = Sidebar::new()
         .label(if searching {
@@ -281,14 +316,15 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         } else {
             "Settings categories"
         })
-        .inset(metrics::SPACE_2)
+        .inset(0.0)
         .header_padding(metrics::SPACE_2, metrics::SPACE_2)
         .header(
-            col()
-                .w_full()
-                .gap(metrics::SPACE_2)
-                .child(back)
-                .child(search::field(s, k)),
+            col().w_full().gap(metrics::SPACE_2).child(back).child(
+                row()
+                    .w_full()
+                    .px(metrics::SPACE_2)
+                    .child(search::field(s, k)),
+            ),
         );
     if searching {
         for el in search::results(s, theme, k) {
@@ -296,6 +332,9 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         }
     } else {
         for section in Section::ALL {
+            if let Some(title) = section.divider() {
+                list = list.child(nav_divider(title, theme));
+            }
             list = list.child(nav_row(section, s.ui.section == section, k));
         }
     }
@@ -307,6 +346,25 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         .child(list.build(k).w(metrics::SIDEBAR_WIDTH))
 }
 
+fn nav_divider(title: &str, theme: &Colors) -> El {
+    let rule = el().w_full().h(1.0).fill(color(theme.border)).a11y_hidden();
+    let block = col()
+        .w_full()
+        .px(metrics::SPACE_4)
+        .pt(if title.is_empty() { 6.0 } else { 8.0 })
+        .pb(6.0)
+        .gap(metrics::SPACE_2)
+        .child(rule);
+    if title.is_empty() {
+        return block;
+    }
+    block.child(
+        text(title)
+            .font(TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(14.0))
+            .color(color(theme.muted)),
+    )
+}
+
 fn nav_row(section: Section, selected: bool, k: &Kit) -> El {
     let mut row = SidebarRow::new(section.label())
         .icon(section.icon())
@@ -315,30 +373,42 @@ fn nav_row(section: Section, selected: bool, k: &Kit) -> El {
         .on_select(move |s: &mut State, _: &mut Tx| s.ui.section = section)
         .build(k)
         .key(section.key())
-        .radius(metrics::RADIUS_CONTROL)
-        .pl(metrics::SPACE_2)
-        .pr(metrics::SPACE_1);
+        .radius(0.0)
+        .pl(metrics::SPACE_4)
+        .pr(metrics::SPACE_3);
     if selected {
-        row = row
-            .hover(rune::Color::TRANSPARENT)
-            .press(rune::Color::TRANSPARENT);
+        row = ui::selected(row, SELECTION, k.c.pressed, 0.0);
     }
     row
 }
 
 fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &scheme.colors;
-    let page = col().key("settings-page").w_full().child(
-        text(s.ui.section.label())
-            .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
-            .color(color(theme.ink))
-            .mb(metrics::SPACE_4),
-    );
+    let page = col()
+        .key("settings-page")
+        .w_full()
+        .child(
+            text(s.ui.section.label())
+                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
+                .color(color(theme.ink))
+                .mb(metrics::SPACE_4),
+        )
+        .children(s.ui.error.as_ref().map(|error| {
+            text(error.clone())
+                .key("settings-error")
+                .role("alert")
+                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
+                .color(color(theme.status_danger))
+                .wrap()
+                .mb(metrics::SPACE_4)
+        }));
     let page = match s.ui.section {
         Section::Workspace => page.child(general::workspace(s, theme, k)),
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
         Section::Appearance => page.child(appearance(s, scheme, k, overlays)),
         Section::Hotkeys => page.child(hotkeys::page(s, theme, k)),
+        Section::About => page.child(about::about(theme, k)),
+        Section::Credits => page.child(about::credits(s, theme, k)),
     };
     col()
         .key("settings-content")
@@ -387,6 +457,37 @@ fn group(theme: &Colors, key: &str, rows: Vec<El>) -> El {
     card
 }
 
+/// A row with a switch for one yes-or-no preference.
+fn toggle_row(
+    s: &State,
+    theme: &Colors,
+    k: &Kit,
+    key: &'static str,
+    label: &'static str,
+    description: &str,
+    field: fn(&mut Prefs) -> &mut bool,
+) -> El {
+    let on = *field(&mut s.ui.prefs.clone());
+    let switch = Switch::new(on)
+        .label(label)
+        .hide_label()
+        .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
+            change(s, |prefs| {
+                let on = field(prefs);
+                *on = !*on;
+            });
+        })
+        .build(k)
+        .key(key);
+    setting(
+        theme,
+        &format!("setting-{key}"),
+        label,
+        description.into(),
+        switch,
+    )
+}
+
 /// A row of the grouped card: label and description on the left, the control on the right.
 fn setting(theme: &Colors, key: &str, label: &str, description: String, control: El) -> El {
     let mut copy = col().grow(1.0).min_w(0.0).gap(3.0).child(
@@ -420,4 +521,3 @@ fn divider(theme: &Colors, key: String) -> El {
         .fill(color(theme.border))
         .a11y_hidden()
 }
-

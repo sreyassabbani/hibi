@@ -1,0 +1,231 @@
+//! The look shared by every screen: Rune Kit dressed in Hibi's tokens, and the few pieces of
+//! interface that more than one screen draws.
+
+use hibi_theme::{Appearance, Colors, Colorscheme, Rgba8, metrics, motion, type_scale};
+use rune::{Color, Curve, Easing, El, Icon, Shadow, TextStyle, el, icon, row};
+use rune_kit::{
+    DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette, PopupRowMetrics, StateColors,
+};
+
+use crate::{SANS, UI, color};
+
+pub fn ease_out(ms: f32) -> Curve {
+    let motion::CubicBezier(a, b, c, d) = motion::EASE_OUT_TOKEN;
+    Curve::tween(ms / 1000.0, Easing::cubic(a, b, c, d))
+}
+
+fn status(value: Rgba8) -> StateColors {
+    let ink = color(value);
+    StateColors {
+        bg: ink.alpha(0.12),
+        fg: ink,
+        border: ink.alpha(0.4),
+        icon: ink,
+    }
+}
+
+/// The fill under a hovered row or control. Frappé shares its hover and active tokens, so the
+/// solid fill stays reserved for selection.
+fn hover(theme: &Colors) -> Color {
+    if theme.hover == theme.active {
+        color(theme.active).alpha(0.5)
+    } else if theme.hover == theme.surface {
+        color(theme.active).alpha(0.4)
+    } else {
+        color(theme.hover)
+    }
+}
+
+// Every field is named, without a `..` fallback: a colour left to Rune's neutral theme shows up
+// as an off-palette grey box, so a colour Rune adds later has to be chosen here too.
+fn palette(theme: &Colors) -> Palette {
+    let background = color(theme.background);
+    let surface = color(theme.surface);
+    let ink = color(theme.ink);
+    let muted = color(theme.muted);
+    let accent = color(theme.accent);
+    let border = color(theme.border);
+    let active = color(theme.active);
+    let hover = hover(theme);
+    Palette {
+        page: background,
+        bg_base: background,
+        bg_deep: surface,
+        layer_01: surface,
+        layer_02: background,
+        layer_03: background,
+        layer_04: border,
+        bg_inverse: ink,
+        bg_contrast: ink,
+        bg_button_neutral: surface,
+        bg_icon_button_contrast: ink,
+        bg_accent: accent,
+        submit_highlight: background.alpha(0.2),
+        submit_hover: background.alpha(0.12),
+        submit_fg: background,
+        submit_icon: background,
+        text_base: ink,
+        text_muted: muted,
+        text_faint: muted,
+        text_inverse: background,
+        text_contrast: background,
+        text_accent: accent,
+        icon_base: ink,
+        icon_muted: muted,
+        icon_faint: muted,
+        icon_inverse: background,
+        icon_contrast: background,
+        icon_accent: accent,
+        border_muted: border,
+        border_base: border,
+        border_strong: border,
+        border_focus: accent,
+        hover,
+        pressed: active,
+        contrast_hover: background.alpha(0.1),
+        contrast_pressed: background.alpha(0.2),
+        scrim: color(theme.overlay),
+        depth_top: Color::TRANSPARENT,
+        depth_bottom: Color::TRANSPARENT,
+        white: Color::WHITE,
+        black: Color::BLACK,
+        knob: ink,
+        knob_on: background,
+        success: status(theme.status_success),
+        warning: status(theme.status_warning),
+        danger: status(theme.status_danger),
+        info: status(theme.status_info),
+        surface_base: surface,
+        surface_weak: surface,
+        surface_hover: hover,
+        surface_raised: surface,
+        surface_raised_base: surface,
+        surface_raised_hover: hover,
+        surface_float: surface,
+        surface_disabled: surface,
+        border_weak: border,
+        border_hover: border,
+        border_active: accent,
+        border_disabled: border,
+        text_strong: ink,
+        text_weak: muted,
+        text_invert_strong: background,
+        icon_weaker: muted,
+        std_border: border,
+        std_icon: muted,
+        std_icon_invert: background,
+        std_icon_strong: ink,
+        std_text: ink,
+    }
+}
+
+/// Rune Kit's controls in Hibi's metrics and the active colorscheme.
+pub fn kit(scheme: &Colorscheme) -> Kit {
+    let theme = &scheme.colors;
+    let border = color(theme.border);
+    let mut k = Kit::neutral(scheme.appearance == Appearance::Dark);
+    k.c = palette(theme);
+    k.ty.ui = UI;
+    k.ty.ui_compact = UI;
+    k.ty.ui_medium = UI;
+    k.radius.md = metrics::RADIUS_CONTROL;
+    k.radius.lg = metrics::RADIUS_CONTROL;
+    // Menus and dialogs cast one soft shadow in the theme's overlay colour. Their outline is a
+    // real border, so no ring sits in the shadow.
+    let shadow = vec![Shadow {
+        y: 8.0,
+        blur: 24.0,
+        color: color(theme.overlay),
+        ..Shadow::default()
+    }];
+    k.elevation.floating = shadow.clone();
+    k.elevation.md = shadow.clone();
+    k.elevation.overlay = shadow;
+    // Fields and buttons sit flat inside a one-pixel outline.
+    let outline = vec![Shadow {
+        spread: 1.0,
+        color: border,
+        ..Shadow::default()
+    }];
+    k.elevation = k.elevation.with_input(outline.clone());
+    k.elevation.button_neutral = outline.clone();
+    k.elevation.raised = outline;
+    k.elevation.button_contrast = Vec::new();
+    k.metrics.keybind = Some(KeybindMetrics {
+        height: metrics::KEY_HEIGHT,
+        padding_x: 5.0,
+        border_width: 1.0,
+        border_color: border,
+        radius: metrics::RADIUS_CONTROL,
+        label: TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(14.0),
+        fill: Some(color(theme.background)),
+        text_color: Some(color(theme.muted)),
+    });
+    k.metrics.menu = Some(MenuMetrics {
+        padding: metrics::MENU_PADDING,
+        separator_above: metrics::SPACE_1,
+        separator_below: metrics::SPACE_1,
+        border_width: 1.0,
+        border_color: Some(border),
+        ..MenuMetrics::kit(&k)
+    });
+    k.metrics.popup_row = Some(PopupRowMetrics {
+        height: metrics::CONTROL_HEIGHT,
+        radius: metrics::RADIUS_CONTROL,
+        ..PopupRowMetrics::kit(&k)
+    });
+    k.metrics.dialog = Some(DialogMetrics {
+        border_width: 1.0,
+        border_color: Some(border),
+        ..DialogMetrics::kit(&k)
+    });
+    k
+}
+
+/// Puts the shared selection highlight behind `item`, the selected one of a list.
+///
+/// Every list in the app keeps one highlight per `name`. When the selection moves, that highlight
+/// slides from the old item to the new one over 180 ms (`--motion-selection`) instead of each
+/// item blinking its own fill. The selected item paints before its siblings so the moving
+/// highlight passes under every other label. Reduce Motion places it directly.
+pub fn selected(item: El, name: &'static str, fill: Color, radius: f32) -> El {
+    item.fill(Color::TRANSPARENT)
+        .hover(Color::TRANSPARENT)
+        .press(Color::TRANSPARENT)
+        .paint_order(-1)
+        .child(
+            el().key(name)
+                .matched(name)
+                .matched_in_place()
+                .matched_motion(ease_out(motion::SELECTION_MS))
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .paint_order(-1)
+                .radius(radius)
+                .fill(fill)
+                .a11y_hidden()
+                .inert(),
+        )
+}
+
+/// An icon button for bars and headers, with its label as the tooltip.
+pub fn tool(key: &str, label: &str, glyph: &'static Icon, on: bool, k: &Kit) -> El {
+    let button = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .help(label)
+        .focusable(true)
+        .size(26.0, 26.0)
+        .center()
+        .radius(metrics::RADIUS_CONTROL)
+        .child(
+            icon(glyph, metrics::ICON_SIZE)
+                .color(k.c.icon_base)
+                .a11y_hidden(),
+        );
+    if on {
+        button.fill(k.c.pressed).a11y_selected(true)
+    } else {
+        button.hover(k.c.hover).press_fill(k.c.pressed)
+    }
+}

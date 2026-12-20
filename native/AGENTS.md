@@ -53,7 +53,7 @@ Rune is pinned, but its source is at `/Users/sreysus/workflow/hibi-perf/spike/ru
 Before writing a widget, search `crates/rune-kit-core/src/shell`,
 `crates/rune-kit-core/src/controls` and `examples/` for one that exists. Rune
 Kit already has a tab strip, sidebar rows, trees, dialogs, menus, palettes and
-text inputs. Style them with Hibi's tokens through `shell::kit`, instead of
+text inputs. Style them with Hibi's tokens through `ui::kit`, instead of
 building buttons out of rows.
 
 ## Where behavior comes from
@@ -69,8 +69,15 @@ building buttons out of rows.
 ## Native design rules
 
 - A selected row or tab stays selected through hover, press and pointer exit.
-- Sidebar rows sit inset from the sidebar edges with `RADIUS_CONTROL`
-  corners. Electron's rows run edge to edge; native deliberately doesn't.
+- Sidebar hover and selection fills have square corners and reach both
+  edges. Pad the row contents only. Palette results keep rounded corners.
+- A list has one selection highlight, and it glides between items. Draw it with
+  `ui::selected`; never fill the selected item itself.
+- Every color comes from the colorscheme. `ui::kit` names each of Rune Kit's
+  colors, so a Rune default showing through is a bug there, not at the caller.
+- Files, folders, tabs and workspaces have context menus. Add actions in
+  `menus.rs`, in Electron's order and wording.
+- Settings show only what works natively. Add a setting with its behavior.
 - Controls in bars and headers are icon buttons with tooltips, not text.
 - The title bar keeps even spacing around the macOS traffic lights.
 - Nothing flashes the window background during motion. Keep panes mounted
@@ -82,8 +89,8 @@ building buttons out of rows.
 - Several agents may work at once, each in its own worktree. Put a feature in
   its own module, and keep changes to shared files (`main.rs`, `session.rs`,
   `shell.rs` and `commands.rs`) small, so changes merge cleanly.
-- Register shortcuts and menu items through `commands.rs`, so the menu and the
-  key handler stay in step.
+- Add a command as one row in `commands.rs`. The menu, shortcuts, palette and
+  Hotkeys settings all read that table.
 - Commit complete work on your branch with a message like
   `native/<area>: <what changed>`. Keep user notes and private files out of
   commits.

@@ -5,25 +5,20 @@
 //! Electron's command ids. Changing one rebuilds the keymap, which the window key handler, the
 //! native menu and the command palette all read.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, Icon, Shortcut, ShortcutError, TextStyle, Tx, col, row, text};
 use rune_kit::{
-    Button, IconButton, Kit, ShortcutRecorder, ShortcutRecorderState, TextInput, glyphs,
-    shortcut_error_message,
+    Button, IconButton, IconButtonVariant, Kit, ShortcutRecorder, ShortcutRecorderState, TextInput,
+    glyphs, shortcut_error_message,
 };
 
-use super::{group, save};
+use super::{change, group};
 use crate::commands::{self, Keymap};
 use crate::session::State;
-use crate::{SANS, color};
-
-static RESET: Icon = Icon {
-    name: "hibi-rotate-ccw",
-    view: 24.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></g>"#,
-};
+use crate::{SANS, color, icons};
 
 /// Gives command `command` the shortcut `shortcut` (or none), if Electron's rules allow it, and
 /// saves the choice. The native menu and every other reader follow on the next frame.
@@ -40,23 +35,26 @@ pub fn apply(
             return Err(ShortcutError::Conflict);
         }
     }
-    commands::rebind(&mut s.ui.prefs.hotkeys, command, shortcut);
-    changed(s);
+    rebind(s, |hotkeys| commands::rebind(hotkeys, command, shortcut));
     Ok(())
 }
 
-/// After the saved shortcuts changed: rebuild the keymap, forget recorders that went stale and save.
-fn changed(s: &mut State) {
+/// Saves changed shortcuts, then rebuilds the keymap and forgets recorders that went stale.
+fn rebind(s: &mut State, edit: impl FnOnce(&mut BTreeMap<String, String>)) {
     s.ui.hotkey_error = None;
+    if !change(s, |prefs| edit(&mut prefs.hotkeys)) {
+        return;
+    }
     s.ui.rekey();
     let keymap = &s.ui.keymap;
     s.ui.recorders
         .retain(|&i, r| r.is_recording() || r.shortcut() == keymap.shortcut(i));
-    save(s);
 }
 
 fn recording(s: &State) -> bool {
-    s.ui.recorders.values().any(ShortcutRecorderState::is_recording)
+    s.ui.recorders
+        .values()
+        .any(ShortcutRecorderState::is_recording)
 }
 
 /// The command's recorder, made on first use from the shortcut it has now.
@@ -75,9 +73,7 @@ fn reset(s: &mut State, command: usize) {
         }
         Err(_) => {
             let taken = default.and_then(|d| s.ui.keymap.owner(&d, command));
-            let owner = taken.map_or("another command", |i| {
-                commands::info(&commands::all()[i]).label
-            });
+            let owner = taken.map_or("another command", |i| commands::all()[i].name);
             s.ui.hotkey_error = Some(format!("Already used by {owner}."));
         }
     }
@@ -90,13 +86,13 @@ fn clear(s: &mut State, command: usize) {
 }
 
 fn reset_all(s: &mut State, _: &mut Tx) {
-    s.ui.prefs.hotkeys.clear();
     s.ui.recorders.clear();
-    changed(s);
+    rebind(s, BTreeMap::clear);
 }
 
 fn icon_button(k: &Kit, icon: &'static Icon, key: String, label: String, disabled: bool) -> El {
     IconButton::new(icon)
+        .variant(IconButtonVariant::GhostMuted)
         .label(label.clone())
         .disabled(disabled)
         .build(k)
@@ -117,7 +113,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
         commands::all()
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| Some((s.ui.keymap.shortcut(i)?.clone(), commands::info(c).label)))
+            .filter_map(|(i, c)| Some((s.ui.keymap.shortcut(i)?.clone(), c.name)))
             .collect(),
     );
 
@@ -137,28 +133,32 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
         .key("hotkey-reset-all");
 
     let mut rows = Vec::new();
-    for i in commands::listed() {
-        let info = commands::info(&commands::all()[i]);
-        let haystack = format!("{} {}", info.category, info.label).to_lowercase();
+    for (i, info) in commands::all().iter().enumerate() {
+        let haystack = format!("{} {}", info.category, info.name).to_lowercase();
         if !haystack.contains(query) {
             continue;
         }
-        let state = s.ui.recorders.get(&i).cloned().unwrap_or_else(|| {
-            ShortcutRecorderState::new(s.ui.keymap.shortcut(i).cloned())
-        });
+        let state =
+            s.ui.recorders
+                .get(&i)
+                .cloned()
+                .unwrap_or_else(|| ShortcutRecorderState::new(s.ui.keymap.shortcut(i).cloned()));
         let owners = owners.clone();
         let recorder = ShortcutRecorder::new(
             format!("hotkey-{}", info.id),
             &state,
             move |s: &mut State| recorder(s, i),
         )
-        .label(info.label)
+        .label(info.name)
         .width(260.0)
         .on_change(move |s: &mut State, shortcut, _: &mut Tx| apply(s, i, shortcut))
         .error_message(move |error, shortcut| match (error, shortcut) {
             (ShortcutError::Conflict, Some(shortcut)) => {
                 let owner = owners.iter().find(|(s, _)| s == shortcut);
-                format!("Already used by {}.", owner.map_or("another command", |o| o.1))
+                format!(
+                    "Already used by {}.",
+                    owner.map_or("another command", |o| o.1)
+                )
             }
             _ => commands::refusal_message(error)
                 .map_or_else(|| shortcut_error_message(error, shortcut), str::to_owned),
@@ -169,7 +169,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
             .min_w(0.0)
             .gap(metrics::SPACE_1)
             .child(
-                text(info.label)
+                text(info.name)
                     .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
                     .color(ink),
             )
@@ -193,9 +193,9 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
                 .child(
                     icon_button(
                         k,
-                        &RESET,
+                        &icons::RESET,
                         format!("hotkey-reset-{}", info.id),
-                        format!("Reset shortcut for {}", info.label),
+                        format!("Reset shortcut for {}", info.name),
                         capturing || at_default,
                     )
                     .on_press(move |s: &mut State, _: &mut Tx| reset(s, i)),
@@ -205,7 +205,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
                         k,
                         &glyphs::CLOSE,
                         format!("hotkey-clear-{}", info.id),
-                        format!("Clear shortcut for {}", info.label),
+                        format!("Clear shortcut for {}", info.name),
                         capturing || unassigned,
                     )
                     .on_press(move |s: &mut State, _: &mut Tx| clear(s, i)),

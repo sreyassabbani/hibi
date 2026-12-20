@@ -1,35 +1,23 @@
 //! Wires `hibi-workspace` into the app: the open folder and its tree, saving, autosave, outside
 //! changes and recent workspaces. The filesystem work itself lives in that crate.
 
-use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics};
-use hibi_workspace::{Changes, Entry, Recents, Watcher, scan, write_atomic};
-use rune::{El, FileDialogOptions, Tx, WakeKey, col, row, text};
+use hibi_workspace::{
+    Changes, Entry, Recents, Watcher, scan, write_atomic, write_atomic_if_unchanged,
+};
+use rune::{Color, El, FileDialogOptions, Tx, WakeKey, col, row, text};
 use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle, glyphs};
 
+use crate::menus::{self, Target};
 use crate::session::{Conflict, Note, Origin, State};
-use crate::{UI, color};
+use crate::sidebar::{self, Backlinks, View};
+use crate::{UI, color, ui};
 
 const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
 const TREE: &str = "workspace-tree";
-
-/// Electron's defaults: autosave is on and waits two seconds after the last edit.
-pub struct Autosave {
-    pub enabled: bool,
-    pub delay: f64,
-}
-
-impl Default for Autosave {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            delay: 2.0,
-        }
-    }
-}
 
 /// The folder whose notes the sidebar lists.
 pub struct Workspace {
@@ -49,6 +37,14 @@ fn build_tree(entries: &[Entry]) -> TreeModel<FileNode<()>> {
                 .iter()
                 .map(|e| (e.path.as_str(), (!e.dir).then_some(()))),
         )
+}
+
+/// What a workspace is called: its folder's name.
+pub fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 fn relative(root: &Path, path: &Path) -> Option<String> {
@@ -89,10 +85,7 @@ impl State {
         };
         let entries = scan(&root)?;
         let watcher = self.watch(&root);
-        let name = root.file_name().map_or_else(
-            || root.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
+        let name = folder_name(&root);
         if let Some(recents) = &self.recents {
             if let Err(err) = recents.remember(&root) {
                 eprintln!("Hibi: Couldn’t remember {}. {err}", root.display());
@@ -106,10 +99,53 @@ impl State {
             root,
             watcher,
         });
+        self.backlinks = Backlinks::default();
+        self.backlinks.invalidate_inventory();
+        self.search.workspace_changed();
         self.sidebar = true;
         self.error = None;
         self.select_active_in_tree();
         Ok(())
+    }
+
+    /// Opens a known workspace, or says why it can't be opened.
+    pub fn switch_workspace(&mut self, path: &Path, tx: &mut Tx) {
+        match self.open_workspace(path) {
+            Ok(()) => {
+                // Picking from the list is done with it. Any other view stays, now for this folder.
+                if self.view == View::Workspaces {
+                    self.view = View::Workspace;
+                }
+                self.focus_active(tx);
+            }
+            Err(err) => self.error = Some(format!("Couldn’t open {}. {err}", path.display())),
+        }
+    }
+
+    /// Takes a folder off the list of known workspaces. The folder itself stays as it is.
+    pub fn forget_workspace(&mut self, path: &Path) {
+        if let Some(recents) = &self.recents {
+            if let Err(err) = recents.forget(path) {
+                self.error = Some(format!("Couldn’t remove {}. {err}", path.display()));
+            }
+            self.recent = recents.list();
+        }
+    }
+
+    pub fn is_folder(&self, rel: &str) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|ws| ws.entries.iter().any(|e| e.dir && e.path == rel))
+    }
+
+    pub fn expanded_folders(&self) -> Vec<String> {
+        self.workspace.as_ref().map_or_else(Vec::new, |ws| {
+            ws.entries
+                .iter()
+                .filter(|e| e.dir && ws.tree.is_expanded(&e.path))
+                .map(|e| e.path.clone())
+                .collect()
+        })
     }
 
     fn watch(&self, root: &Path) -> Option<Watcher> {
@@ -166,7 +202,7 @@ impl State {
         self.focus_active(tx);
     }
 
-    fn active_relative(&self) -> Option<String> {
+    pub fn active_relative(&self) -> Option<String> {
         let ws = self.workspace.as_ref()?;
         match &self.notes.get(self.active_note()?)?.origin {
             Origin::File(path) => relative(&ws.root, path),
@@ -200,7 +236,8 @@ impl State {
     }
 
     /// Scans again and rebuilds the tree if the folder's contents differ, keeping open folders.
-    fn rescan(&mut self) -> bool {
+    pub fn rescan(&mut self) -> bool {
+        let open = self.expanded_folders();
         let Some(ws) = &mut self.workspace else {
             return false;
         };
@@ -214,19 +251,22 @@ impl State {
         if entries == ws.entries {
             return false;
         }
-        let open: HashSet<_> = ws
-            .entries
-            .iter()
-            .filter(|e| e.dir && ws.tree.is_expanded(&e.path))
-            .map(|e| e.path.clone())
-            .collect();
+        // Another app can change the folder while a name is being typed here.
+        let naming = ws.tree.editing().map(str::to_owned);
+        let naming = naming.zip(ws.tree.editor().map(|edit| edit.text.clone()));
         ws.tree = build_tree(&entries);
+        if let Some((id, typed)) = naming.filter(|(id, _)| ws.tree.contains(id)) {
+            ws.tree.expand_to(&id);
+            ws.tree.begin_edit(&id, typed);
+        }
         for path in &open {
             if ws.tree.contains(path) {
                 ws.tree.set_expanded(path, true);
             }
         }
         ws.entries = entries;
+        self.backlinks.invalidate_inventory();
+        self.search.invalidate();
         self.select_active_in_tree();
         true
     }
@@ -234,21 +274,33 @@ impl State {
     pub fn save_active(&mut self, tx: &mut Tx) {
         let Some(i) = self.active_note() else { return };
         if matches!(self.notes[i].origin, Origin::File(_)) {
-            self.write_note(i);
+            self.write_note(i, false);
         } else {
             self.save_as(i, tx);
         }
     }
 
+    pub fn save_active_as(&mut self, tx: &mut Tx) {
+        if let Some(i) = self.active_note() {
+            self.save_as(i, tx);
+        }
+    }
+
     /// Writes a file-backed note and marks it saved. Failures keep the text and say why.
-    fn write_note(&mut self, i: usize) -> bool {
+    fn write_note(&mut self, i: usize, automatic: bool) -> bool {
         let note = &mut self.notes[i];
         let Origin::File(path) = &note.origin else {
             return false;
         };
         let text = note.edit.text.clone();
-        match write_atomic(path, &text) {
-            Ok(()) => {
+        // Only an explicit save after the notice can replace a version we did not write.
+        let expected = match (automatic, note.conflict) {
+            (false, Some(Conflict::Missing)) => None,
+            _ => Some(note.original.as_str()),
+        };
+        let result = write_atomic_if_unchanged(path, &text, expected);
+        match result {
+            Ok(true) => {
                 note.original = text;
                 note.conflict = None;
                 note.edited_at = None;
@@ -256,6 +308,7 @@ impl State {
                 self.error = None;
                 true
             }
+            Ok(false) => self.sync_from_disk(i),
             Err(err) => {
                 note.edited_at = None;
                 note.save_failed = true;
@@ -263,13 +316,13 @@ impl State {
                     "Couldn’t save {}. Your text is still here. {err}",
                     note.title
                 ));
-                false
+                true
             }
         }
     }
 
     // A draft or sample has no file yet. Ask where it goes, starting in the workspace.
-    fn save_as(&mut self, i: usize, tx: &mut Tx) {
+    pub fn save_as(&mut self, i: usize, tx: &mut Tx) {
         let options = FileDialogOptions {
             title: "Save note".into(),
             directory: self.workspace.as_ref().map(|ws| ws.root.clone()),
@@ -288,11 +341,6 @@ impl State {
         if path.extension().is_none() {
             path.set_extension("md");
         }
-        let text = self.notes[i].edit.text.clone();
-        if let Err(err) = write_atomic(&path, &text) {
-            self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
-            return;
-        }
         let path = path.canonicalize().unwrap_or(path);
         let taken = self
             .notes
@@ -306,6 +354,12 @@ impl State {
             ));
             return;
         }
+        let text = self.notes[i].edit.text.clone();
+        if let Err(err) = write_atomic(&path, &text) {
+            self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
+            return;
+        }
+        let path = path.canonicalize().unwrap_or(path);
         let note = &mut self.notes[i];
         note.title = path
             .file_name()
@@ -316,16 +370,29 @@ impl State {
         note.edited_at = None;
         self.error = None;
         self.rescan();
+        self.text_changed(i, tx.clock());
         self.focus_active(tx);
+    }
+
+    /// Tells the views that read workspace notes that note `i` reads differently now.
+    fn text_changed(&mut self, i: usize, now: f64) {
+        if let (Some(ws), Origin::File(path)) = (&self.workspace, &self.notes[i].origin)
+            && let Some(rel) = relative(&ws.root, path)
+        {
+            self.backlinks.invalidate_buffer(&rel);
+            self.search.edited(now);
+        }
     }
 
     /// Called after every text change of note `i`.
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
+        self.text_changed(i, tx.clock());
         let note = &mut self.notes[i];
         note.edited_at = Some(tx.clock());
         note.save_failed = false;
-        if self.autosave.enabled && matches!(note.origin, Origin::File(_)) {
-            tx.wake_at_key(AUTOSAVE_WAKE, tx.clock() + self.autosave.delay);
+        let autosave = self.ui.prefs.autosave;
+        if autosave.enabled && matches!(note.origin, Origin::File(_)) {
+            tx.wake_at_key(AUTOSAVE_WAKE, tx.clock() + autosave.delay as f64);
         }
     }
 
@@ -342,11 +409,12 @@ impl State {
     }
 
     fn autosave_tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if !self.autosave.enabled {
+        let autosave = self.ui.prefs.autosave;
+        if !autosave.enabled {
             tx.cancel_wake(AUTOSAVE_WAKE);
             return false;
         }
-        let delay = self.autosave.delay;
+        let delay = autosave.delay as f64;
         let mut next: Option<f64> = None;
         let mut saved = false;
         for i in 0..self.notes.len() {
@@ -363,7 +431,7 @@ impl State {
             }
             let since = *note.edited_at.get_or_insert(now);
             if now - since >= delay {
-                saved |= self.write_note(i);
+                saved |= self.write_note(i, true);
             } else {
                 next = Some(next.map_or(since + delay, |n| n.min(since + delay)));
             }
@@ -376,7 +444,12 @@ impl State {
     }
 
     fn apply_changes(&mut self, changes: Changes) -> bool {
-        let mut visible = false;
+        if let Some(ws) = &self.workspace {
+            self.backlinks.invalidate_disk(&ws.root, &changes);
+        }
+        self.search.invalidate();
+        // The search view refreshes its results on the next poll.
+        let mut visible = self.showing(View::Search);
         if changes.rescan {
             visible |= self.rescan();
         }
@@ -426,6 +499,7 @@ impl State {
         let note = &mut self.notes[i];
         let disk = note.original.clone();
         note.load(disk, &self.parser);
+        self.text_changed(i, 0.0);
     }
 }
 
@@ -442,28 +516,41 @@ impl Note {
     }
 }
 
-/// The folder's tree for the sidebar body, rows inset and rounded like the session list.
+/// The folder's tree for the sidebar body, with indentation inside the full-width hit target.
 pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
     let mut style = TreeStyle::from_kit(k)
-        .radius(metrics::RADIUS_CONTROL)
+        .radius(0.0)
         .hover(k.c.hover)
         .label(UI, k.c.text_base, k.c.text_base)
         .chevron_colors(k.c.icon_muted, k.c.icon_muted);
     style.row_height = metrics::SIDEBAR_ROW_HEIGHT;
     style.padding = metrics::SPACE_2;
     style.guides = false;
-    style.selected = color(theme.active);
+    // The shared highlight marks the selection instead.
+    style.selected = Color::TRANSPARENT;
+    let active = color(theme.active);
     Tree::new(
         |s: &State| &s.workspace.as_ref().expect("workspace").tree,
         |s: &mut State| &mut s.workspace.as_mut().expect("workspace").tree,
         FileNode::label,
     )
     .row(|node, row| TreeItem::file(node, row))
+    .row_el(move |s: &State, _, row, el| {
+        let tree = &s.workspace.as_ref().expect("workspace").tree;
+        if tree.is_selected(row.id) {
+            ui::selected(el, sidebar::SELECTION, active, 0.0)
+        } else {
+            el
+        }
+    })
     .style(style)
+    .name("Workspace files")
     .open_on_click(true)
+    .on_menu(|s: &mut State, id, at, _| menus::open(s, Target::Entry(id.to_owned()), at))
+    .on_background_menu(|s: &mut State, at, _| menus::open(s, Target::Root, at))
+    .on_rename(State::commit_rename)
     .on_open(|s: &mut State, id, tx| s.open_workspace_file(id, tx))
     .build(s, k)
-    .px(metrics::SPACE_2)
 }
 
 /// The notice above a note whose file changed or went away, as Electron's document notice.
@@ -540,6 +627,7 @@ impl State {
             return;
         }
         if let Some(ws) = &mut self.workspace {
+            ws.name = "Field notebook".into();
             for folder in ["Journal", "Projects", "Projects/Hibi"] {
                 ws.tree.set_expanded(folder, true);
             }

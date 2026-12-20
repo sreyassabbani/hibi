@@ -1,0 +1,417 @@
+//! The left sidebar and the views it switches between, as in Electron's `AddonSidebar.tsx`:
+//! the workspace's files, known workspaces, the open note's headings, its backlinks and search.
+
+mod backlinks;
+mod outline;
+pub mod search;
+
+use hibi_theme::{Colors, metrics, motion, type_scale};
+use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, spacer, text};
+use rune_kit::{
+    Kit,
+    shell::{Sidebar, SidebarRow},
+};
+
+use crate::{
+    SANS, State, UI, color, commands, icons,
+    menus::{self, Target},
+    session::Origin,
+    ui::{self, tool},
+    workspace,
+};
+
+pub use backlinks::Backlinks;
+pub use search::Search;
+
+/// The highlight the sidebar's rows share. See [`ui::selected`].
+pub const SELECTION: &str = "sidebar-selection";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Workspace,
+    Workspaces,
+    Outline,
+    Backlinks,
+    Search,
+}
+
+impl View {
+    pub const ALL: [Self; 5] = [
+        Self::Workspace,
+        Self::Workspaces,
+        Self::Outline,
+        Self::Backlinks,
+        Self::Search,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Workspace => "Workspace",
+            Self::Workspaces => "Workspaces",
+            Self::Outline => "On this page",
+            Self::Backlinks => "Backlinks",
+            Self::Search => "Search",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Workspace => "view-workspace",
+            Self::Workspaces => "view-workspaces",
+            Self::Outline => "view-outline",
+            Self::Backlinks => "view-backlinks",
+            Self::Search => "view-search",
+        }
+    }
+
+    fn icon(self) -> &'static Icon {
+        match self {
+            Self::Workspace => &icons::FOLDER_OPEN,
+            Self::Workspaces => &icons::FOLDERS,
+            Self::Outline => &icons::LIST_TREE,
+            Self::Backlinks => &icons::LINK,
+            Self::Search => &icons::SEARCH,
+        }
+    }
+}
+
+impl State {
+    /// Whether `view` is on screen now, so its background work is worth doing.
+    pub fn showing(&self, view: View) -> bool {
+        self.sidebar && self.view == view && !self.ui.open
+    }
+}
+
+/// Shows `view` in the sidebar, opening the sidebar and leaving Settings if needed.
+pub fn show(s: &mut State, view: View, tx: &mut Tx) {
+    s.ui.open = false;
+    s.sidebar = true;
+    s.view = view;
+    if view == View::Search {
+        search::shown(s, tx);
+    }
+}
+
+pub fn show_search(s: &mut State, tx: &mut Tx) {
+    show(s, View::Search, tx);
+}
+
+pub fn toggle_backlinks(s: &mut State, tx: &mut Tx) {
+    let view = if s.showing(View::Backlinks) {
+        View::Workspace
+    } else {
+        View::Backlinks
+    };
+    show(s, view, tx);
+}
+
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let searched = search::poll(s, now, tx);
+    backlinks::poll(s, now, tx) || searched
+}
+
+/// The view buttons over the sidebar, in the title bar.
+pub fn controls(s: &State, k: &Kit) -> El {
+    row()
+        .key("sidebar-views")
+        .role("group")
+        .label("Sidebar views")
+        .gap(1.0)
+        .center_y()
+        .children(View::ALL.map(|view| {
+            let label = match view {
+                View::Search | View::Backlinks => {
+                    let id = if view == View::Search {
+                        "workspace-search"
+                    } else {
+                        "show-backlinks"
+                    };
+                    commands::with_shortcut(s, view.label(), id)
+                }
+                _ => view.label().to_owned(),
+            };
+            tool(view.key(), &label, view.icon(), s.view == view, k)
+                .on_press(move |s: &mut State, tx: &mut Tx| show(s, view, tx))
+        }))
+}
+
+pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
+    let (title, buttons, body) = match s.view {
+        View::Workspace => files(s, theme, k),
+        View::Workspaces => (
+            "Workspaces".into(),
+            vec![
+                tool(
+                    "open-workspace",
+                    "Open a folder",
+                    &icons::FOLDER_OPEN,
+                    false,
+                    k,
+                )
+                .on_press(commands::open_workspace),
+            ],
+            scroll(workspaces(s, theme, k)),
+        ),
+        View::Outline => (
+            "On this page".into(),
+            Vec::new(),
+            scroll(outline::view(s, theme, k)),
+        ),
+        View::Backlinks => (
+            "Backlinks".into(),
+            Vec::new(),
+            scroll(backlinks::view(s, k)),
+        ),
+        View::Search => ("Search".into(), Vec::new(), search::view(s, theme, k)),
+    };
+    // The moving clip reveals a full-size pane. Never fade a new subtree over the window clear colour.
+    let mut pane = Sidebar::new()
+        .label(s.view.label())
+        .inset(0.0)
+        .header_padding(metrics::SPACE_2, metrics::SPACE_1)
+        .header(heading(&title, buttons, k))
+        .body(body)
+        .build(k)
+        .key("files")
+        .w(metrics::SIDEBAR_WIDTH)
+        .fill(color(theme.sidebar));
+    if !s.sidebar {
+        pane = pane.inert().a11y_hidden();
+    }
+    row()
+        .key("sidebar-slot")
+        .h_full()
+        .min_w(0.0)
+        .animated_width(
+            if s.sidebar {
+                metrics::SIDEBAR_WIDTH
+            } else {
+                0.0
+            },
+            ui::ease_out(motion::PANE_MS),
+        )
+        .justify_end()
+        .clip_x()
+        .fill(color(theme.sidebar))
+        .child(pane)
+}
+
+fn scroll(body: El) -> El {
+    col()
+        .key("sidebar-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body)
+}
+
+fn heading(title: &str, buttons: Vec<El>, k: &Kit) -> El {
+    row()
+        .w_full()
+        .h(metrics::SIDEBAR_SECTION_HEIGHT)
+        .pl(metrics::SPACE_4)
+        .pr(metrics::SPACE_2)
+        .center_y()
+        .child(
+            text(title)
+                .font(TextStyle::new(type_scale::SM, 500.0).family(SANS))
+                .color(k.c.text_muted)
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(spacer())
+        .children(buttons)
+}
+
+/// A muted line inside a view.
+fn note(label: impl Into<String>, k: &Kit) -> El {
+    text(label.into())
+        .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(18.0))
+        .color(k.c.text_muted)
+        .px(metrics::SPACE_4)
+        .py(metrics::SPACE_1)
+        .wrap()
+}
+
+/// What a view says when it has nothing to list (`PanelMessage`).
+fn message(glyph: &'static Icon, title: &str, detail: &str, k: &Kit) -> El {
+    col()
+        .w_full()
+        .items_center()
+        .px(metrics::SPACE_4)
+        .pt(metrics::SPACE_6)
+        .gap(metrics::SPACE_2)
+        .child(
+            icon(glyph, 24.0)
+                .color(k.c.icon_muted)
+                .opacity(0.65)
+                .a11y_hidden(),
+        )
+        .child(
+            text(title)
+                .font(TextStyle {
+                    weight: 500.0,
+                    ..UI
+                })
+                .color(k.c.text_base)
+                .align(rune::Align::Center),
+        )
+        .children((!detail.is_empty()).then(|| {
+            text(detail)
+                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(18.0))
+                .color(k.c.text_muted)
+                .align(rune::Align::Center)
+                .wrap()
+        }))
+}
+
+/// The open workspace's tree, or the loose notes opened this session.
+fn files(s: &State, theme: &Colors, k: &Kit) -> (String, Vec<El>, El) {
+    let open_workspace = tool(
+        "open-workspace",
+        &commands::with_shortcut(s, "Open folder", "open-workspace"),
+        &icons::FOLDER_OPEN,
+        false,
+        k,
+    )
+    .on_press(commands::open_workspace);
+    if let Some(ws) = &s.workspace {
+        let buttons = vec![
+            tool("new-file", "New file", &icons::FILE_PLUS, false, k)
+                .on_press(|s: &mut State, tx: &mut Tx| s.create_entry("", false, tx)),
+            tool("new-folder", "New folder", &icons::FOLDER_PLUS, false, k)
+                .on_press(|s: &mut State, tx: &mut Tx| s.create_entry("", true, tx)),
+            open_workspace,
+        ];
+        let body = if ws.tree.is_empty() {
+            col()
+                .key("workspace-empty")
+                .w_full()
+                .grow(1.0)
+                .on_secondary_press(|s: &mut State, at, _: &mut Tx| {
+                    menus::open(s, Target::Root, at)
+                })
+                .child(note("No files to show in this folder.", k))
+        } else {
+            workspace::tree(s, theme, k)
+        };
+        return (ws.name.clone(), buttons, body);
+    }
+    let samples = !s.notes.is_empty() && s.notes.iter().all(|n| matches!(n.origin, Origin::Sample));
+    let title = if samples {
+        "Sample notes"
+    } else {
+        "Session notes"
+    };
+    let buttons = vec![
+        tool(
+            "open-file",
+            &commands::with_shortcut(s, "Open notes", "open"),
+            &icons::FILE_TEXT,
+            false,
+            k,
+        )
+        .on_press(commands::open),
+        tool(
+            "new-note",
+            &commands::with_shortcut(s, "New note", "new"),
+            &icons::FILE_PLUS,
+            false,
+            k,
+        )
+        .on_press(State::new_note),
+        open_workspace,
+    ];
+    (title.into(), buttons, scroll(session(s, samples, theme, k)))
+}
+
+fn session(s: &State, samples: bool, theme: &Colors, k: &Kit) -> El {
+    let mut list = col().w_full();
+    for (i, note) in s.notes.iter().enumerate() {
+        let selected = s.active_note() == Some(i);
+        let mut item = SidebarRow::new(&note.title)
+            .icon(&icons::FILE_TEXT)
+            .height(metrics::SIDEBAR_ROW_HEIGHT)
+            .selected(selected)
+            .on_select(move |s: &mut State, tx| {
+                s.open_note(i);
+                s.focus_active(tx);
+            });
+        if note.changed() {
+            item = item.trailing(
+                text("•")
+                    .font(UI)
+                    .color(k.c.bg_accent)
+                    .label("Unsaved changes"),
+            );
+        } else if !samples && matches!(note.origin, Origin::Sample) {
+            item = item.detail("Sample");
+        }
+        let mut row = item
+            .build(k)
+            .key(format!("file-{i}"))
+            .radius(0.0)
+            .pl(metrics::SPACE_4)
+            .pr(metrics::SPACE_3)
+            .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                menus::open(s, Target::Note(i), at);
+            });
+        if let Origin::File(path) = &note.origin {
+            row = row.help(path.display().to_string());
+        }
+        if selected {
+            row = ui::selected(row, SELECTION, color(theme.active), 0.0);
+        }
+        list = list.child(row);
+    }
+    list
+}
+
+fn workspaces(s: &State, theme: &Colors, k: &Kit) -> El {
+    if s.recent.is_empty() {
+        return note("No workspaces yet. Open a folder to add it here.", k);
+    }
+    let mut list = col().w_full();
+    for (i, path) in s.recent.iter().enumerate() {
+        let selected = s.workspace.as_ref().is_some_and(|ws| ws.root == *path);
+        let (open, target) = (path.clone(), path.clone());
+        let mut row = SidebarRow::new(workspace::folder_name(path))
+            .icon(&icons::FOLDER_OPEN)
+            .height(metrics::SIDEBAR_ROW_HEIGHT)
+            .selected(selected)
+            .on_select(move |s: &mut State, tx: &mut Tx| s.switch_workspace(&open, tx))
+            .build(k)
+            .key(format!("workspace-{i}"))
+            .help(path.display().to_string())
+            .radius(0.0)
+            .pl(metrics::SPACE_4)
+            .pr(metrics::SPACE_3)
+            .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                menus::open(s, Target::Workspace(target.clone()), at);
+            });
+        if selected {
+            row = ui::selected(row, SELECTION, color(theme.active), 0.0);
+        }
+        list = list.child(row);
+    }
+    list
+}
+
+/// A capture of the Backlinks view over a small workspace.
+pub fn backlinks_scene(s: &mut State) {
+    s.workspace_scene(false);
+    if let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) {
+        let _ = s.open_file(&root.join("Reading list.md"));
+        s.view = View::Backlinks;
+    }
+}
+
+pub fn outline_scene(s: &mut State) {
+    s.samples();
+    s.view = View::Outline;
+}

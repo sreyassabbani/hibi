@@ -1,27 +1,26 @@
 //! The Appearance page: the window mode and the light and dark colorschemes.
 
-use hibi_theme::{Appearance, Colorscheme, Mode, metrics, type_scale};
+use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme_groups, metrics, type_scale};
 use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{
-    Kit, SegmentedControl, Select, SelectAppearance, SelectOption, SelectState, glyphs,
-};
+use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, glyphs};
 
-use super::{divider, setting};
+use super::{change, group, setting, subheading, toggle_row};
 use crate::session::State;
 use crate::{SANS, color};
 
 fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
-    // Recolor the whole window in one frame. A tween would pass through muddy in-between greys.
-    tx.instant();
-    s.ui.prefs.mode = mode;
-    s.ui.sync(tx);
-    save(s);
+    if change(s, |prefs| prefs.mode = mode) {
+        // Recolor the whole window in one frame. A tween would pass through muddy greys.
+        tx.instant();
+        s.ui.sync(tx);
+    }
 }
 
 fn choose(s: &mut State, appearance: Appearance, id: &str, tx: &mut Tx) {
-    if s.ui.prefs.set_scheme(appearance, id) {
+    if change(s, |prefs| {
+        prefs.set_scheme(appearance, id);
+    }) {
         tx.instant();
-        save(s);
     }
 }
 
@@ -105,29 +104,48 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
             scheme_select(s, k, overlays, appearance),
         )
     };
-    let card = col()
-        .key("appearance-group")
-        .w_full()
-        .px(metrics::SPACE_4)
-        .fill(color(theme.surface))
-        .border(1.0, color(theme.border))
-        .radius(metrics::RADIUS_CONTROL)
-        .child(setting(
+    let rows = vec![
+        setting(
             theme,
             "mode-row",
             "Appearance",
             "Match your computer’s appearance or choose light or dark.".into(),
             mode,
-        ))
-        .child(divider(theme, "divider-1".into()))
-        .child(scheme_row(Appearance::Light, overlays))
-        .child(divider(theme, "divider-2".into()))
-        .child(scheme_row(Appearance::Dark, overlays));
+        ),
+        scheme_row(Appearance::Light, overlays),
+        scheme_row(Appearance::Dark, overlays),
+    ];
     col()
         .key("appearance")
         .w_full()
-        .child(card)
+        .child(subheading(theme, "Colors"))
+        .child(group(theme, "appearance-group", rows))
         .child(license(s, active, k))
+        .child(subheading(theme, "Window"))
+        .child(group(
+            theme,
+            "window-group",
+            vec![
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "status-bar",
+                    "Status bar",
+                    "Show counts and where the note is saved under the editor.",
+                    |p| &mut p.status_bar,
+                ),
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "focus-outlines",
+                    "Focus outlines",
+                    "Show a border around focused buttons, links, and navigation.",
+                    |p| &mut p.focus_outlines,
+                ),
+            ],
+        ))
 }
 
 /// Electron's collapsed "license and credits" details for the colorscheme in use.

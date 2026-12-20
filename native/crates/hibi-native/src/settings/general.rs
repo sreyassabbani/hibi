@@ -1,102 +1,188 @@
-//! The Editor page's saving settings and the Workspace page.
-//!
-//! These are the Electron settings (`AutosaveSettings.tsx`, `WorkspaceSettings.tsx`) whose
-//! behavior already exists natively: autosave and its delay, and which workspace opens at launch.
+//! The Editor and Workspace pages (`SettingsScreen.tsx`, `AutosaveSettings.tsx`,
+//! `WorkspaceSettings.tsx`). Both list only what native Hibi already does.
 
-use hibi_theme::Colors;
-use rune::{El, Tx};
-use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Switch};
+use hibi_theme::{Colors, metrics};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider};
 
-use super::{group, save, setting, subheading};
-use crate::prefs::AUTOSAVE_DELAYS;
+use super::{change, group, setting, subheading, toggle_row};
+use crate::UI;
+use crate::prefs::{Autosave, Editor};
 use crate::session::State;
 
-fn delay_label(ms: u32) -> String {
-    let seconds = ms / 1000;
-    format!("{seconds} {}", if seconds == 1 { "second" } else { "seconds" })
-}
-
-/// Turns autosave on or off, or changes how long it waits, and keeps the choice.
-pub fn set_autosave(s: &mut State, enabled: Option<bool>, delay: Option<u32>) {
-    if let Some(enabled) = enabled {
-        s.ui.prefs.autosave = enabled;
-    }
-    if let Some(delay) = delay.filter(|d| AUTOSAVE_DELAYS.contains(d)) {
-        s.ui.prefs.autosave_delay = delay;
-    }
-    s.autosave = super::autosave(&s.ui.prefs);
-    save(s);
-}
-
-pub fn set_reopen_workspace(s: &mut State, on: bool) {
-    s.ui.prefs.reopen_workspace = on;
-    save(s);
+fn delay_label(seconds: u64) -> String {
+    format!(
+        "{seconds} {}",
+        if seconds == 1 { "second" } else { "seconds" }
+    )
 }
 
 pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     let prefs = &s.ui.prefs;
-    let on = Switch::new(prefs.autosave)
-        .label("Autosave")
-        .hide_label()
-        .key("autosave-enabled")
-        .on_toggle_tx(|s: &mut State, _: &mut Tx| {
-            let on = !s.ui.prefs.autosave;
-            set_autosave(s, Some(on), None);
-        })
-        .build(k);
-    let options = AUTOSAVE_DELAYS.map(|ms| SelectOption::new(ms.to_string(), delay_label(ms)));
+    let options = Autosave::DELAYS.map(|s| SelectOption::new(s.to_string(), delay_label(s)));
     let delay = Select::options("autosave-delay", options)
         .label("Save after")
-        .current(Some(&prefs.autosave_delay.to_string()))
+        .current(Some(&prefs.autosave.delay.to_string()))
         .appearance(SelectAppearance::Field)
         .width(160.0)
-        .disabled(!prefs.autosave)
+        .disabled(!prefs.autosave.enabled)
         .open_state(&s.ui.delay_select, |s: &mut State| &mut s.ui.delay_select)
         .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
-            set_autosave(s, None, id.parse().ok());
+            if let Ok(delay) = id.parse()
+                && Autosave::DELAYS.contains(&delay)
+            {
+                change(s, |prefs| prefs.autosave.delay = delay);
+            }
         })
         .build(k, overlays);
-    let rows = vec![
-        setting(
-            theme,
-            "setting-autosave",
-            "Autosave",
-            "Save new drafts once before using autosave.".into(),
-            on,
-        ),
-        setting(
-            theme,
-            "setting-autosave-delay",
-            "Save after",
-            String::new(),
-            delay,
-        ),
-    ];
-    rune::col()
+    let view = Select::options(
+        "default-view",
+        [
+            SelectOption::new("normal", "Normal"),
+            SelectOption::new("source", "Source view"),
+        ],
+    )
+    .label("Default view")
+    .current(Some(if prefs.editor.source {
+        "source"
+    } else {
+        "normal"
+    }))
+    .appearance(SelectAppearance::Field)
+    .width(160.0)
+    .open_state(&s.ui.view_select, |s: &mut State| &mut s.ui.view_select)
+    .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+        let source = id == "source";
+        if change(s, |prefs| prefs.editor.source = source) {
+            s.source = source;
+        }
+    })
+    .build(k, overlays);
+    col()
         .key("editor")
         .w_full()
-        .child(subheading(theme, "Saving"))
-        .child(group(theme, "saving-group", rows))
+        .gap(metrics::SPACE_5)
+        .child(section(
+            theme,
+            "Writing",
+            "writing-group",
+            vec![
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "spell-check",
+                    "Spell check",
+                    "Check spelling in formatted text.",
+                    |p| &mut p.editor.spell_check,
+                ),
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "markdown-markers",
+                    "Show Markdown markers",
+                    "Show formatting hints on the active line while editing formatted text.",
+                    |p| &mut p.editor.markers,
+                ),
+            ],
+        ))
+        .child(section(
+            theme,
+            "Saving",
+            "saving-group",
+            vec![
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "autosave-enabled",
+                    "Autosave",
+                    "Save new drafts once before using autosave.",
+                    |p| &mut p.autosave.enabled,
+                ),
+                setting(
+                    theme,
+                    "setting-autosave-delay",
+                    "Save after",
+                    String::new(),
+                    delay,
+                ),
+            ],
+        ))
+        .child(section(
+            theme,
+            "Layout",
+            "layout-group",
+            vec![
+                setting(
+                    theme,
+                    "setting-default-view",
+                    "Default view",
+                    String::new(),
+                    view,
+                ),
+                setting(
+                    theme,
+                    "setting-editor-padding",
+                    "Content padding",
+                    String::new(),
+                    padding(prefs.editor.padding, theme, k),
+                ),
+            ],
+        ))
+}
+
+fn padding(points: u64, theme: &Colors, k: &Kit) -> El {
+    row()
+        .gap(metrics::SPACE_3)
+        .center_y()
+        .child(
+            Slider::new("editor-padding", points as f32)
+                .range(0.0..=Editor::MAX_PADDING as f32)
+                .step(4.0)
+                .label("Content padding")
+                .hide_label()
+                .width(160.0)
+                .value_text(format!("{points} px"))
+                .on_change(|s: &mut State, value, done| {
+                    let padding = value.round().max(0.0) as u64;
+                    if done {
+                        change(s, |prefs| prefs.editor.padding = padding);
+                    } else {
+                        // Follow the drag without writing the file at every step.
+                        s.ui.prefs.editor.padding = padding;
+                    }
+                })
+                .build(k),
+        )
+        .child(
+            text(format!("{points} px"))
+                .key("editor-padding-value")
+                .font(UI)
+                .color(crate::color(theme.muted))
+                .min_w(40.0),
+        )
+}
+
+fn section(theme: &Colors, title: &str, key: &str, rows: Vec<El>) -> El {
+    col()
+        .w_full()
+        .child(subheading(theme, title))
+        .child(group(theme, key, rows))
 }
 
 pub fn workspace(s: &State, theme: &Colors, k: &Kit) -> El {
-    let reopen = Switch::new(s.ui.prefs.reopen_workspace)
-        .label("Reopen last workspace")
-        .hide_label()
-        .key("reopen-workspace")
-        .on_toggle_tx(|s: &mut State, _: &mut Tx| {
-            let on = !s.ui.prefs.reopen_workspace;
-            set_reopen_workspace(s, on);
-        })
-        .build(k);
-    let rows = vec![setting(
+    let rows = vec![toggle_row(
+        s,
         theme,
-        "setting-reopen-workspace",
+        k,
+        "reopen-workspace",
         "Reopen last workspace",
-        "Open the workspace you used last when Hibi starts. Turn this off to start empty.".into(),
-        reopen,
+        "Open the workspace you used last when Hibi starts. Turn this off to start empty.",
+        |p| &mut p.reopen_workspace,
     )];
-    rune::col()
+    col()
         .key("workspace-settings")
         .w_full()
         .child(group(theme, "workspace-group", rows))

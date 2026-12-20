@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, Mode};
-use rune::{Color, Env, Ime, Key, KeyEvent, Mods, Runtime};
+use rune::{Color, Env, Ime, Key, KeyEvent, Mods, PhysicalInput, PhysicalKeyCode as Code, Runtime};
 
 use crate::session::DEMO;
 use crate::{State, app, color, prefs, status};
@@ -196,5 +196,113 @@ fn word_and_character_counts_follow_typing() {
             .iter()
             .any(|e| e.text.as_deref().is_some_and(|t| t.contains("in memory")))
     );
+    cleanup(&path);
+}
+
+#[test]
+fn a_new_shortcut_runs_its_command_everywhere_and_survives_a_restart() {
+    let path = temp_prefs("hotkeys");
+    let mut rt = with_prefs(&path);
+    command(&mut rt, ',');
+    rt.click("settings-hotkeys");
+    rt.frame(DT);
+    let new_tab = crate::commands::all()
+        .iter()
+        .position(|c| c.id == "new-tab")
+        .unwrap();
+    // A recorder reads the keyboard itself, before shortcuts are matched.
+    let record = |rt: &mut Runtime<State>, code: Code, key: char| {
+        if !rt.state.ui.recording() {
+            rt.click("hotkey-new-tab");
+            rt.frame(DT);
+        }
+        assert!(rt.state.ui.recording());
+        for pressed in [true, false] {
+            let input = PhysicalInput::Key {
+                key: code,
+                mods: Mods::CMD,
+                pressed,
+                repeat: false,
+                text: None,
+                consumed_mods: Mods::default(),
+            };
+            let event = KeyEvent {
+                key: Key::Command(key),
+                mods: Mods::CMD,
+            };
+            rt.physical_key_input(input, event, Some(key));
+        }
+        rt.frame(DT);
+    };
+    // Taken by Quick open: refused, and recording it opened nothing.
+    record(&mut rt, Code::KeyP, 'p');
+    assert!(!rt.state.palette.is_open());
+    assert!(rt.state.ui.keymap.is_default(new_tab));
+    record(&mut rt, Code::KeyJ, 'j');
+    assert_eq!(rt.state.ui.keymap.keycaps(new_tab), ["⌘", "J"]);
+    assert!(
+        rt.state
+            .ui
+            .menu_log
+            .iter()
+            .any(|(title, key)| title == "New Tab"
+                && key.as_ref().is_some_and(|k| k.keycaps() == ["⌘", "J"]))
+    );
+
+    let mut rt = with_prefs(&path);
+    let tabs = rt.state.tabs.len();
+    command(&mut rt, 't');
+    assert_eq!(rt.state.tabs.len(), tabs, "the old shortcut is free");
+    command(&mut rt, 'j');
+    assert_eq!(rt.state.tabs.len(), tabs + 1);
+    cleanup(&path);
+}
+
+#[test]
+fn settings_search_finds_rows_on_every_page_and_window_settings_apply() {
+    let path = temp_prefs("search");
+    let mut rt = with_prefs(&path);
+    command(&mut rt, ',');
+    rt.click("settings-search");
+    rt.ime(Ime::Commit("status".into()));
+    rt.frame(DT);
+    rt.click("search-hit-setting-status-bar");
+    rt.frame(DT);
+    rt.click("status-bar");
+    rt.click("settings-back");
+    rt.frame(DT);
+    assert!(rt.find("statusbar").is_none());
+    assert!(!prefs::Prefs::load(Some(path.clone())).status_bar);
+    cleanup(&path);
+}
+
+#[test]
+fn every_page_opens_and_a_failed_save_keeps_the_old_choice() {
+    let path = temp_prefs("unwritable");
+    let mut rt = with_prefs(&path);
+    command(&mut rt, ',');
+    for page in [
+        "workspace",
+        "editor",
+        "appearance",
+        "hotkeys",
+        "about",
+        "credits",
+    ] {
+        rt.click(&format!("settings-{page}"));
+        rt.frame(DT);
+        assert!(rt.state.ui.error.is_none(), "{page}");
+    }
+    // A file where the preferences folder should be makes saving fail.
+    std::fs::create_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    std::fs::write(path.parent().unwrap(), "").unwrap();
+    rt.click("settings-editor");
+    rt.frame(DT);
+    rt.click("spell-check");
+    rt.frame(DT);
+    assert!(rt.state.ui.prefs.editor.spell_check);
+    assert!(rt.find("settings-error").is_some());
+    let _ = std::fs::remove_file(path.parent().unwrap());
     cleanup(&path);
 }

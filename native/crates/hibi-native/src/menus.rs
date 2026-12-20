@@ -1,0 +1,456 @@
+//! Context menus for files, folders, tabs, session notes and workspaces, and the small dialogs
+//! their actions ask for. Labels and order follow Electron's `workspace-menu.ts` and the tab menu
+//! in `DocumentTabs.tsx`.
+
+use std::path::PathBuf;
+
+use hibi_theme::metrics;
+use rune::{El, PointerPress, TextEdit, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, TextInput, context_menu};
+
+use crate::UI;
+use crate::session::{Origin, State, Tab};
+
+const DESTINATION: &str = "destination-path";
+
+/// What a menu was opened on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A workspace file or folder, by its path from the root.
+    Entry(String),
+    /// The empty space below the workspace tree.
+    Root,
+    Tab(Tab),
+    /// A session note, by index.
+    Note(usize),
+    /// A folder in the list of known workspaces.
+    Workspace(PathBuf),
+}
+
+/// A question an action asks before it runs.
+pub enum Prompt {
+    Place {
+        path: String,
+        copy: bool,
+        destination: TextEdit,
+        error: Option<String>,
+    },
+    Trash {
+        path: String,
+    },
+}
+
+#[derive(Default)]
+pub struct Menus {
+    menu: Option<(Target, PointerPress)>,
+    prompt: Option<Prompt>,
+}
+
+impl Menus {
+    pub fn is_open(&self) -> bool {
+        self.menu.is_some() || self.prompt.is_some()
+    }
+}
+
+pub fn open(s: &mut State, target: Target, at: PointerPress) {
+    s.menus.menu = Some((target, at));
+}
+
+fn ask_place(s: &mut State, path: String, copy: bool, tx: &mut Tx) {
+    s.menus.prompt = Some(Prompt::Place {
+        destination: TextEdit::new(&path),
+        path,
+        copy,
+        error: None,
+    });
+    tx.focus_when_shown(DESTINATION, false);
+}
+
+struct Item {
+    key: &'static str,
+    label: String,
+    disabled: bool,
+    danger: bool,
+    /// Starts a new group.
+    separated: bool,
+    run: Box<dyn Fn(&mut State, &mut Tx)>,
+}
+
+fn item(
+    key: &'static str,
+    label: impl Into<String>,
+    run: impl Fn(&mut State, &mut Tx) + 'static,
+) -> Item {
+    Item {
+        key,
+        label: label.into(),
+        disabled: false,
+        danger: false,
+        separated: false,
+        run: Box::new(run),
+    }
+}
+
+impl Item {
+    fn separated(self) -> Self {
+        Self {
+            separated: true,
+            ..self
+        }
+    }
+
+    fn disabled(self, disabled: bool) -> Self {
+        Self { disabled, ..self }
+    }
+}
+
+fn entry_items(s: &State, path: &str) -> Vec<Item> {
+    let folder = s.is_folder(path);
+    let own = |run: fn(&mut State, &str, &mut Tx)| {
+        let path = path.to_owned();
+        move |s: &mut State, tx: &mut Tx| run(s, &path, tx)
+    };
+    let mut items = Vec::new();
+    if folder {
+        items.push(item(
+            "new-file",
+            "New file",
+            own(|s, p, tx| s.create_entry(p, false, tx)),
+        ));
+        items.push(item(
+            "new-folder",
+            "New folder",
+            own(|s, p, tx| s.create_entry(p, true, tx)),
+        ));
+    }
+    items.extend([
+        item("rename", "Rename", own(State::begin_rename)),
+        item("duplicate", "Duplicate", own(State::duplicate_entry)),
+        item(
+            "copy",
+            "Copy to…",
+            own(|s, p, tx| ask_place(s, p.into(), true, tx)),
+        ),
+        item(
+            "move",
+            "Move to…",
+            own(|s, p, tx| ask_place(s, p.into(), false, tx)),
+        ),
+        item(
+            "copy-path",
+            "Copy relative path",
+            own(|s, p, tx| s.copy_path(p, false, tx)),
+        ),
+        item(
+            "copy-absolute-path",
+            "Copy absolute path",
+            own(|s, p, tx| s.copy_path(p, true, tx)),
+        ),
+        item("reveal", "Show in Finder", own(State::reveal_entry)),
+        Item {
+            danger: true,
+            ..item(
+                "delete",
+                "Move to trash",
+                own(|s, p, _| s.menus.prompt = Some(Prompt::Trash { path: p.into() })),
+            )
+            .separated()
+        },
+    ]);
+    items
+}
+
+fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
+    let index = s.tabs.iter().position(|t| *t == tab).unwrap_or(0);
+    let count = s.tabs.len();
+    let close = |keep: fn(usize, usize) -> bool| {
+        move |s: &mut State, tx: &mut Tx| {
+            let Some(at) = s.tabs.iter().position(|t| *t == tab) else {
+                return;
+            };
+            s.keep_tabs(tab, |i| keep(i, at), tx);
+        }
+    };
+    vec![
+        item("close", "Close tab", move |s, tx| {
+            s.close_tab(&tab.key(), tx)
+        }),
+        item("close-others", "Close other tabs", close(|i, at| i == at))
+            .separated()
+            .disabled(count == 1),
+        item(
+            "close-right",
+            "Close tabs to the right",
+            close(|i, at| i <= at),
+        )
+        .disabled(index + 1 == count),
+        item(
+            "close-left",
+            "Close tabs to the left",
+            close(|i, at| i >= at),
+        )
+        .disabled(index == 0),
+    ]
+}
+
+fn note_items(s: &State, index: usize) -> Vec<Item> {
+    let Some(note) = s.notes.get(index) else {
+        return Vec::new();
+    };
+    let mut items = vec![
+        item("open", "Open", move |s, tx| {
+            s.open_note(index);
+            s.focus_active(tx);
+        }),
+        item("save-as", "Save as…", move |s, tx| s.save_as(index, tx)),
+    ];
+    if let Origin::File(path) = &note.origin {
+        let (copied, shown) = (path.clone(), path.clone());
+        items.push(item("copy-absolute-path", "Copy path", move |_, tx| {
+            tx.copy(copied.display().to_string());
+        }));
+        items.push(item("reveal", "Show in Finder", move |s, tx| {
+            s.reveal(&shown, tx)
+        }));
+    }
+    if s.tabs.contains(&Tab::Note(index)) {
+        items.push(
+            item("close", "Close tab", move |s, tx| {
+                s.close_tab(&Tab::Note(index).key(), tx);
+            })
+            .separated(),
+        );
+    }
+    items
+}
+
+fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
+    match target {
+        Target::Entry(path) => {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            (format!("Actions for {name}"), entry_items(s, path))
+        }
+        Target::Root => (
+            "Workspace actions".into(),
+            vec![
+                item("new-file", "New file", |s, tx| {
+                    s.create_entry("", false, tx)
+                }),
+                item("new-folder", "New folder", |s, tx| {
+                    s.create_entry("", true, tx)
+                }),
+                item("reveal", "Show in Finder", |s, tx| s.reveal_entry("", tx)).separated(),
+            ],
+        ),
+        Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
+        Target::Note(index) => ("Note actions".into(), note_items(s, *index)),
+        Target::Workspace(path) => {
+            let (opened, shown, forgotten) = (path.clone(), path.clone(), path.clone());
+            (
+                format!("Actions for {}", path.display()),
+                vec![
+                    item("open", "Open workspace", move |s, tx| {
+                        s.switch_workspace(&opened, tx)
+                    }),
+                    item("reveal", "Show in Finder", move |s, tx| {
+                        s.reveal(&shown, tx)
+                    }),
+                    item("forget", "Remove from list", move |s, _| {
+                        s.forget_workspace(&forgotten);
+                    })
+                    .separated(),
+                ],
+            )
+        }
+    }
+}
+
+/// Pushes the open menu or dialog into `overlays`.
+pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
+    if let Some((target, at)) = &s.menus.menu {
+        let (label, items) = items(s, target);
+        let mut menu = context_menu("context", rune::el(), Some(*at))
+            .label(label)
+            .min_width(176.0)
+            .max_width(320.0)
+            .on_close(|s: &mut State| s.menus.menu = None);
+        for Item {
+            key,
+            label,
+            disabled,
+            danger,
+            separated,
+            run,
+        } in items
+        {
+            if separated {
+                menu = menu.separator_keyed(format!("{key}-separator"));
+            }
+            menu = menu.item(
+                MenuItem::new(label)
+                    .key(format!("menu-{key}"))
+                    .danger(danger)
+                    .aria_disabled(disabled)
+                    .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                        s.menus.menu = None;
+                        run(s, tx);
+                    }),
+            );
+        }
+        menu.build_overlay(k, overlays);
+    }
+    match &s.menus.prompt {
+        Some(Prompt::Place {
+            path,
+            copy,
+            destination,
+            error,
+        }) => place_dialog(path, *copy, destination, error.as_deref(), k, overlays),
+        Some(Prompt::Trash { path }) => trash_dialog(s, path, k, overlays),
+        None => {}
+    }
+}
+
+fn dismiss(s: &mut State, tx: &mut Tx) {
+    s.menus.prompt = None;
+    s.focus_active(tx);
+}
+
+fn footer(confirm: El, k: &Kit) -> El {
+    row()
+        .w_full()
+        .padding(metrics::SPACE_4)
+        .gap(metrics::SPACE_2)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .on_press(dismiss)
+                .build(k)
+                .key("prompt-cancel"),
+        )
+        .child(confirm)
+}
+
+fn place(s: &mut State, tx: &mut Tx) {
+    let Some(Prompt::Place {
+        path,
+        copy,
+        destination,
+        ..
+    }) = &s.menus.prompt
+    else {
+        return;
+    };
+    let (path, copy, to) = (path.clone(), *copy, destination.text.trim().to_owned());
+    match s.place_entry(&path, &to, copy) {
+        Ok(()) => dismiss(s, tx),
+        Err(err) => {
+            if let Some(Prompt::Place { error, .. }) = &mut s.menus.prompt {
+                *error = Some(err.to_string());
+            }
+        }
+    }
+}
+
+fn place_dialog(
+    path: &str,
+    copy: bool,
+    destination: &TextEdit,
+    error: Option<&str>,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) {
+    let verb = if copy { "Copy" } else { "Move" };
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let input = TextInput::new(destination)
+        .label("Destination path")
+        .width(None)
+        .on_edit(|s: &mut State| match &mut s.menus.prompt {
+            Some(Prompt::Place { destination, .. }) => destination,
+            // The field only exists while its prompt does.
+            _ => unreachable!("the destination field outlived its prompt"),
+        })
+        .on_submit(place)
+        .build(k)
+        .key(DESTINATION);
+    let body = col()
+        .w_full()
+        .px(metrics::SPACE_4)
+        .gap(metrics::SPACE_2)
+        .child(input)
+        .children(error.map(|error| {
+            text(error)
+                .key("prompt-error")
+                .role("alert")
+                .font(UI)
+                .color(k.c.danger.fg)
+                .wrap()
+        }));
+    let confirm = Button::new(verb)
+        .variant(ButtonVariant::Contrast)
+        .on_press(place)
+        .build(k)
+        .key("prompt-confirm");
+    Dialog::new("prompt", format!("{verb} {name}"))
+        .description("Enter a path within this workspace, including the file or folder name.")
+        .open(true)
+        .width(420.0)
+        .fit()
+        .close_button(false)
+        .on_close_tx(dismiss)
+        .child(body)
+        .child(footer(confirm, k))
+        .build(k, overlays);
+}
+
+fn trash_dialog(s: &State, path: &str, k: &Kit, overlays: &mut Vec<El>) {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let mut description = if s.is_folder(path) {
+        "This includes every file and folder inside it."
+    } else {
+        "You can recover it from the system trash."
+    }
+    .to_owned();
+    if s.has_unsaved_under(path) {
+        description.push_str(" Unsaved edits stay open in their tabs so you can save them again.");
+    }
+    let target = path.to_owned();
+    let confirm = Button::new("Move to trash")
+        .variant(ButtonVariant::Danger)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.menus.prompt = None;
+            s.trash_entry(&target, tx);
+        })
+        .build(k)
+        .key("prompt-confirm");
+    Dialog::alert("prompt", format!("Move {name} to trash?"))
+        .description(description)
+        .open(true)
+        .width(400.0)
+        .fit()
+        .close_button(false)
+        .on_close_tx(dismiss)
+        .child(footer(confirm, k))
+        .build(k, overlays);
+}
+
+/// A capture of a file's menu over the demo workspace.
+pub fn scene(s: &mut State) {
+    s.workspace_scene(false);
+    open(
+        s,
+        Target::Entry("Projects/Hibi/Roadmap.md".into()),
+        PointerPress { x: 120.0, y: 326.0 },
+    );
+}
+
+pub fn prompt_scene(s: &mut State) {
+    s.workspace_scene(false);
+    let path = "Projects/Hibi/Roadmap.md".to_owned();
+    s.menus.prompt = Some(Prompt::Place {
+        destination: TextEdit::new(&path),
+        path,
+        copy: false,
+        error: None,
+    });
+}
