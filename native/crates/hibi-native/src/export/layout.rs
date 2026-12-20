@@ -206,7 +206,7 @@ impl Site {
         let files = self.folder(password)?;
         let parent = parent.canonicalize().map_err(|err| err.to_string())?;
         let mut name: String = self
-            .name
+            .workspace
             .chars()
             .map(|c| {
                 if c.is_alphanumeric() || " ._-".contains(c) {
@@ -218,7 +218,6 @@ impl Site {
             .take(80)
             .collect();
         name.truncate(name.trim_end_matches(['.', ' ']).len());
-        // The default title is the workspace's own name, but a protected site's may be secret.
         if name.is_empty() {
             name = "workspace".into();
         }

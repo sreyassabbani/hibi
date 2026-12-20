@@ -141,8 +141,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         Ok(Done::Written) => s.error = None,
         Ok(Done::Site { unsaved }) => {
             s.export.dialog = None;
-            s.error = unsaved;
+            // Focusing the note clears the banner, so say what happened after it.
             s.focus_active(tx);
+            s.error = unsaved;
         }
         Ok(Done::Pdf { path, html }) => {
             #[cfg(target_os = "macos")]
@@ -438,52 +439,4 @@ fn document(title: &str, body: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn math_in_exports_uses_the_native_typesetter() {
-        let renderer = MarkdownHtml::new().unwrap();
-        let body = render(
-            &renderer,
-            "Inline $x^2$.\n\n$$\ny^2\n$$\n",
-            false,
-            Links {
-                root: None,
-                from: "Math.md".into(),
-                nav: None,
-            },
-        )
-        .unwrap();
-        assert!(body.contains("alt=\"x^2\""));
-        assert!(body.contains("<div class=\"math-block\">"));
-        assert!(body.matches("data:image/svg+xml;base64,").count() >= 2);
-    }
-
-    #[test]
-    fn workspace_export_uses_drafts_embeds_images_and_rewrites_links() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        std::fs::create_dir(root.join("notes")).unwrap();
-        std::fs::write(root.join("README.md"), "Saved").unwrap();
-        std::fs::write(root.join("notes/Two.md"), "## Second").unwrap();
-        std::fs::write(root.join("sample.png"), b"image fixture").unwrap();
-        let export = site::Workspace {
-            root,
-            title: "Workspace & notes".into(),
-            files: vec!["notes/Two.md".into(), "README.md".into()],
-            drafts: HashMap::from([(
-                "README.md".into(),
-                "---\nsecret: omitted\n---\n# Unsaved\n\n[[Two]] and ![Photo](sample.png)\n\n<script>raw</script>\n\n[bad](javascript:bad())".into(),
-            )]),
-            pandoc: None,
-        };
-        let result = export.render().unwrap().standalone();
-        assert!(result.contains("<h1>Unsaved</h1>"));
-        assert!(result.contains("<a href=\"#page=1\">Two</a>"));
-        assert!(result.contains("data:image/png;base64,aW1hZ2UgZml4dHVyZQ=="));
-        assert!(result.contains("<title>Workspace &amp; notes</title>"));
-        assert!(!result.contains("secret") && !result.contains("<script>raw"));
-        assert!(!result.contains("javascript:bad"));
-    }
-}
+mod tests;

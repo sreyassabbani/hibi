@@ -22,6 +22,8 @@ pub(super) struct Workspace {
 pub(super) struct Site {
     /// The site title, or the workspace's name.
     pub name: String,
+    /// The workspace folder's own name, which names the folder a website is written to.
+    pub workspace: String,
     pub options: ExportOptions,
     pub pages: Vec<Page>,
     /// The navigation tree, folders where the workspace has them.
@@ -209,12 +211,13 @@ impl Workspace {
         let mut order = Vec::with_capacity(pages.len());
         flatten(&tree, &mut order);
         let name = if options.title.is_empty() {
-            self.title
+            self.title.clone()
         } else {
             options.title.clone()
         };
         Ok(Site {
             name,
+            workspace: self.title,
             options,
             pages,
             tree,

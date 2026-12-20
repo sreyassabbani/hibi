@@ -49,9 +49,9 @@ pub struct Form {
     mode: SelectState,
     light: SelectState,
     dark: SelectState,
-    /// The stored `graph`, written back unless the toggle was used.
-    stored_graph: bool,
-    graph_touched: bool,
+    /// The stored `graph`, written back unless the toggle was used. Without it, the choice
+    /// shown is what gets saved.
+    kept_graph: Option<bool>,
 }
 
 /// Opens the dialog with the workspace's saved options. `single` overrides the saved choice
@@ -88,7 +88,8 @@ pub fn open(s: &mut State, single: Option<bool>) {
     };
     let stored_graph = options.graph;
     // As Electron: a graph only where Graph is on. Without Electron, off until asked for.
-    options.graph = match store.as_ref().and_then(Store::graph_enabled) {
+    let graph_addon = store.as_ref().and_then(Store::graph_enabled);
+    options.graph = match graph_addon {
         Some(enabled) => enabled && stored_graph,
         None => saved && stored_graph,
     };
@@ -123,8 +124,7 @@ pub fn open(s: &mut State, single: Option<bool>) {
         mode: SelectState::new(),
         light: SelectState::new(),
         dark: SelectState::new(),
-        stored_graph,
-        graph_touched: false,
+        kept_graph: graph_addon.map(|_| stored_graph),
     }));
 }
 
@@ -167,6 +167,11 @@ impl Form {
             css: self.css.text.clone(),
             ..self.options.clone()
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn password(&self) -> &str {
+        &self.password.text
     }
 
     fn checked(&self) -> Result<(ExportOptions, String), String> {
@@ -252,8 +257,8 @@ fn write(s: &mut State, answer: Result<Option<PathBuf>, impl std::fmt::Display>)
     };
     let store = dialog.store.clone().filter(|_| dialog.warning.is_none());
     let mut kept = options.clone();
-    if !dialog.graph_touched {
-        kept.graph = dialog.stored_graph;
+    if let Some(graph) = dialog.kept_graph {
+        kept.graph = graph;
     }
     dialog.busy = true;
     start_worker(s, move || {
@@ -694,7 +699,7 @@ impl View<'_> {
                 false,
                 |f| {
                     f.options.graph = !f.options.graph;
-                    f.graph_touched = true;
+                    f.kept_graph = None;
                 },
             ),
         ];
