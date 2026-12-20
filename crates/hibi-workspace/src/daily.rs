@@ -27,9 +27,38 @@ use unicode_normalization::UnicodeNormalization;
 
 pub use changes::{Day, Memory, Report, Request, collect};
 
-/// How a daily note's date reads everywhere in the app: `26.12.20`.
+/// How a daily note's date reads everywhere: `2026.12.20`.
 pub fn label(date: Date) -> String {
-    date.strftime("%y.%m.%d").to_string()
+    date.strftime("%Y.%m.%d").to_string()
+}
+
+/// The day `text` is the whole name of, as [`label`] writes it.
+pub fn exact(text: &str) -> Option<Date> {
+    let mut parts = text.split('.');
+    let date = civil(parts.next()?, parts.next()?, parts.next()?)?;
+    parts.next().is_none().then_some(date)
+}
+
+/// Whether an `@` after `before` starts a word. Inside one it belongs to an address.
+pub fn starts_mention(before: &str) -> bool {
+    let opens = |c: char| c.is_whitespace() || "([{<\"'“‘«\u{feff}".contains(c);
+    before.chars().next_back().is_none_or(opens)
+}
+
+/// Every `@2026.12.20` in `text`, which links to that day's note.
+pub fn mentions(text: &str) -> impl Iterator<Item = (Range<usize>, Date)> {
+    text.match_indices('@').filter_map(|(at, _)| {
+        let end = at + 11;
+        let date = exact(text.get(at + 1..end)?)?;
+        // `@2026.12.20.` ends a sentence, but `@2026.12.203` and `@2026.12.20.1` aren't days.
+        let mut rest = text[end..].chars();
+        let longer = match rest.next() {
+            Some('.' | '/' | '-') => rest.next().is_some_and(|c| c.is_ascii_digit()),
+            Some(c) => c.is_alphanumeric() || c == '_',
+            None => false,
+        };
+        (!longer && starts_mention(&text[..at])).then_some((at..end, date))
+    })
 }
 
 /// How a workspace names its daily notes. The folder is empty for the workspace root.
@@ -728,7 +757,7 @@ mod tests {
         ] {
             assert_eq!(days(none, today), [], "{none}");
         }
-        assert_eq!(label(date(2026, 1, 5)), "26.01.05");
+        assert_eq!(label(date(2026, 1, 5)), "2026.01.05");
     }
 
     #[test]
@@ -874,5 +903,21 @@ mod tests {
         assert!(!names("ote", "a/Note"));
         assert!(!names("b/Note", "a/Note"));
         assert!(names("Cafe\u{301}", "Café"));
+    }
+
+    #[test]
+    fn mentions_are_whole_days() {
+        let text = "on @2026.12.20, (@2026.02.03) @2026.12.21. me@2026.12.20 @2026.12.203 \
+                    @2026.12.20.1 @2026.02.30 @26.12.20 “@2026.01.01” é@2026.01.02";
+        let found: Vec<_> = mentions(text)
+            .map(|(range, day)| {
+                assert_eq!(text[range][1..], label(day));
+                label(day)
+            })
+            .collect();
+        assert_eq!(
+            found,
+            ["2026.12.20", "2026.02.03", "2026.12.21", "2026.01.01"]
+        );
     }
 }

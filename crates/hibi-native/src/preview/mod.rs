@@ -60,6 +60,8 @@ pub enum Action {
     Url(String),
     /// Open a note by wikilink target (with ⌘).
     Wiki(String),
+    /// Open a day's note (with ⌘), where daily notes are on.
+    Day(hibi_workspace::daily::Date),
 }
 
 /// A pressable byte range and what it does.
@@ -333,6 +335,10 @@ impl Preview {
         for i in 0..nodes.len() {
             cx.node(i);
         }
+        for (range, day) in crate::daily::mentions(source, nodes) {
+            let action = Action::Day(day);
+            cx.out.hits.push(Hit { range, action });
+        }
         cx.gaps();
         cx.out
     }
@@ -403,6 +409,11 @@ impl Preview {
             }
         }
         cx.inline_math(s, index);
+        if crate::daily::enabled(s) {
+            for (range, _) in crate::daily::mentions(cx.src, cx.nodes) {
+                cx.link_text(range);
+            }
+        }
         cx.gaps();
         cx.daily_log();
         cx.count_blocks();
@@ -673,8 +684,10 @@ fn tag_at(note: &crate::session::Note, offset: usize) -> Option<String> {
 
 /// What a click at byte `offset` of note `index` does, run with ⌘ held or not.
 pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &mut Tx) {
+    let days = crate::daily::enabled(s);
     let Some(hit) = hits(s, index)
         .iter()
+        .filter(|hit| days || !matches!(hit.action, Action::Day(_)))
         .find(|hit| hit.range.start <= offset && offset <= hit.range.end)
         .cloned()
     else {
@@ -688,6 +701,7 @@ pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &
             }
         }
         Action::Wiki(target) if command => s.open_link(&target, tx),
+        Action::Day(day) if command => crate::daily::open_day(s, day, tx),
         _ => {}
     }
 }
@@ -708,8 +722,15 @@ pub fn follow(s: &mut State, index: usize, tx: &mut Tx) -> bool {
         return false;
     }
     let at = note.edit.focus;
+    let days = crate::daily::enabled(s);
     let linked = hits(s, index).iter().any(|hit| {
-        hit.range.start <= at && at <= hit.range.end && !matches!(hit.action, Action::Toggle(_))
+        hit.range.start <= at
+            && at <= hit.range.end
+            && match hit.action {
+                Action::Toggle(_) => false,
+                Action::Day(_) => days,
+                Action::Url(_) | Action::Wiki(_) => true,
+            }
     });
     if linked {
         activate(s, index, at, true, tx);

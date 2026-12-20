@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use hibi_theme::Colors;
-use hibi_workspace::daily::{Date, days, label};
+use hibi_workspace::daily::{Date, days, exact, label, starts_mention};
 use rune::{Cx, El, KeyEvent, Tx};
 use rune_kit::Kit;
 
@@ -21,24 +21,6 @@ const LOOK: Look = Look {
 
 /// No day takes more than this to name.
 const LONGEST: usize = 16;
-
-/// Text in these is never a trigger.
-const PROTECTED: [&str; 14] = [
-    "FencedCode",
-    "CodeBlock",
-    "InlineCode",
-    "InlineMath",
-    "InlineMathLines",
-    "BlockMath",
-    "HTMLBlock",
-    "CommentBlock",
-    "Comment",
-    "HTMLTag",
-    "WikiLink",
-    "Link",
-    "Image",
-    "URL",
-];
 
 struct Current {
     index: usize,
@@ -78,23 +60,19 @@ fn current(s: &State) -> Option<Current> {
         return None;
     }
     let before = &edit.text[..start];
-    // Inside a word it is an address.
-    let opens = |c: char| c.is_whitespace() || "([{<\"'“‘«\u{feff}".contains(c);
-    if !before.chars().next_back().is_none_or(opens) || before.ends_with("[[") {
+    let query = &edit.text[start + 1..end];
+    // A finished date is a link already, and Enter should end its line.
+    if !starts_mention(before) || before.ends_with("[[") || exact(query).is_some() {
         return None;
     }
     let spot = (edit.model_id(), edit.content_revision());
     if s.suggest.typed != Some((spot.0, spot.1, end))
         || s.suggest.dismissed == Some((spot.0, spot.1, start))
-        || note
-            .nodes
-            .iter()
-            .any(|n| n.from <= start && start < n.to && PROTECTED.contains(&n.kind))
-        || crate::frontmatter::contains(&note.nodes, start)
+        || super::protected(&note.nodes, start)
     {
         return None;
     }
-    let days = days(&edit.text[start + 1..end], s.daily.today());
+    let days = days(query, s.daily.today());
     (!days.is_empty()).then_some(Current {
         index,
         range: start..end,
@@ -123,23 +101,15 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// Replaces the `@query` with a link to the day's note, as one undo step.
+/// Finishes the `@query` as the day's whole date, which links to its note. One undo step.
 fn insert(s: &mut State, date: Date, tx: &mut Tx) {
     let Some(Current { index, range, .. }) = current(s) else {
         return;
     };
-    let path = super::layout(s).path(date);
-    let target = path.strip_suffix(".md").unwrap_or(&path);
-    let note = &mut s.notes[index];
-    let table = note
-        .nodes
-        .iter()
-        .any(|n| n.kind == "Table" && n.from <= range.start && range.start < n.to);
-    let pipe = if table { "\\|" } else { "|" };
-    let text = format!("[[{target}{pipe}{}]]", label(date));
+    let text = format!("@{}", label(date));
     let caret = text.len();
     formatting::write(
-        note,
+        &mut s.notes[index],
         Change {
             range,
             text,

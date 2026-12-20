@@ -172,10 +172,10 @@ fn at_suggests_days_and_links_their_notes_as_one_undo_step() {
         .into_iter()
         .find(|e| e.key.as_deref() == Some("daily-today"))
         .unwrap();
-    assert_eq!(today.label.as_deref(), Some("Today 26.12.20"));
+    assert_eq!(today.label.as_deref(), Some("Today 2026.12.20"));
 
     press(&mut rt, Key::Enter, Mods::NONE);
-    assert_eq!(text(&rt), "Call [[2026/12/20|26.12.20]]");
+    assert_eq!(text(&rt), "Call @2026.12.20");
     assert!(rt.find("daily-menu").is_none());
     command(&mut rt, 'z');
     assert_eq!(text(&rt), "Call @");
@@ -188,18 +188,84 @@ fn at_suggests_days_and_links_their_notes_as_one_undo_step() {
     press(&mut rt, Key::Down, Mods::NONE);
     press(&mut rt, Key::Up, Mods::NONE);
     press(&mut rt, Key::Tab, Mods::NONE);
-    assert_eq!(text(&rt), "[[2026/12/19|26.12.19]]");
+    assert_eq!(text(&rt), "@2026.12.19");
     typed(&mut rt, " (@fri");
     assert!(rt.find("daily-friday").is_some());
     rt.click("daily-friday");
     rt.frame(DT);
-    assert!(text(&rt).ends_with(" ([[2026/12/18|26.12.18]]"));
+    assert!(text(&rt).ends_with(" (@2026.12.18"));
     typed(&mut rt, " \"@12.24");
     press(&mut rt, Key::Enter, Mods::NONE);
-    assert!(text(&rt).ends_with(" \"[[2026/12/24|26.12.24]]"));
+    assert!(text(&rt).ends_with(" \"@2026.12.24"));
     typed(&mut rt, "\n@2025.1.2");
     press(&mut rt, Key::Enter, Mods::NONE);
-    assert!(text(&rt).ends_with("\n[[2025/01/02|25.01.02]]"));
+    assert!(text(&rt).ends_with("\n@2025.01.02"));
+    // A date typed in full is done, so Enter ends the line.
+    clear(&mut rt);
+    typed(&mut rt, "@2026.12.1");
+    assert!(rt.find("daily-menu").is_some());
+    typed(&mut rt, "9");
+    assert!(rt.find("daily-menu").is_none());
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(text(&rt), "@2026.12.19\n");
+}
+
+/// Presses the text at byte `at` with ⌘ held.
+fn follow(rt: &mut Runtime<State>, at: usize) {
+    let line = rt.text_line("note-editor", at).unwrap().rect;
+    let y = line[1] + line[3] / 2.0;
+    let x = (line[0] as usize..(line[0] + line[2]) as usize)
+        .map(|x| x as f32)
+        .find(|&x| rt.text_offset_at("note-editor", x, y) == Some(at))
+        .expect("the text is on its line");
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::CMD));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::NONE));
+    rt.frame(DT);
+    rt.frame(DT);
+}
+
+#[test]
+fn a_date_is_a_link_to_its_note() {
+    let dir = vault();
+    let note = "See @2026.12.19 and @2026.12.24, not `@2026.12.18`.";
+    dir.file("Note.md", note);
+    let shown = |rt: &Runtime<State>| {
+        let i = rt.state.active_note().unwrap();
+        rt.state.notes[i].title.clone()
+    };
+    let mut rt = writing(&dir);
+    follow(&mut rt, note.find("12.18").unwrap());
+    assert_eq!(shown(&rt), "Note.md", "code is only text");
+    follow(&mut rt, note.find("12.19").unwrap());
+    assert_eq!((shown(&rt).as_str(), text(&rt)), ("19.md", "Saturday\n"));
+
+    // The note that mentions the day is its backlink.
+    rt.click("view-backlinks");
+    wait(&mut rt, "the backlink", |rt| {
+        rt.find("backlink-Note.md").is_some()
+    });
+    rt.click("backlink-Note.md");
+    rt.frame(DT);
+
+    // ⇧↵ follows the link at the caret, and a day without a note gets one.
+    let i = rt.state.active_note().unwrap();
+    rt.state.notes[i]
+        .edit
+        .set_caret(note.find("12.24").unwrap());
+    rt.frame(DT);
+    press(&mut rt, Key::Enter, Mods::SHIFT);
+    assert_eq!(shown(&rt), "24.md");
+    assert!(dir.0.join("2026/12/24.md").is_file());
+    assert_eq!(dir.read("Note.md"), note);
+
+    // Without daily notes it is only text.
+    let mut rt = open(&dir, false, false, false);
+    show(&mut rt, "Note.md");
+    follow(&mut rt, note.find("12.19").unwrap());
+    assert_eq!(shown(&rt), "Note.md");
 }
 
 #[test]
@@ -265,7 +331,7 @@ fn addresses_code_math_front_matter_and_old_text_open_no_menu() {
 }
 
 #[test]
-fn the_menu_works_in_source_view_escapes_table_pipes_and_follows_the_layout() {
+fn the_menu_works_in_source_view_and_tables_and_links_follow_the_layout() {
     let dir = Dir::new();
     dir.file("Note.md", "");
     dir.file("Journal/2026/12/19.md", "");
@@ -276,15 +342,15 @@ fn the_menu_works_in_source_view_escapes_table_pipes_and_follows_the_layout() {
     rt.frame(DT);
     typed(&mut rt, "@tom");
     press(&mut rt, Key::Enter, Mods::NONE);
-    assert_eq!(text(&rt), "[[Journal/2026/12/21|26.12.21]]");
+    assert_eq!(text(&rt), "@2026.12.21");
     clear(&mut rt);
     typed(&mut rt, "| a |\n| --- |\n| @yes");
     press(&mut rt, Key::Enter, Mods::NONE);
-    assert!(
-        text(&rt).ends_with("| [[Journal/2026/12/19\\|26.12.19]]"),
-        "{:?}",
-        text(&rt)
-    );
+    assert!(text(&rt).ends_with("| @2026.12.19"), "{:?}", text(&rt));
+    let end = text(&rt).len();
+    follow(&mut rt, end - 4);
+    let opened = &rt.state.notes[rt.state.active_note().unwrap()].origin;
+    assert!(matches!(opened, Origin::File(path) if path.ends_with("Journal/2026/12/19.md")));
 }
 
 #[test]
@@ -694,5 +760,5 @@ fn the_lists_show_quietly_and_reveal_without_moving_text() {
         assert!((a[1] - b[1]).abs() < 0.5, "{quiet:?} {shown:?}");
     }
     assert_eq!(text(&rt), note);
-    assert_eq!(label("2026-12-20".parse().unwrap()), "26.12.20");
+    assert_eq!(label("2026-12-20".parse().unwrap()), "2026.12.20");
 }

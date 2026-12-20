@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use hibi_lezer_md::Parser;
 use hibi_theme::metrics;
-use hibi_workspace::Changes;
+use hibi_workspace::{Changes, daily::Layout};
 use rune::{El, Tx, WakeKey, col};
 use rune_kit::{Kit, shell::SidebarRow};
 
@@ -29,6 +29,8 @@ const MAX_BYTES: u64 = 2 * 1024 * 1024;
 pub struct Backlinks {
     inventory_stale: bool,
     paths: Paths,
+    /// Where `@2026.12.20` leads, if daily notes are on.
+    days: Option<Layout>,
     disk: HashMap<String, Option<Vec<Reference>>>,
     pending: BTreeSet<String>,
     outgoing: HashMap<String, HashSet<String>>,
@@ -90,7 +92,8 @@ impl Backlinks {
         }
     }
 
-    fn set_inventory(&mut self, paths: Vec<String>) {
+    fn set_inventory(&mut self, paths: Vec<String>, days: Option<Layout>) {
+        self.days = days;
         self.paths = Paths::new(paths);
         self.disk.retain(|path, _| self.paths.files.contains(path));
         self.pending = self.paths.files.iter().cloned().collect();
@@ -136,11 +139,14 @@ impl Backlinks {
         let targets = refs
             .iter()
             .filter_map(|reference| match reference {
-                Reference::Local(href) => self.paths.local(&source, href),
-                Reference::Wiki(name) => self.paths.wiki(&source, name),
+                Reference::Local(href) => self.paths.local(&source, href).map(str::to_owned),
+                Reference::Wiki(name) => self.paths.wiki(&source, name).map(str::to_owned),
+                Reference::Day(day) => {
+                    let path = self.days.as_ref()?.path(*day);
+                    self.paths.files.contains(&path).then_some(path)
+                }
             })
             .filter(|target| *target != source)
-            .map(str::to_owned)
             .collect::<HashSet<_>>();
         for target in &targets {
             self.incoming
@@ -168,10 +174,12 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return false;
     }
 
-    let mut updated = s.backlinks.inventory_stale;
+    let days = crate::daily::enabled(s);
+    let mut updated = s.backlinks.inventory_stale || s.backlinks.days.is_some() != days;
     if updated {
         let paths = s.workspace_files();
-        s.backlinks.set_inventory(paths);
+        let days = days.then(|| crate::daily::layout(s));
+        s.backlinks.set_inventory(paths, days);
     }
     let index = &mut s.backlinks;
     if index.pending.is_empty() {

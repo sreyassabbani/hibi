@@ -119,7 +119,7 @@ impl Ctx<'_> {
     }
 
     /// `.hibi-lp-link`: the link color with a 1px underline.
-    fn link_text(&mut self, range: std::ops::Range<usize>) {
+    pub fn link_text(&mut self, range: std::ops::Range<usize>) {
         let link = color(self.theme.syntax_link);
         if range.start < range.end {
             let mut span = Span::new(range.start, range.end).color(link);

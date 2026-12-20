@@ -10,9 +10,11 @@ mod tests;
 
 use std::collections::{BTreeSet, HashMap};
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use hibi_lezer_md::Span;
 use hibi_workspace::daily::{self as notes, Date, Day, Layout, Memory, Report, Request, Zoned};
 use hibi_workspace::{Entry, write_atomic_if_unchanged};
 use rune::{TextEdit, Tx, WakeKey, Waker};
@@ -112,15 +114,50 @@ pub fn layout(s: &State) -> Layout {
     Layout::detect(s.workspace_files().iter().map(String::as_str))
 }
 
-/// Opens today's note, creating it empty if there is none.
+/// Dates in these are only text.
+const PROTECTED: [&str; 15] = [
+    "Frontmatter",
+    "FencedCode",
+    "CodeBlock",
+    "InlineCode",
+    "InlineMath",
+    "InlineMathLines",
+    "BlockMath",
+    "HTMLBlock",
+    "CommentBlock",
+    "Comment",
+    "HTMLTag",
+    "WikiLink",
+    "Link",
+    "Image",
+    "URL",
+];
+
+/// Whether an `@` at byte `at` can't start a date.
+fn protected(nodes: &[Span], at: usize) -> bool {
+    nodes
+        .iter()
+        .any(|n| n.from <= at && at < n.to && PROTECTED.contains(&n.kind))
+}
+
+/// Each `@2026.12.20` in a note and its day. They are links only where daily notes are on.
+pub fn mentions(text: &str, nodes: &[Span]) -> impl Iterator<Item = (Range<usize>, Date)> {
+    notes::mentions(text).filter(|(range, _)| !protected(nodes, range.start))
+}
+
 pub fn open_today(s: &mut State, tx: &mut Tx) {
+    open_day(s, s.daily.today(), tx);
+}
+
+/// Opens a day's note, creating it empty if there is none.
+pub fn open_day(s: &mut State, date: Date, tx: &mut Tx) {
     if !enabled(s) {
         return;
     }
     let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
         return;
     };
-    let rel = layout(s).path(s.daily.today());
+    let rel = layout(s).path(date);
     let path = root.join(&rel);
     if !path.exists() {
         let created = path
@@ -391,7 +428,7 @@ fn amend(note: &mut Note, edits: &[notes::Edit]) {
 pub fn scene(s: &mut State) {
     let dir = std::env::temp_dir().join("hibi-native-scene-daily");
     let _ = std::fs::remove_dir_all(&dir);
-    let note = "# Sunday\n\nGym, then write up the lab.\n\n%% LIST CREATED %%\n- [[Lab report]]\n- [[Reading list]]\n%% END %%\n%% LIST MODIFIED %%\n- [[Roadmap]]\n%% END %%\n%% LIST DELETED %%\n%% END %%\n\nCall the lab @";
+    let note = "# Sunday\n\nGym, then write up the lab from @2026.12.18.\n\n%% LIST CREATED %%\n- [[Lab report]]\n- [[Reading list]]\n%% END %%\n%% LIST MODIFIED %%\n- [[Roadmap]]\n%% END %%\n%% LIST DELETED %%\n%% END %%\n\nCall the lab @";
     for (path, text) in [
         ("2026/12/18.md", "Friday\n"),
         ("2026/12/19.md", "Saturday\n"),

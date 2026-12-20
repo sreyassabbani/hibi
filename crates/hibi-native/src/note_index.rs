@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use hibi_lezer_md::Span;
 use hibi_semantics::{OutlinePart, outline_label};
+use hibi_workspace::daily::Date;
 
 use crate::links::unescape;
 
@@ -96,6 +97,8 @@ fn find<'a>(nodes: &'a [Span], kind: &str) -> Option<&'a Span> {
 pub enum Reference {
     Local(String),
     Wiki(String),
+    /// `@2026.12.20`, a link where daily notes are on.
+    Day(Date),
 }
 
 pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
@@ -140,6 +143,7 @@ pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
             }
             _ => None,
         })
+        .chain(crate::daily::mentions(source, nodes).map(|(_, day)| Reference::Day(day)))
         .collect()
 }
 
