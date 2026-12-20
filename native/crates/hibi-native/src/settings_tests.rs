@@ -334,3 +334,20 @@ fn electron_shortcuts_come_over_once() {
     assert_eq!(keys(&prefs, "quick-open"), "⌘P");
     cleanup(&path);
 }
+
+#[test]
+fn the_settings_sidebar_ends_with_the_versions() {
+    let path = temp_prefs("versions");
+    let mut rt = with_prefs(&path);
+    command(&mut rt, ',');
+    let shown = |line: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(line))
+    };
+    assert!(shown(concat!("Hibi ", env!("CARGO_PKG_VERSION"))));
+    let manifest = include_str!("../../../Cargo.toml");
+    let revision = manifest.split("rev = \"").nth(1).unwrap();
+    assert!(shown(&format!("Rune {}", &revision[..7])));
+    cleanup(&path);
+}

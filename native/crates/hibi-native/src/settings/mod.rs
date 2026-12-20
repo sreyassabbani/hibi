@@ -348,6 +348,7 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
             }
             list = list.child(nav_row(section, s.ui.section == section, k));
         }
+        list = list.footer(about::versions(theme));
     }
     row()
         .key("settings-sidebar")

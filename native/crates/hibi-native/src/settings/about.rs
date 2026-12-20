@@ -18,6 +18,31 @@ const LINKS: [(&str, &str); 4] = [
     ("Join the Discord", "https://discord.gg/v9r4cABUP2"),
 ];
 
+/// The short revision of Rune this build is pinned to.
+fn rune_revision() -> &'static str {
+    include_str!("../../../../Cargo.toml")
+        .split_once("rev = \"")
+        .and_then(|(_, rest)| rest.get(..7))
+        .unwrap_or("unknown")
+}
+
+/// Which Hibi and which Rune this is, at the foot of the settings sidebar.
+pub fn versions(theme: &Colors) -> El {
+    let line = |line: String| {
+        text(line)
+            .font(TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.5))
+            .color(color(theme.muted))
+    };
+    col()
+        .key("settings-versions")
+        .w_full()
+        .px(metrics::SPACE_4)
+        .pb(metrics::SPACE_3)
+        .gap(2.0)
+        .child(line(format!("Hibi {}", env!("CARGO_PKG_VERSION"))))
+        .child(line(format!("Rune {}", rune_revision())))
+}
+
 pub fn about(theme: &Colors, k: &Kit) -> El {
     let small = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(18.0);
     let identity = col()

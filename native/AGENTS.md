@@ -34,12 +34,13 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
 ```
 
 - `.cargo/config.toml` and `Cargo.lock` are ignored by Git. In a new worktree,
-  copy both from `/Users/sreysus/workflow/hibi/native/` before building. The
-  config points Rune at the local checkout and shares one build directory, so
-  Rune compiles once for every checkout.
-- Builds from several checkouts wait for each other on that shared directory.
-  "Blocking waiting for file lock" is normal. Wait; don't start a second
-  build directory.
+  run `sh /Users/sreysus/workflow/hibi-perf/targets/setup.sh <short-name>` from
+  the repository root before building. It copies both, points Rune at the local
+  checkout and gives the worktree its own copy-on-write build directory with
+  Rune already compiled. Rebuilding and testing then takes seconds, and
+  checkouts don't wait for each other.
+- Delete `/Users/sreysus/workflow/hibi-perf/targets/<short-name>` with the
+  worktree.
 - Use the release profile for tests and captures. Our crates rebuild in
   seconds; Rune is already built.
 - Native-only changes run the native checks above, not `npm run check`. If you
