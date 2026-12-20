@@ -120,6 +120,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         history::overlay(s, &kit, &mut overlays);
     } else if s.properties.is_some() {
         frontmatter_panel::overlay(s, &kit, &mut overlays);
+    } else if s.export.dialog.is_some() {
+        export::overlay(s, &kit, &mut overlays);
     } else if s.vim.command_open() {
         vim::overlay(s, &kit, &mut overlays);
     } else {
@@ -144,7 +146,9 @@ fn main() -> ExitCode {
     if !capture {
         let mut prefs = prefs::Prefs::load(prefs::Prefs::default_path());
         if let Some(home) = std::env::home_dir() {
-            prefs.import_electron_hotkeys(&home.join("Library/Application Support"));
+            let support = home.join("Library/Application Support");
+            prefs.import_electron_hotkeys(&support);
+            state.export.support = Some(support);
         }
         state.use_prefs(prefs);
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
@@ -221,6 +225,8 @@ fn app(state: State) -> App<State> {
             ("split", panes::split_scene),
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
+            ("export", |s| export::scene(s, false)),
+            ("export-protected", |s| export::scene(s, true)),
             ("outline", sidebar::outline_scene),
             ("right-sidebar", sidebar::right_scene),
             ("backlinks", sidebar::backlinks_scene),

@@ -256,6 +256,7 @@ impl State {
             || self.menus.is_open()
             || self.history.open()
             || self.properties.is_some()
+            || self.export.dialog.is_some()
             || self.vim.command_open()
     }
 
