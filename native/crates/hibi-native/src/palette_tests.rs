@@ -241,13 +241,12 @@ fn one_highlight_glides_between_results_and_honors_reduced_motion() {
 }
 
 #[test]
-fn a_wiggling_pointer_never_throws_the_highlight_past_its_rows() {
+fn a_wiggling_pointer_turns_the_highlight_around_at_once() {
     let mut rt = samples();
     command(&mut rt, 'k');
     rt.settle_all();
-    let y = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0[1];
-    let (top, bottom) = (y(&rt, &row_key(2)), y(&rt, &row_key(6)));
     let points = [2, 6].map(|i| rt.find(&row_key(i)).unwrap());
+    let rows = [2, 6].map(|i| rt.presented(&row_key(i)).unwrap().0[1]);
     let highlight = |rt: &Runtime<State>| {
         let path = format!("{}/palette-selection", row_key(rt.state.palette.selected));
         let elements = rt.elements();
@@ -258,17 +257,17 @@ fn a_wiggling_pointer_never_throws_the_highlight_past_its_rows() {
     for _ in 0..30 {
         rt.frame(1.0 / 60.0);
     }
-    // Turn around every few frames, always mid-glide.
-    for turn in 0..40 {
-        let (x, y) = points[(turn + 1) % 2];
+    // Turn around every few frames, always mid-glide. A CSS transition covers most of the new
+    // distance in five frames. Glides stacked on unfinished ones still have over half to go.
+    for turn in 0..20 {
+        let to = (turn + 1) % 2;
+        let (x, y) = points[to];
+        let start = (highlight(&rt) - rows[to]).abs();
         rt.pointer_move(x + turn as f32 % 3.0, y);
-        for _ in 0..4 {
+        for _ in 0..5 {
             rt.frame(1.0 / 120.0);
-            let at = highlight(&rt);
-            assert!(
-                (top - 0.5..=bottom + 0.5).contains(&at),
-                "turn {turn}: {at} outside {top}..{bottom}"
-            );
         }
+        let left = (highlight(&rt) - rows[to]).abs();
+        assert!(left < start * 0.4, "turn {turn}: {left} of {start} to go");
     }
 }

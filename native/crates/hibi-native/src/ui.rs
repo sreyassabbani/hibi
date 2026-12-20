@@ -184,9 +184,9 @@ pub fn kit(scheme: &Colorscheme) -> Kit {
     k
 }
 
-/// How a highlight moves: a CSS transition. An interrupted one starts again from where it is and
-/// from rest. Rune would otherwise carry its speed into the next move, so a pointer wiggling
-/// over a list throws the highlight past its row.
+/// How a highlight moves: a CSS transition. An interrupted one starts again from where it is.
+/// Rune's default adds each new glide to the unfinished ones, so under a wiggling pointer the
+/// highlight keeps leaning the old way and feels like it's on a spring.
 fn glide() -> Anim {
     Anim {
         velocity: Velocity::Zero,
