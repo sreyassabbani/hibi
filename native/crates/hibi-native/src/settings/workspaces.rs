@@ -326,8 +326,10 @@ fn detail(
     let lower = s.ui.prefs.lowercase_ui;
     let wp = s.ui.prefs.workspace_prefs(path);
     let found_just = justfile::find(path);
+    let use_justfile = found_just.is_some() && wp.justfile_enabled;
     let toggle_path = path.to_path_buf();
-    let just_switch = Switch::new(wp.justfile_enabled)
+    let just_switch = Switch::new(use_justfile)
+        .disabled(found_just.is_none())
         .label("Use justfile actions")
         .hide_label()
         .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
@@ -351,7 +353,7 @@ fn detail(
         },
         just_switch,
     )];
-    if wp.justfile_enabled && found_just.is_some() {
+    if use_justfile {
         let recipes = justfile::recipes(path);
         for action in [Action::Build, Action::Export, Action::Clean] {
             just_rows.push(recipe_row(s, path, action, &recipes, theme, k, overlays));
