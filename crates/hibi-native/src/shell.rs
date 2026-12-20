@@ -65,15 +65,29 @@ pub fn header(
 ) -> El {
     let chrome = cx.chrome_insets();
     let leading = (chrome.leading + metrics::SPACE_2).max(80.0);
-    let width = if s.sidebar || s.ui.open {
+    // The sidebar runs to the top of the window: its controls sit over it, as wide as it is,
+    // and the tabs start where it ends.
+    let over_sidebar = s.sidebar && !s.ui.open && !s.zen;
+    let width = if over_sidebar {
+        sidebar::resize::width(s, cx, sidebar::resize::Side::Left)
+    } else if s.ui.open {
         metrics::SIDEBAR_WIDTH
     } else {
         leading + 36.0
     };
-    let mut controls = row()
-        .key("file-controls")
-        .animated_width(width, ui::ease_out(motion::PANE_MS))
+    let controls = row().key("file-controls");
+    let controls = if s.sidebar_resize.is_active(sidebar::resize::Side::Left) {
+        controls.w(width)
+    } else {
+        controls.animated_width(width, ui::ease_out(motion::PANE_MS))
+    };
+    let mut controls = controls
         .h_full()
+        .fill(color(if over_sidebar || s.ui.open {
+            theme.sidebar
+        } else {
+            theme.background
+        }))
         // Keep the first button's fill clear of the traffic lights.
         .pl(leading + metrics::SPACE_1)
         .pr(metrics::SPACE_2)
@@ -97,18 +111,18 @@ pub fn header(
                     .on_press(commands::toggle_sidebar),
             );
     }
+    let edge = chrome.trailing.max(metrics::TITLEBAR_EDGE_INSET);
     let bar = row()
         .key("toolbar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
-        .pr(chrome.trailing.max(metrics::TITLEBAR_EDGE_INSET))
         .gap(metrics::SPACE_3)
         .center_y()
         .window_drag()
-        .fill(color(theme.surface))
+        .fill(color(theme.background))
         .child(controls);
     if s.ui.open {
-        return bar.child(
+        return bar.pr(edge).child(
             text("Settings")
                 .key("settings-title")
                 .font(UI)
@@ -118,7 +132,40 @@ pub fn header(
     let quick = commands::with_shortcut(s, "Quick open", "quick-open");
     let settings = commands::with_shortcut(s, "Settings", "settings");
     let right = commands::with_shortcut(s, "Toggle right sidebar", "toggle-right-sidebar");
-    bar.child(tabs(s, cx, k, overlays))
+    // Over an open right sidebar, its toggle sits at the sidebar's colour, which runs to the top.
+    let right_open = s.right_sidebar && !s.zen;
+    let right_width = if right_open {
+        sidebar::resize::width(s, cx, sidebar::resize::Side::Right)
+    } else {
+        0.0
+    };
+    let right_toggle = tool(
+        "right-sidebar-toggle",
+        &right,
+        &icons::PANEL_RIGHT,
+        s.right_sidebar,
+        k,
+    )
+    .on_press(sidebar::toggle_right);
+    let right_slot = row().key("right-controls");
+    let right_slot = if s.sidebar_resize.is_active(sidebar::resize::Side::Right) {
+        right_slot.w(right_width)
+    } else {
+        right_slot.animated_width(right_width, ui::ease_out(motion::PANE_MS))
+    };
+    let right_slot = right_slot
+        .h_full()
+        .clip_x()
+        .justify_end()
+        .center_y()
+        .fill(color(theme.sidebar));
+    let (inline_toggle, right_slot) = if right_open {
+        (None, Some(right_slot.pr(edge).child(right_toggle)))
+    } else {
+        (Some(right_toggle), None)
+    };
+    bar.pr(if right_open { 0.0 } else { edge })
+        .child(tabs(s, cx, k, overlays))
         .children(
             s.active_note()
                 .is_some()
@@ -143,17 +190,9 @@ pub fn header(
                     tool("open-settings", &settings, &icons::SETTINGS, false, k)
                         .on_press(crate::settings::toggle),
                 )
-                .child(
-                    tool(
-                        "right-sidebar-toggle",
-                        &right,
-                        &icons::PANEL_RIGHT,
-                        s.right_sidebar,
-                        k,
-                    )
-                    .on_press(sidebar::toggle_right),
-                ),
+                .children(inline_toggle),
         )
+        .children(right_slot)
 }
 
 /// What is left of the title bar in zen mode: somewhere to drag the window and a way out.

@@ -52,11 +52,15 @@ fn dragging_the_resizer_changes_and_resets_both_sidebars() {
     drag_handle(&mut rt, Side::Left, 80.0);
     assert_eq!(rt.state.ui.prefs.sidebar_width, Some(336));
     assert_eq!(rect(&rt, "sidebar-slot")[2], 336.0);
+    // The sidebar runs to the top: its controls are as wide, and the tabs start after it.
+    assert_eq!(rect(&rt, "file-controls")[2], 336.0);
+    assert!(rect(&rt, "tabs")[0] >= 336.0);
 
     // Drag right sidebar wider (pointer moves left by 60pt).
     drag_handle(&mut rt, Side::Right, -60.0);
     assert_eq!(rt.state.ui.prefs.right_sidebar_width, Some(316));
     assert_eq!(rect(&rt, "right-sidebar-slot")[2], 316.0);
+    assert_eq!(rect(&rt, "right-controls")[2], 316.0);
 
     // Reloading prefs preserves both widths.
     let saved_path = _dir.0.join("preferences.json");
