@@ -248,6 +248,7 @@ fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
         Keybindings::ALL.iter().position(|keys| *keys == chosen),
     )
     .label("Keybindings")
+    .fit()
     .segment_key(0, "keys-standard")
     .segment_key(1, "keys-vim")
     .segment_key(2, "keys-helix")
