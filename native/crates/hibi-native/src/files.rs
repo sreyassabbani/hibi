@@ -159,6 +159,7 @@ impl State {
             note.title = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            note.sync_title_edit();
         }
         for other in &mut self.others {
             if let Ok(below) = other.strip_prefix(&old) {

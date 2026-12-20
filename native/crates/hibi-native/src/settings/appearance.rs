@@ -143,15 +143,35 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
             group(
                 theme,
                 "interface-text-group",
-                vec![toggle_row(
-                    s,
-                    theme,
-                    k,
-                    "lowercase-interface",
-                    "Lowercase interface",
-                    "Show buttons, menus, and settings in lowercase. Note content keeps its casing.",
-                    |p| &mut p.lowercase_ui,
-                )],
+                vec![
+                    toggle_row(
+                        s,
+                        theme,
+                        k,
+                        "lowercase-interface",
+                        "Lowercase interface",
+                        "Show buttons, menus, and settings in lowercase. Note content keeps its casing.",
+                        |p| &mut p.lowercase_ui,
+                    ),
+                    toggle_row(
+                        s,
+                        theme,
+                        k,
+                        "hide-md-extensions",
+                        "Hide .md extensions",
+                        "Show Markdown note titles without .md in tabs and sidebars.",
+                        |p| &mut p.hide_md_extensions,
+                    ),
+                    toggle_row(
+                        s,
+                        theme,
+                        k,
+                        "hide-md-icons",
+                        "Hide .md file icons",
+                        "Show Markdown notes without a repeated page icon in tabs and sidebars.",
+                        |p| &mut p.hide_md_icons,
+                    ),
+                ],
             )
             .mb(metrics::SPACE_5),
         )

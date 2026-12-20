@@ -63,6 +63,9 @@ const UI: TextStyle = TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0
 const BODY: TextStyle = TextStyle::new(type_scale::EDITOR, 400.0)
     .family(SANS)
     .lh(type_scale::EDITOR * preview::LEADING);
+const MONO: TextStyle = TextStyle::new(type_scale::EDITOR * 0.9, 400.0)
+    .family(Family::Named(type_scale::FONT_MONO))
+    .lh(type_scale::EDITOR * preview::LEADING);
 #[cfg(test)]
 const EDITOR: &str = "note-editor";
 const DEFAULT_THEME: &str = "catppuccin-frappe";

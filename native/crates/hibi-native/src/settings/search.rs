@@ -71,6 +71,12 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-inline-title",
+            "Editable page title",
+            "filename rename header title obsidian writing",
+        ),
+        entry(
+            Section::Editor,
             "setting-markdown-markers",
             "Show Markdown markers",
             "syntax formatting hints writing",
@@ -206,6 +212,18 @@ fn index() -> Vec<Entry> {
             "setting-lowercase-interface",
             "Lowercase interface",
             "interface text casing lowercase sentence",
+        ),
+        entry(
+            Section::Appearance,
+            "setting-hide-md-extensions",
+            "Hide .md extensions",
+            "markdown extension filename tabs sidebar",
+        ),
+        entry(
+            Section::Appearance,
+            "setting-hide-md-icons",
+            "Hide .md file icons",
+            "markdown icon tabs sidebar clean",
         ),
         entry(
             Section::Appearance,

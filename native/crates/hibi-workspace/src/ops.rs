@@ -17,17 +17,24 @@ fn refuse<T>(message: &str) -> io::Result<T> {
 
 const TAKEN: &str = "A file or folder exists at that location. Choose another name or location.";
 
-/// Whether `name` can name a workspace file or folder, on any system that might sync it.
+/// Whether `name` can name a workspace file or folder.
+///
+/// Windows forbids double quotes in filenames; Unix/macOS allows them, and users can already have
+/// quoted notes on disk, so Unix only rejects characters that are unsafe on Unix or for sync.
 pub fn validate_name(name: &str) -> io::Result<()> {
     let stem = name.split('.').next().unwrap_or("").to_lowercase();
     let numbered = |prefix: &str| {
         stem.strip_prefix(prefix)
             .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
     };
+    #[cfg(unix)]
+    let bad_char = |c: char| r#"\/<>:|?*"#.contains(c) || c.is_control();
+    #[cfg(not(unix))]
+    let bad_char = |c: char| r#"\/<>:"|?*"#.contains(c) || c.is_control();
     if name.is_empty()
         || name.starts_with('.')
         || name == "node_modules"
-        || name.contains(|c: char| r#"\/<>:"|?*"#.contains(c) || c.is_control())
+        || name.contains(bad_char)
         || name.ends_with(['.', ' '])
         || name.len() > 255
         || ["con", "prn", "aux", "nul"].contains(&stem.as_str())
@@ -151,7 +158,13 @@ pub fn check_move(root: &Path, rel: &str, destination: &str) -> io::Result<()> {
 fn checked(root: &Path, rel: &str, destination: &str) -> io::Result<(PathBuf, PathBuf, bool)> {
     let from = resolve(root, rel)?;
     let to = resolve(root, destination)?;
-    validate_name(&to.file_name().unwrap_or_default().to_string_lossy())?;
+    let from_name = from.file_name().unwrap_or_default();
+    let to_name = to.file_name().unwrap_or_default();
+    if from_name != to_name {
+        validate_name(&to_name.to_string_lossy())?;
+    } else if to_name.is_empty() || to_name.to_string_lossy().contains(['/', '\0']) {
+        return refuse("Choose a file or folder name without slashes or reserved characters.");
+    }
     if from == to {
         return Ok((from, to, true));
     }
@@ -225,7 +238,13 @@ fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
 pub fn copy_to(root: &Path, rel: &str, destination: &str) -> io::Result<String> {
     let from = resolve(root, rel)?;
     let to = resolve(root, destination)?;
-    validate_name(&to.file_name().unwrap_or_default().to_string_lossy())?;
+    let from_name = from.file_name().unwrap_or_default();
+    let to_name = to.file_name().unwrap_or_default();
+    if from_name != to_name {
+        validate_name(&to_name.to_string_lossy())?;
+    } else if to_name.is_empty() || to_name.to_string_lossy().contains(['/', '\0']) {
+        return refuse("Choose a file or folder name without slashes or reserved characters.");
+    }
     check_target(&from, &to)?;
     copy(&from, &to)?;
     Ok(relative(root, &to))
@@ -351,6 +370,8 @@ mod tests {
             assert!(rename(root, "b.md", bad).is_err(), "{bad:?}");
         }
         assert!(validate_name("company.md").is_ok());
+        #[cfg(unix)]
+        assert!(validate_name("\"spooky action at a distance\".md").is_ok());
     }
 
     #[test]

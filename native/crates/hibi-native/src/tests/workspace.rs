@@ -283,6 +283,10 @@ fn editor_settings_control_autosave_and_persist() {
     let mut rt = runtime(state);
     command(&mut rt, ',');
     rt.click("settings-editor");
+    rt.wheel(600.0, 400.0, -240.0);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
     rt.click("autosave-delay-trigger");
     rt.frame(DT);
     rt.click("autosave-delay-option-5");

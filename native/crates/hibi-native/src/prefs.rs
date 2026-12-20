@@ -112,6 +112,8 @@ impl Keybindings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Editor {
     pub spell_check: bool,
+    /// Show the inline editable page title above Markdown notes.
+    pub inline_title: bool,
     /// Show Markdown syntax on the line being edited in the formatted view.
     pub markers: bool,
     pub formatting_toolbar: bool,
@@ -145,6 +147,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             spell_check: true,
+            inline_title: true,
             markers: true,
             formatting_toolbar: true,
             slash_commands: true,
@@ -188,6 +191,10 @@ pub struct Prefs {
     pub focus_outlines: bool,
     /// Show interface chrome in lowercase while keeping note content verbatim.
     pub lowercase_ui: bool,
+    /// Hide the `.md` extension on Markdown files in tabs and sidebars.
+    pub hide_md_extensions: bool,
+    /// Hide the file icon on Markdown files in tabs and sidebars.
+    pub hide_md_icons: bool,
     /// Reopen the most recent workspace at launch.
     pub reopen_workspace: bool,
     /// Saved width of the left sidebar, or `None` for the default width.
@@ -222,6 +229,8 @@ impl Default for Prefs {
             status_bar: true,
             focus_outlines: true,
             lowercase_ui: false,
+            hide_md_extensions: true,
+            hide_md_icons: true,
             reopen_workspace: true,
             sidebar_width: None,
             right_sidebar_width: None,
@@ -315,6 +324,7 @@ impl Prefs {
         let defaults = Editor::default();
         let editor = Editor {
             spell_check: flag(EDITOR, "spellCheck", defaults.spell_check),
+            inline_title: flag(EDITOR, "inlineTitle", defaults.inline_title),
             markers: flag(EDITOR, "markdownMarkers", defaults.markers),
             formatting_toolbar: flag(EDITOR, "formattingToolbar", defaults.formatting_toolbar),
             slash_commands: flag(EDITOR, "slashCommands", defaults.slash_commands),
@@ -366,10 +376,12 @@ impl Prefs {
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
         };
-        let (status_bar, focus_outlines, lowercase_ui) = (
+        let (status_bar, focus_outlines, lowercase_ui, hide_md_extensions, hide_md_icons) = (
             flag(WINDOW, "statusBar", true),
             flag(WINDOW, "focusOutlines", true),
             flag(WINDOW, "lowercaseUi", false),
+            flag(WINDOW, "hideMdExtensions", true),
+            flag(WINDOW, "hideMdIcons", true),
         );
         let sidebar_width = |key: &str| {
             prefs
@@ -391,6 +403,8 @@ impl Prefs {
         prefs.status_bar = status_bar;
         prefs.focus_outlines = focus_outlines;
         prefs.lowercase_ui = lowercase_ui;
+        prefs.hide_md_extensions = hide_md_extensions;
+        prefs.hide_md_icons = hide_md_icons;
         prefs
     }
 
@@ -450,6 +464,7 @@ impl Prefs {
         object(&mut root, STARTUP).insert("reopenWorkspace".into(), self.reopen_workspace.into());
         let table = object(&mut root, EDITOR);
         table.insert("spellCheck".into(), self.editor.spell_check.into());
+        table.insert("inlineTitle".into(), self.editor.inline_title.into());
         table.insert("markdownMarkers".into(), self.editor.markers.into());
         table.insert(
             "formattingToolbar".into(),
@@ -490,6 +505,8 @@ impl Prefs {
         table.insert("statusBar".into(), self.status_bar.into());
         table.insert("focusOutlines".into(), self.focus_outlines.into());
         table.insert("lowercaseUi".into(), self.lowercase_ui.into());
+        table.insert("hideMdExtensions".into(), self.hide_md_extensions.into());
+        table.insert("hideMdIcons".into(), self.hide_md_icons.into());
         for (key, value) in [
             ("sidebarWidth", self.sidebar_width),
             ("rightSidebarWidth", self.right_sidebar_width),

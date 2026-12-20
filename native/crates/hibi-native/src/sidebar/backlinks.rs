@@ -258,19 +258,24 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
     }
     let mut list = col().w_full();
     let mut empty = true;
+    let hide_ext = s.ui.prefs.hide_md_extensions;
+    let hide_icons = s.ui.prefs.hide_md_icons;
     for path in index.sources(&target) {
         empty = false;
         let path = path.to_owned();
         let label = path.clone();
+        let shown = crate::ui::display_name(&path, hide_ext).to_owned();
+        let mut item = SidebarRow::new(shown)
+            .height(metrics::SIDEBAR_ROW_HEIGHT)
+            .on_select({
+                let path = path.clone();
+                move |s: &mut State, tx: &mut Tx| s.open_workspace_file(&path, tx)
+            });
+        if !(hide_icons && crate::ui::is_md(&path)) {
+            item = item.icon(&icons::FILE_TEXT);
+        }
         list = list.child(
-            SidebarRow::new(&path)
-                .icon(&icons::FILE_TEXT)
-                .height(metrics::SIDEBAR_ROW_HEIGHT)
-                .on_select({
-                    let path = path.clone();
-                    move |s: &mut State, tx: &mut Tx| s.open_workspace_file(&path, tx)
-                })
-                .build(k)
+            item.build(k)
                 .key(format!("backlink-{path}"))
                 .help(label)
                 .radius(0.0)

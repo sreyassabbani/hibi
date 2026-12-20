@@ -1,10 +1,10 @@
 //! The window around the note: title bar, new-tab page, status bar and quit prompt.
 
 use hibi_theme::{Colors, metrics, motion, type_scale};
-use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, spacer, text};
+use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Kit, glyphs,
-    shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TabWords},
+    shell::{TabGroup, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TabWords},
 };
 
 use crate::{
@@ -172,19 +172,84 @@ pub fn zen_bar(theme: &Colors, k: &Kit) -> El {
 
 fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let active = s.active.map(Tab::key);
+    let hide_ext = s.ui.prefs.hide_md_extensions;
+    let hide_icons = s.ui.prefs.hide_md_icons;
     let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
-    let items = titles.iter().map(|(tab, (title, changed))| {
-        let tab = *tab;
-        TabItem::new(tab.key(), title)
-            .icon(&icons::FILE_TEXT)
-            .status(changed.then_some(TabItemStatus::Unread))
-            .close_label(format!("Close {title}"))
-            .decorate(move |el, _| {
+    let mut groups = Vec::new();
+    let mut paired = vec![None::<bool>; titles.len()]; // Some(is_active_split)
+    let mut idx = 0;
+    while idx < titles.len() {
+        let tab = titles[idx].0;
+        if let Some((split, is_active)) = s.split_of(tab)
+            && split.tabs[0] != split.tabs[1]
+            && idx + 1 < titles.len()
+            && split.tabs.contains(&titles[idx + 1].0)
+        {
+            let accent = if is_active {
+                k.c.bg_accent
+            } else {
+                k.c.border_base
+            };
+            let header = row()
+                .size(20.0, metrics::CONTROL_HEIGHT)
+                .center()
+                .help("Split view")
+                .child(icon(&icons::COLUMNS, 13.0).color(if is_active {
+                    k.c.icon_accent
+                } else {
+                    k.c.icon_muted
+                }));
+            groups.push(
+                TabGroup::new(
+                    format!("split-{}-{}", split.tabs[0].key(), split.tabs[1].key()),
+                    idx..idx + 2,
+                    header,
+                    20.0,
+                )
+                .color(accent),
+            );
+            paired[idx] = Some(is_active);
+            paired[idx + 1] = Some(is_active);
+            idx += 2;
+            continue;
+        }
+        idx += 1;
+    }
+    let partner_tint = k.c.surface_base;
+    let items = titles
+        .iter()
+        .enumerate()
+        .map(|(i, (tab, (raw_title, changed)))| {
+            let tab = *tab;
+            let is_note = matches!(tab, Tab::Note(_));
+            let title = ui::display_name(raw_title, is_note && hide_ext).to_owned();
+            let self_split = s
+                .split_of(tab)
+                .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
+            let mut item = TabItem::new(tab.key(), title.clone())
+                .status(changed.then_some(TabItemStatus::Unread))
+                .close_label(format!("Close {title}"));
+            if self_split {
+                item = item.icon(&icons::COLUMNS);
+            } else if is_note && hide_icons && ui::is_md(raw_title) {
+                // Supply an empty avatar so Rune's TabItem doesn't draw a placeholder square outline.
+                item = item.avatar(el().size(0.0, 0.0));
+            } else {
+                item = item.icon(&icons::FILE_TEXT);
+            }
+            let pair = paired[i];
+            let is_selected = s.active == Some(tab);
+            item.decorate(move |el, _| {
+                let el = if pair == Some(true) && !is_selected {
+                    el.fill(partner_tint).radius(metrics::RADIUS_CONTROL)
+                } else {
+                    el
+                };
                 el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
                     menus::open(s, Target::Tab(tab), at);
                 })
             })
-    });
+        });
     let plus = tool(
         "new-tab",
         &commands::with_shortcut(s, "New tab", "new-tab"),
@@ -201,6 +266,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .unwrap_or(200.0);
     let strip = TabStrip::new("tabs", TabOrientation::Horizontal)
         .tabs(items)
+        .groups(groups)
         .active(active.as_deref())
         .label("Documents")
         .words(TabWords {

@@ -604,9 +604,10 @@ fn toggle_file(s: &mut State, path: &str) {
     }
 }
 
-fn file_rows(search: &Search, file: &FileHits, theme: &Colors, k: &Kit) -> El {
+fn file_rows(search: &Search, file: &FileHits, hide_md: bool, theme: &Colors, k: &Kit) -> El {
     let path = &file.path;
     let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let name = crate::ui::display_name(name, hide_md);
     let collapsed = search.collapsed.contains(path);
     let chevron = if collapsed {
         &glyphs::CHEVRON_RIGHT
@@ -691,6 +692,7 @@ fn file_rows(search: &Search, file: &FileHits, theme: &Colors, k: &Kit) -> El {
 
 pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
     let search = &s.search;
+    let hide_md = s.ui.prefs.hide_md_extensions;
     let query = search.edit.text.trim();
     let has_workspace = s.workspace.is_some();
     let (label, placeholder, instruction) = if search.tags {
@@ -772,7 +774,7 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
                 .results
                 .files
                 .iter()
-                .map(|file| file_rows(search, file, theme, k)),
+                .map(|file| file_rows(search, file, hide_md, theme, k)),
         );
     } else if query.is_empty() {
         result = result.child(message(&icons::SEARCH, label, instruction, k));
@@ -789,7 +791,7 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
                 .results
                 .files
                 .iter()
-                .map(|file| file_rows(search, file, theme, k)),
+                .map(|file| file_rows(search, file, hide_md, theme, k)),
         );
     }
 

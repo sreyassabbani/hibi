@@ -200,20 +200,55 @@ fn a_tab_opens_to_the_right_and_each_side_keeps_its_view() {
     rt.frame(DT);
     assert!(rt.state.notes[0].edit.text.contains("left "));
 
-    // A third tab takes the place of the side in use, and a tab that shows is only focused.
+    // Switching to an unrelated tab parks the split cleanly instead of pinning the right pane.
     rt.click("t-note-2");
-    let split = rt.state.panes.split.unwrap();
-    assert_eq!(split.tabs, [Tab::Note(2), Tab::Note(1)]);
+    rt.frame(DT);
+    assert!(rt.state.panes.split.is_none());
+    assert_eq!(rt.state.active, Some(Tab::Note(2)));
+    assert!(rt.find("note-editor-right").is_none());
+
+    // Clicking either half of the paired split restores it with that side focused.
     rt.click("t-note-1");
+    rt.frame(DT);
+    let split = rt.state.panes.split.unwrap();
+    assert_eq!(split.tabs, [Tab::Note(0), Tab::Note(1)]);
     assert_eq!(rt.state.side(), Side::Right);
     assert_eq!(rt.state.view_mode(), View::Source);
 
-    // Closing a side leaves the other with its own view.
-    rt.update(|s: &mut State, tx| s.close_tab("note-2", tx));
+    // Closing a side dissolves the split and leaves the other with its own view.
+    rt.update(|s: &mut State, tx| s.close_tab("note-0", tx));
     rt.frame(DT);
     assert!(rt.state.panes.split.is_none());
     assert_eq!(rt.state.active, Some(Tab::Note(1)));
     assert_eq!(rt.state.view_mode(), View::Source);
+}
+
+#[test]
+fn inline_title_renames_note_and_hides_md_chrome_by_default() {
+    let mut rt = runtime(&[("Alpha.md", "# Body")], View::Normal);
+    assert!(rt.state.ui.prefs.editor.inline_title);
+    assert!(rt.state.ui.prefs.hide_md_extensions);
+    assert!(rt.state.ui.prefs.hide_md_icons);
+    assert!(rt.find("note-title").is_some());
+    assert_eq!(crate::ui::display_name("Alpha.md", true), "Alpha");
+    assert_eq!(crate::ui::display_name("Alpha.md", false), "Alpha.md");
+    assert_eq!(crate::ui::display_name("paper.tex", true), "paper.tex");
+
+    // Edit title buffer and press Enter to commit and return focus to the note body.
+    rt.click("note-title");
+    rt.frame(DT);
+    rt.update(|s: &mut State, _| {
+        s.notes[0].title_edit.replace_text("Renamed");
+    });
+    key(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.notes[0].title, "Renamed.md");
+    assert_eq!(rt.state.notes[0].title_edit.text, "Renamed");
+    assert_eq!(rt.state.editor(), "note-editor");
+
+    // Turning off the setting hides the editable title.
+    rt.update(|s: &mut State, _| s.ui.prefs.editor.inline_title = false);
+    rt.frame(DT);
+    assert!(rt.find("note-title").is_none());
 }
 
 #[test]

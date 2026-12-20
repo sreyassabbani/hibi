@@ -39,6 +39,8 @@ pub struct Note {
     /// The text last read from or written to the file (or the initial text of a draft).
     pub original: String,
     pub edit: TextEdit,
+    /// Separate single-line buffer for the editable page title above the note.
+    pub title_edit: TextEdit,
     /// Every undo step of `edit`, with the branches its own history drops.
     pub tree: crate::undo_tree::Tree,
     pub vim: crate::vim::Buffer,
@@ -63,12 +65,14 @@ pub struct Note {
 impl Note {
     fn new(title: String, origin: Origin, source: String, parser: &Parser) -> Self {
         let edit = TextEdit::new(&source);
+        let title_edit = TextEdit::new(crate::ui::display_name(&title, true));
         let mut note = Self {
             title,
             origin,
             tree: crate::undo_tree::Tree::new(&source),
             original: source,
             edit,
+            title_edit,
             vim: Default::default(),
             helix: Default::default(),
             nodes: Vec::new(),
@@ -83,6 +87,15 @@ impl Note {
         };
         note.reparse(parser);
         note
+    }
+
+    /// Resets the inline title buffer to match the current filename stem.
+    pub fn sync_title_edit(&mut self) {
+        let stem = crate::ui::display_name(&self.title, true);
+        if self.title_edit.text != stem {
+            self.title_edit.replace_text(stem);
+            self.title_edit.set_caret(stem.len());
+        }
     }
 
     pub fn reparse(&mut self, parser: &Parser) {

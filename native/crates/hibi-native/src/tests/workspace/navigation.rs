@@ -141,10 +141,7 @@ fn backlinks_resolve_real_links_and_use_unsaved_buffers_after_the_tab_closes() {
     command(&mut rt, ';');
     settle(&mut rt);
     wait_for(&mut rt, "backlinks", |rt| paths(rt).len() == 3);
-    assert_eq!(
-        paths(&rt),
-        ["References.md", "Wiki.md", "notes/Markdown.md"]
-    );
+    assert_eq!(paths(&rt), ["References", "Wiki", "notes/Markdown"]);
 
     rt.click("backlink-notes/Markdown.md");
     settle(&mut rt);
@@ -164,7 +161,7 @@ fn backlinks_resolve_real_links_and_use_unsaved_buffers_after_the_tab_closes() {
     command(&mut rt, 'w');
     open_from_tree(&mut rt, "Target note.md");
     wait_for(&mut rt, "edited backlinks", |rt| {
-        paths(rt) == ["Other.md", "References.md", "Wiki.md"]
+        paths(rt) == ["Other", "References", "Wiki"]
     });
 
     rt.click("backlink-Other.md");
@@ -177,7 +174,7 @@ fn backlinks_resolve_real_links_and_use_unsaved_buffers_after_the_tab_closes() {
     open_from_tree(&mut rt, "Target note.md");
     dir.file("workspace/Wiki.md", "Removed outside Hibi.");
     wait_for(&mut rt, "backlinks after an outside edit", |rt| {
-        paths(rt) == ["Other.md", "References.md"]
+        paths(rt) == ["Other", "References"]
     });
 }
 

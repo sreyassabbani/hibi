@@ -473,16 +473,21 @@ fn files(s: &State, theme: &Colors, k: &Kit) -> (String, Vec<El>, El) {
 
 fn session(s: &State, samples: bool, theme: &Colors, k: &Kit) -> El {
     let mut list = col().w_full();
+    let hide_ext = s.ui.prefs.hide_md_extensions;
+    let hide_icons = s.ui.prefs.hide_md_icons;
     for (i, note) in s.notes.iter().enumerate() {
         let selected = s.active_note() == Some(i);
-        let mut item = SidebarRow::new(&note.title)
-            .icon(&icons::FILE_TEXT)
+        let label = ui::display_name(&note.title, hide_ext);
+        let mut item = SidebarRow::new(label)
             .height(metrics::SIDEBAR_ROW_HEIGHT)
             .selected(selected)
             .on_select(move |s: &mut State, tx| {
                 s.open_note(i);
                 s.focus_active(tx);
             });
+        if !(hide_icons && ui::is_md(&note.title)) {
+            item = item.icon(&icons::FILE_TEXT);
+        }
         if note.changed() {
             item = item.trailing(
                 text("•")

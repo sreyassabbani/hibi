@@ -227,7 +227,7 @@ fn the_view_follows_the_cursor() {
         press(&mut rt, "ge");
         assert!(offset(&rt) > 1000.0, "{view:?}: {}", offset(&rt));
         press(&mut rt, "gg");
-        assert!(offset(&rt) < 50.0, "{view:?}: {}", offset(&rt));
+        assert!(offset(&rt) < 100.0, "{view:?}: {}", offset(&rt));
         send(&mut rt, Key::Command('d'), Mods::CTRL);
         send(&mut rt, Key::Command('d'), Mods::CTRL);
         send(&mut rt, Key::Command('d'), Mods::CTRL);

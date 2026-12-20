@@ -48,7 +48,7 @@ pub fn folder_name(path: &Path) -> String {
     )
 }
 
-fn relative(root: &Path, path: &Path) -> Option<String> {
+pub(crate) fn relative(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
     (!parts.is_empty()).then(|| parts.join("/"))
@@ -441,6 +441,7 @@ impl State {
         note.title = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        note.sync_title_edit();
         note.origin = Origin::File(path);
         note.original = text;
         note.conflict = None;
@@ -643,12 +644,23 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
         .workspace
         .as_ref()
         .map_or(0, |ws| ws.tree.selected().count());
+    let hide_ext = s.ui.prefs.hide_md_extensions;
+    let hide_icons = s.ui.prefs.hide_md_icons;
     let tree = Tree::new(
         |s: &State| &s.workspace.as_ref().expect("workspace").tree,
         |s: &mut State| &mut s.workspace.as_mut().expect("workspace").tree,
         FileNode::label,
     )
-    .row(TreeItem::file)
+    .row(move |node, row| {
+        let is_md = !node.dir && crate::ui::is_md(&node.name);
+        let label = crate::ui::display_name(&node.name, !node.dir && hide_ext);
+        let item = TreeItem::new(label);
+        if is_md && hide_icons {
+            item
+        } else {
+            item.icon(node.icon(row.expanded == Some(true)))
+        }
+    })
     .row_el(move |s: &State, _, row, mut el| {
         let tree = &s.workspace.as_ref().expect("workspace").tree;
         if tree.is_selected(row.id) {

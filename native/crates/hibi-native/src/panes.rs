@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{
-    CaretStyle, Cx, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
+    CaretStyle, Cx, El, Key, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
     TextHighlight, TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit::Kit;
 
 use crate::preview::{self, Preview};
 use crate::session::{State, Tab};
-use crate::{BODY, SANS, color, commands, editor_find, other_file, shell, ui, workspace};
+use crate::{BODY, MONO, SANS, color, commands, editor_find, other_file, shell, ui, workspace};
 
 /// How a note shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,6 +87,15 @@ impl Pane {
         }
     }
 
+    fn title_key(self) -> &'static str {
+        match (self.side, self.part) {
+            (Side::Left, Part::Main) => "note-title",
+            (Side::Left, Part::Source) => "note-title-source",
+            (Side::Right, Part::Main) => "note-title-right",
+            (Side::Right, Part::Source) => "note-title-source-right",
+        }
+    }
+
     /// The key of the column the field scrolls in.
     pub fn scroller(self) -> &'static str {
         match (self.side, self.part) {
@@ -126,6 +135,9 @@ struct Place {
 #[derive(Default)]
 pub struct Panes {
     pub split: Option<Split>,
+    /// Split pairs whose tabs are currently inactive, preserved so switching away doesn't pin one
+    /// pane or destroy the pair.
+    parked: Vec<Split>,
     /// The view of each side.
     views: [View; 2],
     /// Which editor of each side was last used.
@@ -256,27 +268,94 @@ impl State {
         }
     }
 
-    /// Fits the split to the tab that became active: on its own side if it has one, otherwise in
-    /// place of the side in use. Closing either tab ends the split.
+    /// The split pair (active or parked) that contains `tab`, if any.
+    pub fn split_of(&self, tab: Tab) -> Option<(Split, bool)> {
+        if let Some(split) = self.panes.split
+            && split.tabs.contains(&tab)
+        {
+            return Some((split, true));
+        }
+        self.panes
+            .parked
+            .iter()
+            .copied()
+            .find(|split| split.tabs.contains(&tab))
+            .map(|split| (split, false))
+    }
+
+    /// Moves `right` right next to `left` in the tab strip so a split pair is contiguous.
+    fn place_together(&mut self, left: Tab, right: Tab) {
+        if left == right {
+            return;
+        }
+        let Some(from) = self.tabs.iter().position(|&tab| tab == right) else {
+            return;
+        };
+        let Some(after) = self.tabs.iter().position(|&tab| tab == left) else {
+            return;
+        };
+        if from == after + 1 {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        let target = self
+            .tabs
+            .iter()
+            .position(|&item| item == left)
+            .map_or(self.tabs.len(), |i| i + 1);
+        self.tabs.insert(target, tab);
+    }
+
+    /// Keeps splits paired with their own tabs instead of pinning a pane behind unrelated tabs.
+    /// Switching to an unrelated tab parks the active split; switching back to either half of a
+    /// parked split restores it. Closing either tab ends the split.
     pub fn settle_split(&mut self) {
-        let (Some(mut split), Some(active)) = (self.panes.split, self.active) else {
+        let view = self.view_mode();
+        let tabs = &self.tabs;
+        self.panes
+            .parked
+            .retain(|split| split.tabs.iter().all(|tab| tabs.contains(tab)));
+        let Some(active) = self.active else {
             self.panes.split = None;
             return;
         };
-        let view = self.view_mode();
-        if split.tabs[split.side as usize] != active {
+        if let Some(mut split) = self.panes.split {
+            let open = split.tabs.iter().all(|tab| self.tabs.contains(tab));
+            if !open {
+                self.panes.split = None;
+                self.panes.views[0] = view;
+                return;
+            }
+            if split.tabs[split.side as usize] == active {
+                return;
+            }
             if split.tabs[0] == active {
                 split.side = Side::Left;
-            } else if split.tabs[1] == active {
-                split.side = Side::Right;
-            } else {
-                split.tabs[split.side as usize] = active;
+                self.panes.split = Some(split);
+                return;
             }
+            if split.tabs[1] == active {
+                split.side = Side::Right;
+                self.panes.split = Some(split);
+                return;
+            }
+            // Active moved to an unrelated tab: park this split cleanly.
+            self.panes.parked.push(split);
+            self.panes.split = None;
         }
-        let open = split.tabs.iter().all(|tab| self.tabs.contains(tab));
-        self.panes.split = open.then_some(split);
-        if !open {
-            self.panes.views[0] = view;
+        if let Some(pos) = self
+            .panes
+            .parked
+            .iter()
+            .position(|split| split.tabs.contains(&active))
+        {
+            let mut split = self.panes.parked.remove(pos);
+            split.side = if split.tabs[0] == active {
+                Side::Left
+            } else {
+                Side::Right
+            };
+            self.panes.split = Some(split);
         }
     }
 
@@ -306,6 +385,10 @@ impl State {
         if split.is_none_or(|s| s.side == Side::Right || s.tabs[1] != right) {
             self.panes.views[1] = view;
         }
+        self.panes
+            .parked
+            .retain(|s| !s.tabs.contains(&left) && !s.tabs.contains(&right));
+        self.place_together(left, right);
         self.panes.split = Some(Split {
             tabs: [left, right],
             side: Side::Right,
@@ -578,6 +661,7 @@ fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
     let (name, changed) = s
         .tab_of(side)
         .map_or_else(Default::default, |tab| s.tab_title(tab));
+    let name = ui::display_name(&name, s.ui.prefs.hide_md_extensions).to_owned();
     let ink = if s.side() == side {
         theme.ink
     } else {
@@ -719,7 +803,14 @@ fn editor(
         edit.focused = false;
         edit
     });
-    let field = text_input(unfocused.as_ref().unwrap_or(&note.edit), BODY)
+    let syntax_lang = (!formatted)
+        .then(|| {
+            note.engine()
+                .and_then(preview::typeset::Engine::syntax_lang)
+        })
+        .flatten();
+    let style = if syntax_lang.is_some() { MONO } else { BODY };
+    let field = text_input(unfocused.as_ref().unwrap_or(&note.edit), style)
         .key(pane.editor())
         .label(if pane.part == Part::Source {
             "Source"
@@ -775,10 +866,8 @@ fn editor(
     let mut field = if formatted {
         let view = Some((pane.index(), s.viewports.pane(pane.index())));
         preview.decorate_in(field, theme, view)
-    } else if let Some(spans) = note
-        .engine()
-        .and_then(preview::typeset::Engine::syntax_lang)
-        .and_then(|lang| preview::code::source_spans(lang, &note.edit.text, theme, kit))
+    } else if let Some(spans) =
+        syntax_lang.and_then(|lang| preview::code::source_spans(lang, &note.edit.text, theme, kit))
     {
         field.color_spans_shared(spans)
     } else {
@@ -825,6 +914,130 @@ fn mirrored_caret(s: &State, pane: Pane, index: usize, theme: &Colors) -> Option
 /// The key of the mirrored caret.
 const MIRROR: &str = "mirror-caret";
 
+/// The style of the editable page title above a note.
+const PAGE_TITLE: TextStyle = TextStyle::new(28.0, 700.0).family(SANS).lh(35.0);
+
+impl State {
+    /// Saves the inline editable title buffer as the note's filename, restoring it on invalid input.
+    pub fn commit_title(&mut self, index: usize, focus_body: bool, tx: &mut Tx) {
+        if index >= self.notes.len() {
+            return;
+        }
+        let raw = self.notes[index].title_edit.text.trim().to_owned();
+        if raw.is_empty() {
+            self.notes[index].sync_title_edit();
+            if focus_body {
+                self.focus_side(tx);
+            }
+            return;
+        }
+        let current = self.notes[index].title.clone();
+        let next_name = if ui::is_md(&current) && !ui::is_md(&raw) {
+            format!("{raw}{}", &current[current.len() - 3..])
+        } else {
+            raw
+        };
+        if next_name == current {
+            self.notes[index].sync_title_edit();
+            if focus_body {
+                self.focus_side(tx);
+            }
+            return;
+        }
+        let origin = match &self.notes[index].origin {
+            crate::session::Origin::File(path) => Some(path.clone()),
+            crate::session::Origin::Sample | crate::session::Origin::Draft => None,
+        };
+        let result = match origin {
+            Some(path) => {
+                if let Some(rel) = self
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| workspace::relative(&ws.root, &path))
+                {
+                    self.rename_entry(&rel, &next_name, tx)
+                        .map_err(|stopped| stopped.message)
+                } else {
+                    hibi_workspace::ops::validate_name(&next_name)
+                        .and_then(|()| {
+                            let target = path.parent().expect("note parent").join(&next_name);
+                            if target.exists() {
+                                return Err(std::io::Error::new(
+                                    std::io::ErrorKind::AlreadyExists,
+                                    "A file or folder exists at that location. Choose another name.",
+                                ));
+                            }
+                            std::fs::rename(&path, &target)?;
+                            Ok(target)
+                        })
+                        .map(|target| {
+                            let note = &mut self.notes[index];
+                            note.title = next_name.clone();
+                            note.origin = crate::session::Origin::File(target);
+                            note.sync_title_edit();
+                        })
+                        .map_err(|err| format!("Couldn’t rename {current}. {err}"))
+                }
+            }
+            None => hibi_workspace::ops::validate_name(&next_name)
+                .map(|()| {
+                    let note = &mut self.notes[index];
+                    note.title = next_name.clone();
+                    note.sync_title_edit();
+                })
+                .map_err(|err| format!("Couldn’t rename {current}. {err}")),
+        };
+        match result {
+            Ok(()) => {
+                self.notes[index].sync_title_edit();
+                if focus_body && !self.modal() {
+                    self.focus_side(tx);
+                }
+            }
+            Err(message) => {
+                self.error = Some(message);
+                self.notes[index].sync_title_edit();
+            }
+        }
+    }
+}
+
+/// Seamless, borderless single-line title buffer rendered above a note's body text.
+fn inline_title(s: &State, pane: Pane, index: usize, theme: &Colors) -> El {
+    let note = &s.notes[index];
+    text_input(&note.title_edit, PAGE_TITLE)
+        .key(pane.title_key())
+        .label("Page title")
+        .placeholder("Untitled", color(theme.muted))
+        .return_inserts_newline(false)
+        .w_full()
+        .px(s.ui.prefs.editor.padding as f32)
+        .mb(metrics::SPACE_3)
+        .color(color(theme.ink))
+        .caret_color(color(theme.caret))
+        .selection_color(color(theme.selection))
+        .on_edit(move |s: &mut State| &mut s.notes[index].title_edit)
+        .on_key_preview(move |s: &mut State, event, tx: &mut Tx| match event.key {
+            Key::Enter => {
+                s.commit_title(index, true, tx);
+                true
+            }
+            Key::Escape => {
+                s.notes[index].sync_title_edit();
+                s.focus_side(tx);
+                true
+            }
+            _ => false,
+        })
+        .on_focus_change(move |s: &mut State, focused, tx: &mut Tx| {
+            if focused {
+                s.activate(pane, tx);
+            } else {
+                s.commit_title(index, false, tx);
+            }
+        })
+}
+
 /// The scrolling column a note's content sits in. `linked` ones scroll with their neighbor.
 fn scroller(
     s: &State,
@@ -839,6 +1052,10 @@ fn scroller(
     let notice = (!linked || pane.part == Part::Source)
         .then(|| workspace::notice(s, index, theme, kit))
         .flatten();
+    let title = (s.ui.prefs.editor.inline_title
+        && (!linked || pane.part == Part::Source)
+        && s.notes[index].engine().is_none())
+    .then(|| inline_title(s, pane, index, theme));
     let place = &s.panes.places[pane.index()];
     col()
         .key(pane.scroller())
@@ -867,6 +1084,7 @@ fn scroller(
                         .px(s.ui.prefs.editor.padding as f32)
                         .child(notice)
                 }))
+                .children(title)
                 .child(content),
         )
 }

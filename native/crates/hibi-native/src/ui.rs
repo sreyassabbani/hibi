@@ -236,6 +236,21 @@ pub fn selected(item: El, name: &'static str, fill: Color, radius: f32) -> El {
         )
 }
 
+/// Whether `name` is a Markdown file ending in `.md` (ASCII case-insensitive).
+pub fn is_md(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    base.len() > 3 && base[base.len() - 3..].eq_ignore_ascii_case(".md")
+}
+
+/// The name shown in tabs and sidebars, stripping `.md` when `hide_md` is on.
+pub fn display_name(name: &str, hide_md: bool) -> &str {
+    if hide_md && is_md(name) {
+        &name[..name.len() - 3]
+    } else {
+        name
+    }
+}
+
 /// An icon button for bars and headers, with its label as the tooltip.
 pub fn tool(key: &str, label: &str, glyph: &'static Icon, on: bool, k: &Kit) -> El {
     let button = row()
