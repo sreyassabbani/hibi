@@ -325,3 +325,29 @@ fn unsaved_text_opens_at_launch_without_asking_when_chosen() {
     assert!(rt.state.notes[0].changed() && rt.state.notes[0].save_failed);
     assert_eq!(dir.read("notes/Alpha.md"), "# Alpha\n");
 }
+
+#[test]
+fn typing_on_after_an_outside_change_still_never_overwrites_it() {
+    let dir = Dir::new();
+    let mut rt = start(&dir, |s| s.ui.prefs.autosave.enabled = true);
+    open(&mut rt, &dir.path("notes/Alpha.md"));
+    type_text(&mut rt, "Mine. ");
+    std::fs::write(dir.path("notes/Alpha.md"), "Theirs.\n").unwrap();
+    // The save finds the file changed and keeps the buffer, then typing goes on.
+    rt.update(|s, tx| s.save_active(tx));
+    rt.update(|s, tx| {
+        assert!(s.notes[0].conflict.is_some() || s.notes[0].changed());
+        s.notes[0].edit.insert("More. ");
+        s.edited(0, tx);
+    });
+    keep(&mut rt);
+    drop(rt);
+
+    let mut rt = start(&dir, |s| s.ui.prefs.autosave.enabled = true);
+    click(&mut rt, "recovery-restore-0");
+    assert_eq!(rt.state.notes.last().unwrap().title, "Alpha (recovered).md");
+    type_text(&mut rt, "x");
+    rt.frame(60.0);
+    rt.frame(DT);
+    assert_eq!(dir.read("notes/Alpha.md"), "Theirs.\n");
+}

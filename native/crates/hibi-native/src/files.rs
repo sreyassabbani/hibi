@@ -105,6 +105,7 @@ impl State {
     fn moved(&mut self, root: &Path, from: &str, to: &str) {
         let (old, new) = (root.join(from), root.join(to));
         self.history.moved(old.clone(), new.clone());
+        self.recovery.touch();
         for note in &mut self.notes {
             let Origin::File(path) = &mut note.origin else {
                 continue;

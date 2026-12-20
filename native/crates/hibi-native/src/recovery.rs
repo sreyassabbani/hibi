@@ -336,6 +336,13 @@ impl Journal {
         }
     }
 
+    /// Something a copy records besides the text changed, as a note's path: write it again.
+    pub fn touch(&mut self) {
+        if self.folder.is_some() {
+            self.due = Some(0.0);
+        }
+    }
+
     /// Drops the copies of notes that are saved now.
     fn settle(&mut self, unsaved: impl Fn(usize) -> bool) {
         let settled: Vec<usize> = self
@@ -428,7 +435,8 @@ fn write_due(s: &mut State) {
         let key = {
             use std::hash::{DefaultHasher, Hash, Hasher};
             let mut key = DefaultHasher::new();
-            (text, &note.original, &path, &note.title).hash(&mut key);
+            let conflict = note.conflict.is_some();
+            (text, &note.original, &path, &note.title, conflict).hash(&mut key);
             key.finish()
         };
         if s.recovery.written.get(&i).is_some_and(|w| w.key == key) {
@@ -463,7 +471,10 @@ fn write_due(s: &mut State) {
         }
         s.recovery.too_large.remove(&i);
         let file = folder.join(format!("{}.{i}.recovery", s.recovery.run));
-        let (title, text, original) = (note.title.clone(), text.clone(), note.original.clone());
+        let (title, text) = (note.title.clone(), text.clone());
+        // Edits to a note whose file changed or went away began from another text than the
+        // file holds. No saved hash says so, so they come back as a separate note.
+        let original = note.conflict.is_none().then(|| note.original.clone());
         let target = file.clone();
         total += bytes;
         s.recovery.written.insert(i, Written { key, file, bytes });
@@ -474,7 +485,8 @@ fn write_due(s: &mut State) {
             move || {
                 let header = json!({
                     "format": FORMAT, "path": path.as_ref().and_then(|p| p.to_str()),
-                    "named": named, "name": title, "savedHash": hash(original.as_bytes()),
+                    "named": named, "name": title,
+                    "savedHash": original.map_or_else(String::new, |o| hash(o.as_bytes())),
                     "textHash": hash(text.as_bytes()), "time": now, "bytes": bytes,
                 });
                 let mut contents = header.to_string().into_bytes();
@@ -731,15 +743,9 @@ pub fn overlay(s: &State, theme: &Colors, window: (f32, f32), k: &Kit, overlays:
             muted,
         ));
         if !copy.preview.is_empty() {
-            item = item.child(
-                col()
-                    .w_full()
-                    .px(metrics::SPACE_3)
-                    .py(metrics::SPACE_2)
-                    .fill(color(theme.surface))
-                    .radius(metrics::RADIUS_CONTROL)
-                    .child(line(copy.preview.clone(), ink)),
-            );
+            // As a block quote: indented, fainter, its line breaks run together.
+            let quote = copy.preview.split_whitespace().collect::<Vec<_>>().join(" ");
+            item = item.child(col().w_full().pl(metrics::SPACE_4).child(line(quote, muted)));
         }
         item = item
             .child(line(copy.standing.description().into(), ink))
