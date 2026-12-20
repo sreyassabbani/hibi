@@ -14,6 +14,7 @@ mod runtime_tests;
 mod tables;
 #[cfg(test)]
 mod tests;
+pub mod typeset;
 
 use std::ops::Range;
 
@@ -29,6 +30,8 @@ pub use images::Images;
 pub const EM: f32 = hibi_theme::type_scale::EDITOR;
 /// The editor's line height as a multiple of the font size (`line-height: 1.75`).
 pub const LEADING: f32 = 1.75;
+/// The height of a line of body text.
+const LINE: f32 = EM * LEADING;
 /// Chromium's `Mark` and `MarkText` colors, which Electron uses for `==highlights==`.
 fn mark_bg() -> Color {
     Color::srgba_u8(255, 255, 0, 255)
@@ -77,9 +80,25 @@ pub struct Preview {
     widgets: Vec<Widget>,
 }
 
+/// An element in a space of its own below the line that holds byte `at`.
 struct Widget {
     at: usize,
     child: El,
+}
+
+impl Widget {
+    fn below(at: usize, child: El) -> Self {
+        Self { at, child }
+    }
+
+    /// Stands in for whole concealed lines. They leave one empty line behind, which the arrow
+    /// keys need to bring the source back, so the widget is pulled up to cover it.
+    fn over(at: usize, child: El) -> Self {
+        Self {
+            at,
+            child: col().w_full().child(child.mt(-LINE)),
+        }
+    }
 }
 
 /// The tree behind a flat, preorder node list.
@@ -248,6 +267,7 @@ impl Preview {
         };
         let mut cx = Ctx::new(&note.edit.text, &note.nodes, active, theme);
         let mut images = s.images.begin();
+        s.typeset.begin();
         let mut drawn_to = 0;
         for i in 0..cx.nodes.len() {
             // Nodes inside a widget are already part of it.
@@ -257,6 +277,8 @@ impl Preview {
             let drawn = match cx.kind(i) {
                 "Table" => cx.table(i, index),
                 "Image" => cx.image(i, s, index, &mut images),
+                "BlockMath" => cx.block_math(i, s, index),
+                "FencedCode" => cx.typst_block(i, s, index),
                 _ => false,
             };
             if drawn {
@@ -265,6 +287,7 @@ impl Preview {
                 cx.node(i);
             }
         }
+        cx.inline_math(s, index);
         cx.gaps();
         cx.out
     }
@@ -485,6 +508,43 @@ pub fn media(s: &mut State) {
     {
         s.notes[i].edit.set_caret(text.len());
     }
+}
+
+/// LaTeX and Typst inside a Markdown note, for the `preview-math` scene.
+pub fn math(s: &mut State) {
+    s.samples();
+    let source = r"# Waves
+
+Euler gave us $e^{i\pi} + 1 = 0$, and a *plane wave* is $\psi(x,t) = A e^{i(kx - \omega t)}$ for $k \in \mathbb{R}$.
+
+$$
+\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+$$
+
+- The mean is $\bar x = \frac{1}{n}\sum_{i=1}^n x_i$
+- A matrix $\begin{pmatrix} a & b \\ c & d \end{pmatrix}$ in a list
+
+```typst
+#set text(size: 12pt)
+$ sum_(k=1)^n k = (n(n+1))/2 $
+```
+
+The caret rests here.
+";
+    let note = &mut s.notes[0];
+    note.edit = rune::TextEdit::new(source);
+    note.edit.set_caret(source.len());
+    note.reparse(&s.parser);
+}
+
+pub fn typst_scene(s: &mut State) {
+    s.workspace_scene(false);
+    let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
+        return;
+    };
+    let source = "= A quieter desk\n\nKeep ideas *close* to where you find them.\n\n$ integral_0^1 x dif x = 1/2 $\n\n#table(columns: 2, [Plant], [Sow], [Basil], [April])\n";
+    let _ = std::fs::write(root.join("Desk.typ"), source);
+    let _ = s.open_file(&root.join("Desk.typ"));
 }
 
 pub fn showcase(s: &mut State) {

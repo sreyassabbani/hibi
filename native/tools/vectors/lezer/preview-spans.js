@@ -3,8 +3,17 @@
 import { TreeFragment } from '@lezer/common'
 import { GFM, parser } from '@lezer/markdown'
 import { obsidianSyntax } from '../../../../src/addons/markdown/formatted-syntax'
+import {
+  blockMathSyntax,
+  inlineMathSyntax,
+} from '../../../../src/addons/math/formatted-syntax'
 
-const markdown = parser.configure([GFM, obsidianSyntax])
+const markdown = parser.configure([
+  GFM,
+  obsidianSyntax,
+  inlineMathSyntax,
+  blockMathSyntax,
+])
 
 // The kinds arrive as indexes into this list, so a note's thousands of nodes cross into Rust as
 // numbers instead of strings.

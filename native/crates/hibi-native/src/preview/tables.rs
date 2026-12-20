@@ -79,10 +79,9 @@ impl Ctx<'_> {
             row_count += 1;
         }
         self.conceal(range.clone());
-        self.out.widgets.push(Widget {
-            at: range.end,
-            child: table.row_count(row_count),
-        });
+        self.out
+            .widgets
+            .push(Widget::over(range.end, table.row_count(row_count)));
         true
     }
 

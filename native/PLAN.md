@@ -43,6 +43,12 @@ link or a wikilink. GFM tables use accessible row and cell widgets. Clicking
 a cell reveals its table's Markdown with the caret at the cell. Local inline
 Markdown image links render as image widgets below their source line. VoiceOver
 reads both as Markdown source, because Rune presents a text field as text only.
+`$…$` and `$$` LaTeX is typeset by RaTeX, a Rust port of KaTeX, from Hibi's own
+math grammar, and ```` ```typst ```` fences by the Typst compiler. A paragraph
+with inline math is drawn whole, so the caret brings back its full source rather
+than one formula's. Normal view shows a `.typ` document's typeset pages and Source
+view edits it. Both run on one worker thread. Typst reads only workspace files and
+never downloads packages. `.tex` documents, which need Tectonic, aren't supported.
 HTML,
 footnotes and frontmatter show as source. What a Rune text input can't express,
 and so differs from Electron:
@@ -126,7 +132,13 @@ Sources: `spike/RESULTS.md` and the research reports (`~/workflow/hibi-perf/rese
 3. **Two parsers, each ported with its own fixtures.** Hibi uses Lezer for the formatted view's syntax and boundaries, and a customized Marked lexer for source semantics (outline, word count, references). Both are ported 1:1 to Rust, and their output is checked differentially against the TypeScript originals running in Node.
 4. **Storage:** Hibi's summarized piece-tree contract (UTF-16, normalized and UTF-8 offsets, CRLF seams, BOM, lone surrogates). Benchmark `crop` against Zed's standalone `gpui_sum_tree` as the index.
 5. **KaTeX and code highlighting:** one lazy `rquickjs` (QuickJS-ng) worker running Hibi's exact KaTeX and Lezer bundles. KaTeX output is drawn by a formula-specific native renderer (vertical lists, struts, rules, the KaTeX fonts), not a general CSS engine, and it's gated by a Chromium formula oracle at 0.5 px. Grammars load on demand. `katex-rs` and RaTeX get benchmarked later as JavaScript-free replacements behind the same oracle.
+   *Changed on 2026-12-19:* math uses RaTeX instead, which lays out with KaTeX's
+   fonts and metrics without a second JavaScript bundle or an HTML renderer. The
+   Chromium formula comparison above is still to be done.
 6. **Typst:** the exact compiler fork Hibi bundles today, with SVG export drawn natively. It runs in a separate helper process that can be killed. Size is watched: today's Typst addon alone is bigger than 30 MB.
+   *Changed on 2026-12-19:* for now Typst 0.15.1 runs inside the app on a worker
+   thread and draws pixels. A runaway document can hold up other drawings, but not
+   typing.
 7. **Binary size:** prune Rune's default features to what Hibi uses. The spike's 42 MB stripped binary includes media, PDF preview and spellcheck.
 
 ## Pixel parity: how "not a pixel changes" is enforced

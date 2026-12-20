@@ -275,10 +275,15 @@ impl Ctx<'_> {
         } else {
             self.conceal(range.clone());
         }
-        self.out.widgets.push(Widget {
-            at: range.end,
-            child: col().items_start().child(element),
-        });
+        let child = col().items_start().child(element);
+        let line = self.line_start(range.start)..self.line_end(range.end);
+        let alone = self.src[line].trim().len() == range.len();
+        let widget = if alone && !self.touched(&range) {
+            Widget::over(range.end, child)
+        } else {
+            Widget::below(range.end, child)
+        };
+        self.out.widgets.push(widget);
         true
     }
 }

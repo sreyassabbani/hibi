@@ -12,12 +12,12 @@ pub struct Entry {
     pub dir: bool,
 }
 
-/// The extensions Hibi opens as documents without addons: Markdown and plain text.
+/// The extensions Hibi opens as documents: Markdown, plain text and Typst.
 pub fn is_document_name(name: &str) -> bool {
     let Some((_, extension)) = name.rsplit_once('.') else {
         return false;
     };
-    ["md", "markdown", "txt"]
+    ["md", "markdown", "txt", "typ"]
         .iter()
         .any(|known| extension.eq_ignore_ascii_case(known))
 }

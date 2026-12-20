@@ -78,7 +78,28 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .decorate(editor, theme)
         .text_highlights(editor_find::highlights(s, index, kit));
 
-    let document = col()
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .children(editor_find::bar(s, index, kit))
+        .child(page(s, index, editor, theme, kit))
+}
+
+/// A Typst document's typeset pages. ⌘⇧] switches to its source.
+fn typst_document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El {
+    page(
+        s,
+        index,
+        preview::typeset::pages(s, index, theme),
+        theme,
+        kit,
+    )
+}
+
+/// The scrolling column a note's content sits in.
+fn page(s: &State, index: usize, content: El, theme: &Colors, kit: &rune_kit::Kit) -> El {
+    col()
         .key("document")
         .grow(1.0)
         .min_w(0.0)
@@ -95,14 +116,8 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
                 .px(s.ui.prefs.editor.padding as f32)
                 .py(metrics::SPACE_6)
                 .children(workspace::notice(s, index, theme, kit))
-                .child(editor),
-        );
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .children(editor_find::bar(s, index, kit))
-        .child(document)
+                .child(content),
+        )
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -121,6 +136,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         settings::screen(s, scheme, &kit, &mut overlays)
     } else {
         match s.active_note() {
+            Some(i) if s.notes[i].is_typst() && !s.source => typst_document(s, i, theme, &kit),
             Some(i) => document(s, i, theme, &kit),
             None => shell::welcome(s, theme, &kit),
         }
@@ -227,12 +243,13 @@ fn app(state: State) -> App<State> {
         on_key: Some(commands::on_key),
         setup: Some(|s, waker| {
             s.images.attach_waker(waker.clone());
+            s.typeset.attach_waker(waker.clone());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
             // Settings keeps the window frame in step; the workspace drains file changes and autosaves.
             let synced = settings::poll(s, now, tx);
-            let images = s.images.decoded();
+            let images = s.images.decoded() | s.typeset.receive();
             let workspace = s.poll(now, tx);
             sidebar::poll(s, now, tx) || workspace || synced || images
         }),
@@ -307,6 +324,8 @@ fn app(state: State) -> App<State> {
             }),
             ("preview", preview::showcase),
             ("preview-media", preview::media),
+            ("preview-math", preview::math),
+            ("typst", preview::typst_scene),
             ("editor-find", editor_find::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),

@@ -294,3 +294,84 @@ fn has_element(rt: &Runtime<State>, key: &str) -> bool {
         .iter()
         .any(|element| element.key.as_deref() == Some(key))
 }
+
+/// Waits for the worker to deliver `key`.
+fn arrives(rt: &mut Runtime<State>, key: &str) {
+    for _ in 0..400 {
+        rt.frame(DT);
+        if has_element(rt, key) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{key} never arrived");
+}
+
+#[test]
+fn formulas_are_drawn_and_a_click_or_the_arrow_keys_bring_back_their_source() {
+    let source =
+        "Top\n\nEnergy is $E = mc^2$ here.\n\n$$\n\\frac{1}{2}\n$$\n\nBad $\\frac{a$ one.\n\nEnd";
+    let mut rt = runtime(source);
+    let line = source.find("Energy").unwrap();
+    let block = source.find("$$").unwrap();
+    let (line_key, block_key) = (format!("math-line-{line}"), format!("math-{block}"));
+    arrives(&mut rt, &line_key);
+    arrives(&mut rt, &block_key);
+    let bad = source.find("Bad").unwrap();
+    assert!(
+        !has_element(&rt, &format!("math-line-{bad}")),
+        "stays as source"
+    );
+
+    rt.click(&line_key);
+    assert!(gone(&mut rt, &line_key));
+    let end = source.find(" here.").unwrap() + " here.".len();
+    assert_eq!(rt.state.notes[0].edit.focus, end);
+    rt.ime(rune::Ime::Commit("!".into()));
+    rt.frame(DT);
+    assert!(text(&rt).contains("$E = mc^2$ here.!"));
+    command(&mut rt, 'z', Mods::NONE);
+    assert_eq!(text(&rt), source);
+
+    // Up from the next line lands in the formula's block, not beyond it.
+    let after = source.find("Bad").unwrap();
+    rt.state.notes[0].edit.set_caret(after);
+    arrives(&mut rt, &block_key);
+    for _ in 0..3 {
+        rt.key(KeyEvent::from(Key::Up));
+        rt.frame(DT);
+        let at = rt.state.notes[0].edit.focus;
+        if (block..block + 16).contains(&at) {
+            assert!(gone(&mut rt, &block_key));
+            return;
+        }
+    }
+    panic!(
+        "the arrow keys skipped the block, to {}",
+        rt.state.notes[0].edit.focus
+    );
+}
+
+#[test]
+fn typst_fences_and_documents_are_typeset_and_errors_say_why() {
+    let source =
+        "```typst\n$ x^2 $\n```\n\n```typst\n#nope()\n```\n\n```rust\nlet x = 1;\n```\n\nEnd";
+    let mut rt = runtime(source);
+    arrives(&mut rt, "typst-0");
+    let bad = source.find("```typst\n#nope").unwrap();
+    arrives(&mut rt, &format!("typst-error-{bad}"));
+    assert!(!has_element(&rt, &format!("typst-{bad}")));
+
+    rt.update(|s: &mut State, _| {
+        s.notes[0].title = "Desk.typ".into();
+        s.notes[0].edit = TextEdit::new("= One\n#pagebreak()\n= Two");
+    });
+    arrives(&mut rt, "typst-page-1");
+    // While a broken edit can't compile, the last good pages stay up beside the reason.
+    rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("#nope()"));
+    arrives(&mut rt, "typst-error");
+    assert!(has_element(&rt, "typst-page-1"));
+    rt.click("source-toggle");
+    rt.frame(DT);
+    assert!(has_element(&rt, "note-editor"));
+}

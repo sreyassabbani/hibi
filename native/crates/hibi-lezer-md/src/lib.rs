@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn incremental_parses_match_full_ones() {
         let parser = Parser::new().unwrap();
-        let mut text = "# Títle 🌿\n\nA **bold** [[link|alias]] and ==mark==.\n\n- one\n  - two\n- [ ] task\n\n> quote\n> more\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```rs\nlet x = 1;\n```\n\n[ref]: /x\n\nEnd [ref].\n".repeat(4);
+        let mut text = "# Títle 🌿\n\nA **bold** [[link|alias]] and ==mark==.\n\n- one\n  - two\n- [ ] task\n\n> quote\n> more\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```rs\nlet x = 1;\n```\n\n[ref]: /x\n\nInline $x^2$ and $$y$$.\n\n$$\n\\frac12\n$$\n\nEnd [ref].\n".repeat(4);
         let pieces = [
             "a",
             "\n",
@@ -185,6 +185,9 @@ mod tests {
             "🌿",
             "    ",
             "---\n",
+            "$",
+            "$$",
+            "$$\nx\n$$\n",
             "[ref]: /y\n",
             "<!-- ",
             "-->",

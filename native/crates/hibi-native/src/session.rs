@@ -76,6 +76,11 @@ impl Note {
         });
     }
 
+    /// Whether this is a Typst document, which is typeset as pages rather than styled in place.
+    pub fn is_typst(&self) -> bool {
+        self.title.to_ascii_lowercase().ends_with(".typ")
+    }
+
     pub fn changed(&self) -> bool {
         self.edit.text != self.original
     }
@@ -108,6 +113,7 @@ impl Tab {
 pub struct State {
     pub parser: Parser,
     pub images: crate::preview::Images,
+    pub typeset: crate::preview::typeset::Typesetter,
     // Append only. Sidebar order and editor identities are independent of tab order.
     pub notes: Vec<Note>,
     pub tabs: Vec<Tab>,
@@ -144,6 +150,7 @@ impl State {
         let mut s = Self {
             parser: Parser::new()?,
             images: crate::preview::Images::default(),
+            typeset: Default::default(),
             notes: Vec::new(),
             tabs: Vec::new(),
             active: None,

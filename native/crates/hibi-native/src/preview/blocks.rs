@@ -2,14 +2,13 @@
 
 use rune::{Color, LineFill, Span};
 
-use super::{Action, Ctx, EM, Gap, Hit, LEADING, heading_level, heading_size};
+use super::{Action, Ctx, EM, Gap, Hit, LEADING, LINE, heading_level, heading_size};
 use crate::color;
 
 /// The empty space a blockquote's 20px padding and 1px bar take before its text.
 const QUOTE_INDENT: &str = "\u{2003}\u{2004}";
 const ALERT_INDENT: &str = "\u{2003}";
 /// The height of one editor line.
-const LINE: f32 = EM * LEADING;
 /// Lines that hold a code block's padding are `--space-4` outside its text.
 pub const CODE_PADDING: f32 = 16.0;
 
@@ -197,6 +196,7 @@ fn is_block(kind: &str) -> bool {
                 | "CommentBlock"
                 | "ProcessingInstructionBlock"
                 | "LinkReference"
+                | "BlockMath"
         )
 }
 

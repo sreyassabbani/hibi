@@ -159,7 +159,7 @@ fn check_target(from: &Path, to: &Path) -> io::Result<()> {
         return refuse("A folder cannot be placed inside itself. Choose another location.");
     }
     if !folder && !is_document_name(&to.to_string_lossy()) {
-        return refuse("Use a supported file extension: .md, .markdown or .txt.");
+        return refuse("Use a supported file extension: .md, .markdown, .txt or .typ.");
     }
     Ok(())
 }

@@ -1,0 +1,499 @@
+//! LaTeX math and Typst in the preview. One worker thread typesets, so typing never waits for it;
+//! until a drawing arrives the note shows its source.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use hibi_theme::{Rgba8, metrics, type_scale};
+use hibi_typeset::{Drawing, Project, Rgb, Style};
+use rune::{El, Family, InlineImage, Pixels, TextStyle, Tx, Waker, col, el, row, text};
+
+use super::{Ctx, EM, Widget, heading_level, reveal_source};
+use crate::session::{Origin, State};
+use crate::{BODY, color};
+
+/// Drawings kept beyond those on screen, so scrolling and undo don't typeset again.
+const KEPT: usize = 400;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Job {
+    Math {
+        latex: String,
+        style: Style,
+        /// Tenths of a point.
+        size: u32,
+        ink: Rgb,
+    },
+    Typst {
+        source: String,
+        block: bool,
+        project: Project,
+    },
+}
+
+impl Job {
+    fn run(&self) -> Result<Vec<Drawing>, String> {
+        match self {
+            Self::Math {
+                latex,
+                style,
+                size,
+                ink,
+            } => hibi_typeset::formula(latex, *style, *size as f32 / 10.0, *ink).map(|d| vec![d]),
+            Self::Typst {
+                source,
+                block,
+                project,
+            } => hibi_typeset::typst(source, *block, project),
+        }
+    }
+
+    /// Whether `newer` is a later version of the same Typst document, which makes this one moot.
+    fn superseded_by(&self, newer: &Self) -> bool {
+        matches!(
+            (self, newer),
+            (
+                Self::Typst { block: false, project: a, .. },
+                Self::Typst { block: false, project: b, .. },
+            ) if a == b
+        )
+    }
+}
+
+/// A drawing ready for the screen. Sizes are in points.
+#[derive(Clone)]
+pub struct Sheet {
+    pub pixels: Pixels,
+    pub width: f32,
+    pub ascent: f32,
+    pub descent: f32,
+}
+
+impl Sheet {
+    pub fn height(&self) -> f32 {
+        self.ascent + self.descent
+    }
+}
+
+#[derive(Clone)]
+pub enum Status {
+    Pending,
+    Ready(Rc<[Sheet]>),
+    Failed(Rc<str>),
+}
+
+type Output = Option<Result<Vec<Drawing>, String>>;
+
+struct Worker {
+    jobs: Sender<Job>,
+    results: Receiver<(Job, Output)>,
+}
+
+#[derive(Default)]
+pub struct Typesetter {
+    worker: Option<Worker>,
+    entries: RefCell<HashMap<Job, (Status, u64)>>,
+    /// Counts the previews built, to tell which drawings are still in use.
+    turn: std::cell::Cell<u64>,
+    /// The last pages of the Typst document on screen, shown while the next version compiles.
+    pages: RefCell<Option<(Project, Rc<[Sheet]>)>>,
+}
+
+impl Typesetter {
+    pub fn attach_waker(&mut self, wake: Waker) {
+        let (jobs, queue) = mpsc::channel::<Job>();
+        let (send, results) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(first) = queue.recv() {
+                let batch: Vec<Job> = std::iter::once(first).chain(queue.try_iter()).collect();
+                for (i, job) in batch.iter().enumerate() {
+                    let moot = batch[i + 1..].iter().any(|newer| job.superseded_by(newer));
+                    let output = (!moot).then(|| job.run());
+                    if send.send((job.clone(), output)).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+            }
+        });
+        self.worker = Some(Worker { jobs, results });
+    }
+
+    /// Takes in finished drawings. Returns whether any arrived.
+    pub fn receive(&mut self) -> bool {
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        let entries = self.entries.get_mut();
+        let mut arrived = false;
+        for (job, output) in worker.results.try_iter() {
+            arrived = true;
+            let status = match output {
+                None => {
+                    entries.remove(&job);
+                    continue;
+                }
+                Some(Err(err)) => Status::Failed(err.into()),
+                Some(Ok(drawings)) => Status::Ready(
+                    drawings
+                        .into_iter()
+                        .map(|d| Sheet {
+                            pixels: Pixels::from_rgba(d.pixels[0], d.pixels[1], d.rgba),
+                            width: d.width,
+                            ascent: d.ascent,
+                            descent: d.descent,
+                        })
+                        .collect(),
+                ),
+            };
+            entries.insert(job, (status, self.turn.get()));
+        }
+        arrived
+    }
+
+    /// Starts a new preview, letting go of drawings that no recent one used.
+    pub(super) fn begin(&self) {
+        let turn = self.turn.get() + 1;
+        self.turn.set(turn);
+        let mut entries = self.entries.borrow_mut();
+        if entries.len() > KEPT {
+            let mut used: Vec<u64> = entries.values().map(|(_, used)| *used).collect();
+            used.sort_unstable();
+            let oldest = used[entries.len() - KEPT].min(turn - 1);
+            entries.retain(|_, (_, used)| *used >= oldest);
+        }
+    }
+
+    pub fn get(&self, job: Job) -> Status {
+        let mut entries = self.entries.borrow_mut();
+        if let Some((status, used)) = entries.get_mut(&job) {
+            *used = self.turn.get();
+            return status.clone();
+        }
+        let Some(worker) = &self.worker else {
+            return Status::Pending;
+        };
+        if worker.jobs.send(job.clone()).is_ok() {
+            entries.insert(job, (Status::Pending, self.turn.get()));
+        }
+        Status::Pending
+    }
+}
+
+fn rgb(c: Rgba8) -> Rgb {
+    [c.r, c.g, c.b]
+}
+
+/// Where a note's Typst may read files from: its workspace, or its folder outside one.
+fn project(s: &State, index: usize) -> Project {
+    let Origin::File(path) = &s.notes[index].origin else {
+        return Project::default();
+    };
+    let workspace = s.workspace.as_ref().map(|ws| ws.root.as_path());
+    let root = workspace
+        .filter(|root| path.starts_with(root))
+        .or(path.parent());
+    Project {
+        root: root.map(Path::to_owned),
+        entry: root
+            .and_then(|root| path.strip_prefix(root).ok())
+            .map_or_else(String::new, |rel| rel.to_string_lossy().into_owned()),
+    }
+}
+
+fn picture(sheet: &Sheet, label: &str) -> El {
+    el().pixels(&sheet.pixels)
+        .w(sheet.width)
+        .max_w_full()
+        .aspect_ratio(sheet.width / sheet.height())
+        .role("img")
+        .label(label.to_owned())
+}
+
+fn problem(message: &str, ctx: &Ctx<'_>) -> El {
+    text(message.to_owned())
+        .font(
+            TextStyle::new(type_scale::SM, 400.0)
+                .family(Family::Named(type_scale::FONT_MONO))
+                .lh(18.0),
+        )
+        .color(color(ctx.theme.status_danger))
+        .wrap()
+}
+
+/// What one line of a note with inline math shows: text with formulas standing in it.
+struct Formula {
+    range: Range<usize>,
+    sheet: Sheet,
+}
+
+impl Ctx<'_> {
+    fn math_job(&self, latex: &str, style: Style, size: f32) -> Job {
+        Job::Math {
+            latex: latex.trim().to_owned(),
+            style,
+            size: (size * 10.0).round() as u32,
+            ink: rgb(self.theme.ink),
+        }
+    }
+
+    /// A `$$` block, centered on its own line as KaTeX's display math is.
+    pub(super) fn block_math(&mut self, i: usize, s: &State, index: usize) -> bool {
+        let range = self.range(i);
+        let latex: String = self.kids[i]
+            .iter()
+            .filter(|&&k| self.kind(k) == "MathText")
+            .map(|&k| self.text(k))
+            .collect();
+        if latex.trim().is_empty() {
+            return false;
+        }
+        let status = s.typeset.get(self.math_job(&latex, Style::Display, EM));
+        let at = self.kids[i]
+            .iter()
+            .find(|&&k| self.kind(k) == "MathText")
+            .map_or(range.start, |&k| self.range(k).start);
+        match status {
+            Status::Ready(sheets) if !self.touched(&range) => {
+                let drawn = row()
+                    .key(format!("math-{}", range.start))
+                    .w_full()
+                    .py(metrics::SPACE_2)
+                    .justify_center()
+                    .scroll_x()
+                    .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
+                    .children(sheets.iter().map(|sheet| {
+                        // A wide formula scrolls instead of shrinking.
+                        picture(sheet, &latex).max_w(f32::MAX).shrink_by(0.0)
+                    }));
+                self.conceal(range.clone());
+                self.out.widgets.push(Widget::over(range.end, drawn));
+                true
+            }
+            Status::Failed(err) => {
+                let note = problem(&err, self).key(format!("math-error-{}", range.start));
+                self.out.widgets.push(Widget::below(range.end, note));
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// A ```` ```typst ```` fence, drawn on white as in Electron.
+    pub(super) fn typst_block(&mut self, i: usize, s: &State, index: usize) -> bool {
+        let range = self.range(i);
+        let typst = self.child(i, "CodeInfo").is_some_and(|info| {
+            let info = self.text(info).split_whitespace().next();
+            info.is_some_and(|lang| lang.eq_ignore_ascii_case("typst") || lang == "typ")
+        });
+        let closed = self.kids[i]
+            .iter()
+            .filter(|&&k| self.kind(k) == "CodeMark")
+            .count()
+            == 2;
+        if !typst || !closed {
+            return false;
+        }
+        let source: String = self.kids[i]
+            .iter()
+            .filter(|&&k| self.kind(k) == "CodeText")
+            .map(|&k| self.text(k))
+            .collect();
+        let at = self
+            .child(i, "CodeText")
+            .map_or(range.start, |k| self.range(k).start);
+        let status = s.typeset.get(Job::Typst {
+            source: source.clone(),
+            block: true,
+            project: project(s, index),
+        });
+        match status {
+            Status::Ready(sheets) if !self.touched(&range) && !sheets.is_empty() => {
+                let drawn = col()
+                    .key(format!("typst-{}", range.start))
+                    .w_full()
+                    .items_center()
+                    .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
+                    .children(sheets.iter().map(|sheet| {
+                        picture(sheet, &source)
+                            .fill(rune::Color::WHITE)
+                            .radius(metrics::RADIUS_CONTROL)
+                    }));
+                self.conceal(range.clone());
+                self.out.widgets.push(Widget::over(range.end, drawn));
+                true
+            }
+            Status::Failed(err) => {
+                let note = problem(&err, self).key(format!("typst-error-{}", range.start));
+                self.out.widgets.push(Widget::below(range.end, note));
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Draws paragraphs and headings that hold `$…$` with the formulas in place. A text field
+    /// can't hold pictures, so such a block becomes static text with the decorations the field
+    /// would have had, until a click or the caret brings back its source.
+    pub(super) fn inline_math(&mut self, s: &State, index: usize) {
+        let blocks: Vec<usize> = (0..self.nodes.len())
+            .filter(|&i| {
+                matches!(self.kind(i), "Paragraph" | "Task")
+                    || heading_level(self.kind(i)).is_some()
+            })
+            .collect();
+        for block in blocks {
+            let end = self.range(block).end;
+            let math: Vec<usize> = (block + 1..self.nodes.len())
+                .take_while(|&k| self.nodes[k].from < end)
+                .filter(|&k| matches!(self.kind(k), "InlineMath" | "InlineMathLines"))
+                .collect();
+            if math.is_empty() {
+                continue;
+            }
+            let size = self.size(block);
+            let lines = self.line_start(self.range(block).start)..self.line_end(end);
+            let mut formulas = Vec::new();
+            for k in math {
+                let range = self.range(k);
+                let raw = self.text(k);
+                let (latex, style) = match raw.strip_prefix("$$").and_then(|r| r.strip_suffix("$$"))
+                {
+                    Some(latex) => (latex, Style::Display),
+                    None => (&raw[1..raw.len() - 1], Style::Inline),
+                };
+                match s.typeset.get(self.math_job(latex, style, size)) {
+                    Status::Ready(sheets) => formulas.push(Formula {
+                        range,
+                        sheet: sheets[0].clone(),
+                    }),
+                    Status::Failed(_) => self.out.styles.push(
+                        rune::Span::new(range.start, range.end)
+                            .color(color(self.theme.status_danger)),
+                    ),
+                    Status::Pending => {}
+                }
+            }
+            // A formula across source lines can't stand in a line of text.
+            formulas.retain(|f| !self.src[f.range.clone()].contains('\n'));
+            if formulas.is_empty() || self.touched(&lines) {
+                continue;
+            }
+            self.set_line(lines, formulas, index);
+        }
+    }
+
+    fn set_line(&mut self, lines: Range<usize>, formulas: Vec<Formula>, index: usize) {
+        let inside = |r: &Range<usize>| lines.start <= r.start && r.end <= lines.end;
+        let local = |r: &Range<usize>| r.start - lines.start..r.end - lines.start;
+        let out = &self.out;
+        let concealed: Vec<_> = out
+            .concealed
+            .iter()
+            .filter(|r| inside(r))
+            .map(local)
+            .collect();
+        let replaced: Vec<_> = out
+            .replacements
+            .iter()
+            .filter(|(r, _)| inside(r))
+            .map(|(r, with)| (local(r), with.clone()))
+            .collect();
+        let styles: Vec<_> = out
+            .styles
+            .iter()
+            .filter(|span| inside(&(span.start as usize..span.end as usize)))
+            .map(|span| {
+                let mut span = span.clone();
+                span.start -= lines.start as u32;
+                span.end -= lines.start as u32;
+                span
+            })
+            .collect();
+        let strikes: Vec<_> = out
+            .strikes
+            .iter()
+            .filter(|(a, b, _)| inside(&(*a..*b)))
+            .map(|(a, b, ink)| (a - lines.start, b - lines.start, *ink))
+            .collect();
+        let key = format!("math-line-{}", lines.start);
+        let mut shown = text(self.src[lines.clone()].to_owned())
+            .key(key.clone())
+            .font(BODY)
+            .color(color(self.theme.ink))
+            .w_full()
+            .wrap()
+            .conceal(concealed)
+            .replace_ranges(replaced)
+            .spans(styles)
+            .strikes(strikes);
+        for Formula { range, sheet } in formulas {
+            let image = InlineImage::new(sheet.pixels, sheet.width, sheet.ascent, sheet.descent);
+            shown = shown.inline_image(local(&range), image);
+        }
+        let at = lines.start;
+        let shown = shown.on_press(move |s: &mut State, tx: &mut Tx| {
+            let end = s.notes[index].edit.text[at..].find('\n');
+            let end = end.map_or(s.notes[index].edit.text.len(), |n| at + n);
+            reveal_source(s, index, end, tx);
+        });
+        self.conceal(lines.clone());
+        self.out.widgets.push(Widget::over(lines.end, shown));
+    }
+}
+
+/// A `.typ` file's pages, in place of the editor. Source view edits it.
+pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
+    let project = project(s, index);
+    s.typeset.begin();
+    let status = s.typeset.get(Job::Typst {
+        source: s.notes[index].edit.text.clone(),
+        block: false,
+        project: project.clone(),
+    });
+    let mut last = s.typeset.pages.borrow_mut();
+    if let Status::Ready(sheets) = &status {
+        *last = Some((project.clone(), sheets.clone()));
+    }
+    let sheets = last.as_ref().filter(|(of, _)| *of == project);
+    let mut view = col().key("typst-pages").w_full().gap(metrics::SPACE_4);
+    if let Status::Failed(err) = &status {
+        view = view.child(
+            col()
+                .key("typst-error")
+                .role("alert")
+                .w_full()
+                .padding(metrics::SPACE_3)
+                .radius(metrics::RADIUS_CONTROL)
+                .fill(color(theme.surface))
+                .border(1.0, color(theme.status_danger))
+                .child(
+                    text(err.to_string())
+                        .font(BODY)
+                        .color(color(theme.ink))
+                        .wrap(),
+                ),
+        );
+    }
+    for (i, sheet) in sheets
+        .iter()
+        .flat_map(|(_, sheets)| sheets.iter().enumerate())
+    {
+        view = view.child(
+            el().key(format!("typst-page-{i}"))
+                .pixels(&sheet.pixels)
+                .w_full()
+                .aspect_ratio(sheet.width / sheet.height())
+                .fill(rune::Color::WHITE)
+                .radius(metrics::RADIUS_CONTROL)
+                .border(1.0, color(theme.border))
+                .role("img")
+                .label(format!("Page {}", i + 1)),
+        );
+    }
+    view
+}
