@@ -598,6 +598,7 @@ impl Ctx<'_> {
             "ListMark" => self.list_mark(i),
             "TaskMarker" => self.task(i),
             "Blockquote" => self.blockquote(i),
+            "BlockMath" => self.block_math_source(i),
             "FencedCode" | "CodeBlock" => self.code_block(i),
             "HorizontalRule" => self.rule(i),
             "Hashtag" => {

@@ -66,6 +66,22 @@ pub fn source_spans(lang: &str, src: &str, theme: &Colors, kit: &Kit) -> Option<
 }
 
 impl Ctx<'_> {
+    pub(super) fn highlight_code(&mut self, lang: &str, body: Range<usize>) {
+        // Token colors move nothing, so only the window pays to find them.
+        if !self.out.window.touches(body.clone()) {
+            return;
+        }
+        let highlights = Highlighter::builtin().highlight(Some(lang), &self.src[body.clone()]);
+        for (range, paint) in highlights.iter() {
+            let Paint::Kind(kind) = paint else { continue };
+            if let Some(rgba) = token(self.theme, *kind) {
+                self.style(
+                    Span::new(body.start + range.start, body.start + range.end).color(color(rgba)),
+                );
+            }
+        }
+    }
+
     fn shape(&self, i: usize) -> Shape {
         let range = self.range(i);
         if self.kind(i) == "CodeBlock" {
@@ -135,19 +151,9 @@ impl Ctx<'_> {
             .child(i, "CodeInfo")
             .map(|info| self.text(info).split_whitespace().next().unwrap_or(""))
             .filter(|lang| !lang.is_empty());
-        // Token colors move nothing, so only the window pays to find them.
-        if let Some(lang) = lang.filter(|_| self.out.window.touches(body.clone())) {
+        if let Some(lang) = lang {
             let lang = lang.trim_matches(|c| c == '{' || c == '}').to_lowercase();
-            let highlights = Highlighter::builtin().highlight(Some(&lang), &self.src[body.clone()]);
-            for (range, paint) in highlights.iter() {
-                let Paint::Kind(kind) = paint else { continue };
-                if let Some(rgba) = token(self.theme, *kind) {
-                    self.style(
-                        Span::new(body.start + range.start, body.start + range.end)
-                            .color(color(rgba)),
-                    );
-                }
-            }
+            self.highlight_code(&lang, body.clone());
         }
         // The surface includes any visible fence, so revealing syntax keeps the same inset.
         let start = if revealed {

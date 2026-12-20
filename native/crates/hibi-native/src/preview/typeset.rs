@@ -15,7 +15,8 @@ use hibi_typeset::{Drawing, Project, Rgb, Style};
 use hibi_workspace::tools::{self, Tool};
 use rune::image::PdfPreview;
 use rune::{
-    El, Family, InlineImage, Pixels, TextEdit, TextStyle, Tx, Waker, col, el, row, text, text_input,
+    El, Family, InlineImage, Pixels, Span, TextEdit, TextStyle, Tx, Waker, col, el, row, text,
+    text_input,
 };
 
 use super::{Ctx, EM, Preview, Widget, heading_level, reveal_source};
@@ -676,6 +677,28 @@ struct Formula {
 }
 
 impl Ctx<'_> {
+    fn latex_source(&mut self, range: Range<usize>) {
+        self.style(Span::new(range.start, range.end).mono());
+        self.highlight_code("latex", range);
+    }
+
+    pub(super) fn block_math_source(&mut self, i: usize) {
+        for &child in &self.kids[i] {
+            let range = self.range(child);
+            match self.kind(child) {
+                "MathText" => self.latex_source(range),
+                "MathMark" => {
+                    self.style(
+                        Span::new(range.start, range.end)
+                            .mono()
+                            .color(color(self.theme.muted)),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn math_job(&self, latex: &str, style: Style, size: f32) -> Job {
         Job::Math {
             latex: latex.trim().to_owned(),
@@ -821,6 +844,7 @@ impl Ctx<'_> {
             }
             let size = self.size(block);
             let lines = self.line_start(self.range(block).start)..self.line_end(end);
+            let revealed = self.touched(&lines);
             let mut formulas = Vec::new();
             for k in math {
                 let range = self.range(k);
@@ -831,20 +855,24 @@ impl Ctx<'_> {
                     None => (&raw[1..raw.len() - 1], Style::Inline),
                 };
                 match s.typeset.get(self.math_job(latex, style, size)) {
-                    Status::Ready(sheets) => formulas.push(Formula {
-                        range,
-                        sheet: sheets[0].clone(),
-                    }),
-                    Status::Failed(_) => self.out.styles.push(
-                        rune::Span::new(range.start, range.end)
-                            .color(color(self.theme.status_danger)),
-                    ),
-                    Status::Pending | Status::Markup(_) => {}
+                    Status::Ready(sheets) if !revealed && !raw.contains('\n') => {
+                        formulas.push(Formula {
+                            range,
+                            sheet: sheets[0].clone(),
+                        })
+                    }
+                    Status::Failed(_) => {
+                        let mark = if style == Style::Display { 2 } else { 1 };
+                        let start = range.start;
+                        self.latex_source(range);
+                        self.style(
+                            Span::new(start, start + mark).color(color(self.theme.status_danger)),
+                        );
+                    }
+                    _ => self.latex_source(range),
                 }
             }
-            // A formula across source lines can't stand in a line of text.
-            formulas.retain(|f| !self.src[f.range.clone()].contains('\n'));
-            if formulas.is_empty() || self.touched(&lines) {
+            if formulas.is_empty() {
                 continue;
             }
             self.set_line(lines, formulas, index);
