@@ -6,6 +6,7 @@ mod control_tab;
 mod editing;
 mod editor_find;
 mod files;
+mod formatting;
 mod icons;
 mod links;
 mod menus;
@@ -21,6 +22,7 @@ mod settings;
 mod settings_tests;
 mod shell;
 mod sidebar;
+mod slash;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -99,6 +101,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .h_full()
+                        .children(formatting::toolbar(s, cx, theme, &kit))
                         .child(body)
                         .children(shell::footer(s, theme)),
                 ),
@@ -107,6 +110,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
     } else {
+        slash::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
     }

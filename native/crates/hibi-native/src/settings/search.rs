@@ -71,6 +71,18 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-formatting-toolbar",
+            "Formatting toolbar",
+            "markdown bold heading lists",
+        ),
+        entry(
+            Section::Editor,
+            "setting-slash-commands",
+            "Slash commands",
+            "markdown insert suggestions blocks",
+        ),
+        entry(
+            Section::Editor,
             "setting-indent-unit",
             "Indent with",
             "tabs spaces indentation writing",

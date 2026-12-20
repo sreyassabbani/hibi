@@ -2,16 +2,17 @@
 //! their actions ask for. Labels and order follow Electron's `workspace-menu.ts` and the tab menu
 //! in `DocumentTabs.tsx`.
 
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 
 use hibi_theme::metrics;
 use rune::{El, PointerPress, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, TextInput, context_menu};
 
-use crate::UI;
 use crate::session::{Origin, State, Tab};
+use crate::{UI, editing, formatting};
 
 const DESTINATION: &str = "destination-path";
+const LINK_ADDRESS: &str = "link-address";
 
 /// What a menu was opened on.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +23,7 @@ pub enum Target {
     Root,
     Tab(Tab),
     Block(crate::block_drag::Block),
+    Formatting(usize),
     /// A session note, by index.
     Note(usize),
     /// A folder in the list of known workspaces.
@@ -29,7 +31,8 @@ pub enum Target {
 }
 
 /// A question an action asks before it runs.
-pub enum Prompt {
+enum Prompt {
+    Link(Box<LinkPrompt>),
     Place {
         path: String,
         copy: bool,
@@ -39,6 +42,16 @@ pub enum Prompt {
     Trash {
         path: String,
     },
+}
+
+struct LinkPrompt {
+    index: usize,
+    model: u64,
+    revision: u64,
+    selection: Range<usize>,
+    image: bool,
+    label: TextEdit,
+    address: TextEdit,
 }
 
 #[derive(Default)]
@@ -55,6 +68,26 @@ impl Menus {
 
 pub fn open(s: &mut State, target: Target, at: PointerPress) {
     s.menus.menu = Some((target, at));
+}
+
+pub fn format_link(s: &mut State, image: bool, tx: &mut Tx) {
+    let Some(index) = s.active_note() else { return };
+    let edit = &s.notes[index].edit;
+    let selection = editing::selection(edit);
+    let label = edit.text[selection.clone()]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    s.menus.prompt = Some(Prompt::Link(Box::new(LinkPrompt {
+        index,
+        model: edit.model_id(),
+        revision: edit.content_revision(),
+        selection,
+        image,
+        label: TextEdit::new(&label),
+        address: TextEdit::new(""),
+    })));
+    tx.focus_when_shown(LINK_ADDRESS, false);
 }
 
 fn ask_place(s: &mut State, path: String, copy: bool, tx: &mut Tx) {
@@ -277,6 +310,21 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
                 ],
             )
         }
+        Target::Formatting(count) => (
+            "Formatting actions".into(),
+            formatting::ACTIONS[*count..]
+                .iter()
+                .map(|action| {
+                    let available = s
+                        .active_note()
+                        .is_some_and(|index| action.format.enabled(&s.notes[index]));
+                    item(action.id, action.label, move |s, tx| {
+                        formatting::run(s, action.format, tx)
+                    })
+                    .disabled(!available)
+                })
+                .collect(),
+        ),
         Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
         Target::Note(index) => ("Note actions".into(), note_items(s, *index)),
         Target::Workspace(path) => {
@@ -335,6 +383,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         menu.build_overlay(k, overlays);
     }
     match &s.menus.prompt {
+        Some(Prompt::Link(prompt)) => link_dialog(prompt, k, overlays),
         Some(Prompt::Place {
             path,
             copy,
@@ -385,6 +434,90 @@ fn place(s: &mut State, tx: &mut Tx) {
             }
         }
     }
+}
+
+fn insert_link(s: &mut State, tx: &mut Tx) {
+    let Some(Prompt::Link(prompt)) = &s.menus.prompt else {
+        return;
+    };
+    let address = prompt.address.text.trim();
+    if address.is_empty() {
+        return;
+    }
+    let index = prompt.index;
+    let edit = &s.notes[index].edit;
+    if s.active_note() != Some(index)
+        || edit.model_id() != prompt.model
+        || edit.content_revision() != prompt.revision
+    {
+        dismiss(s, tx);
+        s.error = Some("The note changed while the dialog was open.".into());
+        return;
+    }
+    let label = prompt.label.text.trim();
+    let label = if label.is_empty() && !prompt.image {
+        address
+    } else {
+        label
+    };
+    let text = formatting::link_text(label, address, prompt.image);
+    let cursor = text.len();
+    let change = formatting::Change {
+        range: prompt.selection.clone(),
+        text,
+        selection: cursor..cursor,
+    };
+    s.menus.prompt = None;
+    formatting::write(&mut s.notes[index], change);
+    formatting::finish(s, index, tx);
+}
+
+fn link_dialog(prompt: &LinkPrompt, k: &Kit, overlays: &mut Vec<El>) {
+    let input = |edit: &TextEdit, label: &str, address| {
+        TextInput::new(edit)
+            .label(label)
+            .placeholder(label)
+            .width(None)
+            .on_edit(move |s: &mut State| {
+                let Some(Prompt::Link(prompt)) = &mut s.menus.prompt else {
+                    unreachable!("the link field outlived its prompt");
+                };
+                if address {
+                    &mut prompt.address
+                } else {
+                    &mut prompt.label
+                }
+            })
+            .on_submit(insert_link)
+            .build(k)
+    };
+    let (title, label, address) = if prompt.image {
+        ("Insert image", "Alt text", "Image path or URL")
+    } else {
+        ("Insert link", "Link text", "URL or relative path")
+    };
+    let confirm = Button::new("Insert")
+        .variant(ButtonVariant::Contrast)
+        .disabled(prompt.address.text.trim().is_empty())
+        .on_press(insert_link)
+        .build(k)
+        .key("prompt-confirm");
+    Dialog::new("prompt", title)
+        .open(true)
+        .width(420.0)
+        .fit()
+        .close_button(false)
+        .on_close_tx(dismiss)
+        .child(
+            col()
+                .w_full()
+                .px(metrics::SPACE_4)
+                .gap(metrics::SPACE_2)
+                .child(input(&prompt.label, label, false).key("link-label"))
+                .child(input(&prompt.address, address, true).key(LINK_ADDRESS)),
+        )
+        .child(footer(confirm, k))
+        .build(k, overlays);
 }
 
 fn place_dialog(

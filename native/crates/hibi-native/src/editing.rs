@@ -9,10 +9,10 @@ use crate::session::{Note, State};
 
 /// What a line starts with before its own text.
 #[derive(Debug, PartialEq)]
-struct Prefix {
+pub struct Prefix {
     indent: Range<usize>,
     /// `- `, `1. `, `- [x] ` or `> `, with its trailing space.
-    marker: Range<usize>,
+    pub marker: Range<usize>,
     /// How far a child of this list item is indented. Zero for a quote.
     step: usize,
     /// The marker for a new item after this one.
@@ -20,7 +20,7 @@ struct Prefix {
 }
 
 /// Reads the list or quote marker that starts `line`.
-fn prefix(line: &str) -> Option<Prefix> {
+pub fn prefix(line: &str) -> Option<Prefix> {
     let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let rest = &line[indent..];
     if rest.starts_with('>') {
@@ -61,24 +61,24 @@ fn prefix(line: &str) -> Option<Prefix> {
     })
 }
 
-fn selection(edit: &TextEdit) -> Range<usize> {
+pub fn selection(edit: &TextEdit) -> Range<usize> {
     edit.anchor.min(edit.focus)..edit.anchor.max(edit.focus)
 }
 
-fn line_at(text: &str, at: usize) -> Range<usize> {
+pub fn line_at(text: &str, at: usize) -> Range<usize> {
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     start..end
 }
 
 /// Whether `at` is inside code, where markers are ordinary characters.
-fn in_code(note: &Note, at: usize) -> bool {
+pub fn in_code(note: &Note, at: usize) -> bool {
     note.nodes
         .iter()
         .any(|n| matches!(n.kind, "FencedCode" | "CodeBlock") && n.from <= at && at <= n.to)
 }
 
-fn replace(edit: &mut TextEdit, range: Range<usize>, with: &str) {
+pub fn replace(edit: &mut TextEdit, range: Range<usize>, with: &str) {
     edit.set_selection(range.start, range.end);
     edit.insert(with);
 }

@@ -167,6 +167,7 @@ pub struct State {
     /// What the sidebar shows.
     pub view: View,
     pub panes: crate::panes::Panes,
+    pub slash: crate::slash::Slash,
     pub block_drag: crate::block_drag::Ui,
     /// Only the note shows: no sidebar, tabs or status bar.
     pub zen: bool,
@@ -205,6 +206,7 @@ impl State {
             view: View::default(),
             panes: Default::default(),
             block_drag: Default::default(),
+            slash: Default::default(),
             zen: false,
             ui: Ui::new(Prefs::default()),
             error: None,

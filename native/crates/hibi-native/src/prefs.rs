@@ -79,6 +79,8 @@ pub struct Editor {
     pub spell_check: bool,
     /// Show Markdown syntax on the line being edited in the formatted view.
     pub markers: bool,
+    pub formatting_toolbar: bool,
+    pub slash_commands: bool,
     /// How notes open.
     pub view: View,
     /// The panes of Side-by-side view scroll together.
@@ -103,6 +105,8 @@ impl Default for Editor {
         Self {
             spell_check: true,
             markers: true,
+            formatting_toolbar: true,
+            slash_commands: true,
             view: View::Normal,
             sync_scroll: true,
             smooth_cursor: false,
@@ -252,6 +256,8 @@ impl Prefs {
         let editor = Editor {
             spell_check: flag(EDITOR, "spellCheck", defaults.spell_check),
             markers: flag(EDITOR, "markdownMarkers", defaults.markers),
+            formatting_toolbar: flag(EDITOR, "formattingToolbar", defaults.formatting_toolbar),
+            slash_commands: flag(EDITOR, "slashCommands", defaults.slash_commands),
             view: prefs
                 .root
                 .get(EDITOR)
@@ -354,6 +360,11 @@ impl Prefs {
         let table = object(&mut root, EDITOR);
         table.insert("spellCheck".into(), self.editor.spell_check.into());
         table.insert("markdownMarkers".into(), self.editor.markers.into());
+        table.insert(
+            "formattingToolbar".into(),
+            self.editor.formatting_toolbar.into(),
+        );
+        table.insert("slashCommands".into(), self.editor.slash_commands.into());
         table.remove("sourceView");
         table.insert("defaultView".into(), self.editor.view.id().into());
         table.insert(

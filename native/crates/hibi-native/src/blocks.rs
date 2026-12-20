@@ -204,6 +204,10 @@ impl BlockTree {
 }
 
 impl Blocks<'_> {
+    pub fn in_frontmatter(&self, at: usize) -> bool {
+        at < self.tree.frontmatter
+    }
+
     pub fn kind(&self, node: usize) -> &'static str {
         self.nodes[node].kind
     }

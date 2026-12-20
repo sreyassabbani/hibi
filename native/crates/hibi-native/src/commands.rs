@@ -6,6 +6,7 @@ use rune::{
 
 use rune_kit::{Keybind, Kit};
 
+use crate::formatting::{self, Format};
 use crate::{State, palette, panes::View, sidebar};
 
 pub fn open(_: &mut State, tx: &mut Tx) {
@@ -97,6 +98,13 @@ static COMMANDS: &[Command] = &{
             key,
             run,
         }
+    }
+    macro_rules! format {
+        ($id:literal, $label:literal, $key:literal, $format:expr) => {
+            command($id, "Format", $label, "edit", $label, $key, |s, tx| {
+                formatting::run(s, $format, tx)
+            })
+        };
     }
     [
         command(
@@ -255,6 +263,97 @@ static COMMANDS: &[Command] = &{
             "Move block down",
             "",
             guarded!(|s, tx| crate::block_drag::step(s, crate::blocks::Direction::Down, tx)),
+        ),
+        format!(
+            "format.bold",
+            "Bold",
+            "mod+b",
+            Format::Inline("**", "StrongEmphasis")
+        ),
+        format!(
+            "format.italic",
+            "Italic",
+            "mod+i",
+            Format::Inline("*", "Emphasis")
+        ),
+        format!(
+            "format.inline-code",
+            "Inline Code",
+            "mod+e",
+            Format::Inline("`", "InlineCode")
+        ),
+        format!(
+            "format.strikethrough",
+            "Strikethrough",
+            "mod+shift+x",
+            Format::Inline("~~", "Strikethrough")
+        ),
+        format!(
+            "format.bullet-list",
+            "Bullet List",
+            "mod+shift+8",
+            Format::Bullets
+        ),
+        format!(
+            "format.numbered-list",
+            "Numbered List",
+            "mod+shift+7",
+            Format::Numbers
+        ),
+        format!(
+            "format.checklist",
+            "Checklist",
+            "mod+shift+9",
+            Format::Tasks
+        ),
+        format!("format.quote", "Quote", "mod+shift+b", Format::Quote),
+        format!(
+            "format.code-block",
+            "Code Block",
+            "mod+alt+c",
+            Format::Fence
+        ),
+        format!(
+            "format.paragraph",
+            "Paragraph",
+            "mod+alt+0",
+            Format::Paragraph
+        ),
+        format!(
+            "format.heading-1",
+            "Heading 1",
+            "mod+alt+1",
+            Format::Heading(1)
+        ),
+        format!(
+            "format.heading-2",
+            "Heading 2",
+            "mod+alt+2",
+            Format::Heading(2)
+        ),
+        format!(
+            "format.heading-3",
+            "Heading 3",
+            "mod+alt+3",
+            Format::Heading(3)
+        ),
+        format!(
+            "format.heading-4",
+            "Heading 4",
+            "mod+alt+4",
+            Format::Heading(4)
+        ),
+        format!(
+            "format.heading-5",
+            "Heading 5",
+            "mod+alt+5",
+            Format::Heading(5)
+        ),
+        format!(
+            "format.heading-6",
+            "Heading 6",
+            "mod+alt+6",
+            Format::Heading(6)
         ),
         command(
             "workspace-search",
@@ -619,13 +718,16 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ui.recording() {
         return false;
     }
-    if crate::editor_find::on_key(s, event, tx) {
+    if crate::editor_find::on_key(s, event, tx) || crate::slash::on_key(s, event, tx) {
         return true;
     }
     let found = s.ui.keymap.find(event, tx).or_else(|| fallback(event));
     let Some(i) = found else {
         return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);
     };
+    if COMMANDS[i].menu == "Format" && !tx.focus_within(s.editor()) {
+        return false;
+    }
     (COMMANDS[i].run)(s, tx);
     true
 }

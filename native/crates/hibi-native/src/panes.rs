@@ -641,8 +641,10 @@ fn editor(
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
             s.notes[index].reparse(&s.parser);
             s.edited(index, tx);
+            crate::slash::changed(s);
         })
         .on_input_selection(move |s: &mut State, tx: &mut Tx| {
+            crate::slash::changed(s);
             if s.view_of(pane.side, index) == View::Beside && !s.notes[index].is_typst() {
                 show_caret(s, pane, tx);
             }

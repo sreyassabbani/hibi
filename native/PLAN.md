@@ -51,7 +51,12 @@ link or a wikilink, and so does Shift+Enter with the caret in one. Enter continu
 a list or quote, and Tab nests items. Hover over a block in a formatted pane
 to show its drag handle. Drag to reorder it, or choose **Move block up** or
 **Move block down** from the handle or command palette. A move keeps list
-numbering in order and takes one undo step. GFM tables use accessible row and cell widgets. Clicking
+numbering in order and takes one undo step. The formatting toolbar provides
+headings, emphasis, lists, links, images and other Markdown actions. Type
+`/` at the start of a line in either Markdown view to insert a snippet.
+Use the arrows and Enter or Tab, or click a result. Both controls can be
+turned off in **Settings → Editor**. GFM tables use accessible row and cell
+widgets. Clicking
 a cell reveals its table's Markdown with the caret at the cell. Local inline
 Markdown image links render as image widgets below their source line. VoiceOver
 reads both as Markdown source, because Rune presents a text field as text only.
@@ -70,8 +75,7 @@ list text hangs in its indent but quote text can't; a code block's padding is dr
 bar however deep it nests; code blocks don't scroll sideways.
 The shell uses Rune Kit's tab strip and sidebar with Hibi's theme tokens.
 The Electron reference capture covers light and dark with a formatted note,
-workspace tree, and three tabs. The native prototype still lacks the
-formatting toolbar and most block widgets.
+workspace tree, and three tabs.
 
 ### Checking a shell change
 

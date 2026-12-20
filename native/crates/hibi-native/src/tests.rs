@@ -603,3 +603,69 @@ fn blocks_move_from_the_command_palette_in_the_formatted_pane() {
     assert_eq!(rt.state.notes[0].edit.text, "Second\n\nFirst");
     assert_eq!(rt.state.editor(), EDITOR);
 }
+
+#[test]
+fn formatting_toolbar_shortcuts_and_link_dialog_share_undo() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("Oak 🌿".into()));
+    rt.frame(DT);
+    command(&mut rt, 'a');
+    rt.click("format-bold");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "**Oak 🌿**");
+    command(&mut rt, 'b');
+    assert_eq!(rt.state.notes[0].edit.text, "Oak 🌿");
+    rt.click("format-link");
+    settle(&mut rt);
+    assert!(rt.find("link-address").is_some());
+    rt.click("link-address");
+    rt.ime(Ime::Commit("https://example.com/a b".into()));
+    settle(&mut rt);
+    rt.click("prompt-confirm");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "[Oak 🌿](https://example.com/a%20b)"
+    );
+    rt.click("format-undo");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "Oak 🌿");
+    rt.click("format-redo");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "[Oak 🌿](https://example.com/a%20b)"
+    );
+    rt.click("format-more");
+    settle(&mut rt);
+    assert!(rt.find("menu-table").is_some());
+}
+
+#[test]
+fn slash_commands_work_by_key_and_pointer_without_leaving_the_editor() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("/h2".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-menu").is_some());
+    rt.key(KeyEvent::from(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "## ");
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, "/h2");
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.find("slash-menu").is_none());
+    command(&mut rt, 'a');
+    rt.ime(Ime::Commit("/code".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-code").is_some());
+    rt.click("slash-code");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "```\n\n```");
+    rt.ime(Ime::Commit("/h2".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-menu").is_none());
+    assert_eq!(rt.state.notes[0].edit.text, "```\n/h2\n```");
+}
