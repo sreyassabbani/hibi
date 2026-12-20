@@ -781,6 +781,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ui.recording() {
         return false;
     }
+    if s.history.open() {
+        return crate::history::on_key(s, event, tx);
+    }
     if crate::editor_find::on_key(s, event, tx)
         || crate::vim::key(s, event, tx)
         || crate::slash::on_key(s, event, tx)

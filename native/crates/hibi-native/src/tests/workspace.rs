@@ -1,6 +1,7 @@
 //! Workspace interactions, driven through `Runtime` over temporary folders.
 
 mod files;
+mod history;
 mod navigation;
 
 use super::*;

@@ -16,6 +16,7 @@ hibi-semantics = { path = "../hibi-semantics" }
 hibi-typeset = { path = "../hibi-typeset" }
 hibi-theme = { path = "../hibi-theme" }
 hibi-workspace = { path = "../hibi-workspace" }
+libc = "0.2"
 serde_json = "1"
 unicode-normalization = "0.1"
 rune = { workspace = true, features = ["native-file-dialog", "tooling"] }

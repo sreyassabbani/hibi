@@ -1,0 +1,740 @@
+//! A note's undo steps as a tree. Rune keeps one line of undo and redo and drops the redo
+//! steps at the next edit. This tree follows that line, so it keeps the steps Rune drops as
+//! branches, times every step, and can hand Rune the line through any state again.
+//! As `DocumentSession` in Electron.
+
+use rune::TextEdit;
+use serde_json::{Value, json};
+
+/// A pause this long starts a new step.
+pub const PAUSE: u64 = 5_000;
+/// Steady typing starts a new step this often.
+pub const TYPING: u64 = 3 * 60 * 1000;
+/// An edit that changes this many UTF-16 units, such as a paste, is a step of its own.
+pub const LARGE: usize = 200;
+/// Past these, branches go first, oldest first, then the oldest steps.
+const MAX_STEPS: usize = 512;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+const JOIN_OPERATIONS: u32 = 256;
+const JOIN_BYTES: usize = 128 * 1024;
+/// Rune trims its history past this, so its length stops saying whether an edit started a step.
+const RUNE_BYTES: usize = 256 * 1024;
+
+/// One replacement: the bytes at `at` that were `removed` are now `inserted`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub at: usize,
+    pub removed: String,
+    pub inserted: String,
+}
+
+impl Change {
+    /// The one replacement that takes `from` to `to`, or `None` when they're the same.
+    pub fn between(from: &str, to: &str) -> Option<Self> {
+        if from == to {
+            return None;
+        }
+        let (a, b) = (from.as_bytes(), to.as_bytes());
+        // Whole chunks first: this runs on each keystroke, over the whole note.
+        const CHUNK: usize = 4096;
+        let same = a
+            .chunks_exact(CHUNK)
+            .zip(b.chunks_exact(CHUNK))
+            .take_while(|(x, y)| x == y)
+            .count()
+            * CHUNK;
+        let mut start = same
+            + a[same..]
+                .iter()
+                .zip(&b[same..])
+                .take_while(|(x, y)| x == y)
+                .count();
+        while !from.is_char_boundary(start) || !to.is_char_boundary(start) {
+            start -= 1;
+        }
+        let (x, y) = (&a[start..], &b[start..]);
+        let same = x
+            .rchunks_exact(CHUNK)
+            .zip(y.rchunks_exact(CHUNK))
+            .take_while(|(x, y)| x == y)
+            .count()
+            * CHUNK;
+        let mut end = same
+            + x[..x.len() - same]
+                .iter()
+                .rev()
+                .zip(y[..y.len() - same].iter().rev())
+                .take_while(|(x, y)| x == y)
+                .count();
+        while !from.is_char_boundary(a.len() - end) || !to.is_char_boundary(b.len() - end) {
+            end -= 1;
+        }
+        Some(Self {
+            at: start,
+            removed: from[start..a.len() - end].to_owned(),
+            inserted: to[start..b.len() - end].to_owned(),
+        })
+    }
+
+    /// Replaces `old` with `new` at `at`, if `old` is there.
+    fn swap(text: &mut String, at: usize, old: &str, new: &str) -> bool {
+        let end = at.saturating_add(old.len());
+        if text.get(at..end) != Some(old) {
+            return false;
+        }
+        text.replace_range(at..end, new);
+        true
+    }
+
+    pub fn apply(&self, text: &mut String) -> bool {
+        Self::swap(text, self.at, &self.removed, &self.inserted)
+    }
+
+    pub fn revert(&self, text: &mut String) -> bool {
+        Self::swap(text, self.at, &self.inserted, &self.removed)
+    }
+
+    /// UTF-16 units it removes and inserts.
+    pub fn units(&self) -> usize {
+        self.removed.encode_utf16().count() + self.inserted.encode_utf16().count()
+    }
+
+    fn bytes(&self) -> usize {
+        self.removed.len() + self.inserted.len()
+    }
+}
+
+/// Bytes `from..to` of a starting text replaced with `insert`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    pub from: usize,
+    pub to: usize,
+    pub insert: String,
+}
+
+/// Adds a replacement of `len` bytes at `at`, in the text `hunks` lead to, to `hunks`, which
+/// stay sorted, apart from each other and in the starting text's offsets.
+pub fn compose(hunks: &mut Vec<Hunk>, at: usize, len: usize, insert: &str) {
+    let end = at + len;
+    // Where each hunk's text starts in the current document, less where it started.
+    let mut delta = 0isize;
+    let shift = |n: usize, by: isize| n.saturating_add_signed(by);
+    let grows = |h: &Hunk| h.insert.len() as isize - (h.to - h.from) as isize;
+    let mut first = 0;
+    while first < hunks.len() && shift(hunks[first].from, delta) + hunks[first].insert.len() < at {
+        delta += grows(&hunks[first]);
+        first += 1;
+    }
+    let mut after = delta;
+    let mut last = first;
+    let mut last_delta = delta;
+    while last < hunks.len() && shift(hunks[last].from, after) <= end {
+        last_delta = after;
+        after += grows(&hunks[last]);
+        last += 1;
+    }
+    let mut hunk = Hunk {
+        from: shift(at, -delta),
+        to: shift(end, -after),
+        insert: insert.to_owned(),
+    };
+    if first < last {
+        let head = &hunks[first];
+        let start = shift(head.from, delta);
+        if start <= at {
+            hunk.from = head.from;
+            hunk.insert.insert_str(0, &head.insert[..at - start]);
+        }
+        let tail = &hunks[last - 1];
+        let start = shift(tail.from, last_delta);
+        if start + tail.insert.len() >= end {
+            hunk.to = tail.to;
+            hunk.insert.push_str(&tail.insert[end - start..]);
+        }
+    }
+    hunks.splice(first..last, [hunk]);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The step whose state this one leaves, earlier in the list. `None` is the oldest state.
+    pub parent: Option<usize>,
+    pub change: Change,
+    pub started: u64,
+    pub time: u64,
+    pub operations: u32,
+    /// Part of the same Rune undo step as its parent.
+    pub joined: bool,
+    /// Where redo goes from here.
+    pub next: Option<usize>,
+    /// When a save kept this step's text as a saved version.
+    pub saved: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Tree {
+    /// In the order they were made, so parents come first.
+    pub steps: Vec<Step>,
+    pub current: Option<usize>,
+    /// Where redo goes from the oldest state.
+    pub root_next: Option<usize>,
+    pub root_saved: Option<u64>,
+    /// The note's text, the state at `current`.
+    pub text: String,
+    /// Changes whenever the steps or the current one do.
+    pub revision: u64,
+    /// Rune's undo and redo counts when last seen.
+    depth: (usize, usize),
+    /// Whether the current step may still take more typing.
+    open: bool,
+    /// The last edit took its whole step back; this says whether that step was joined.
+    emptied: Option<bool>,
+}
+
+impl Tree {
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            ..Default::default()
+        }
+    }
+
+    pub fn next_of(&self, at: Option<usize>) -> Option<usize> {
+        at.map_or(self.root_next, |i| self.steps[i].next)
+    }
+
+    fn set_next(&mut self, at: Option<usize>, next: Option<usize>) {
+        match at {
+            Some(i) => self.steps[i].next = next,
+            None => self.root_next = next,
+        }
+    }
+
+    /// The steps from the oldest state to `at`, oldest first.
+    pub fn path(&self, at: Option<usize>) -> Vec<usize> {
+        let mut path: Vec<usize> =
+            std::iter::successors(at, |&i| self.steps[i].parent).collect();
+        path.reverse();
+        path
+    }
+
+    /// The steps to undo from `from` and redo to reach `to`, in the order to take them.
+    pub fn route(&self, from: Option<usize>, to: Option<usize>) -> (Vec<usize>, Vec<usize>) {
+        let (a, b) = (self.path(from), self.path(to));
+        let shared = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        (
+            a[shared..].iter().rev().copied().collect(),
+            b[shared..].to_vec(),
+        )
+    }
+
+    /// One set of replacements that takes the text of state `from` to that of `to`.
+    pub fn hunks(&self, from: Option<usize>, to: Option<usize>) -> Vec<Hunk> {
+        let (undo, redo) = self.route(from, to);
+        let mut hunks = Vec::new();
+        for i in undo {
+            let c = &self.steps[i].change;
+            compose(&mut hunks, c.at, c.inserted.len(), &c.removed);
+        }
+        for i in redo {
+            let c = &self.steps[i].change;
+            compose(&mut hunks, c.at, c.removed.len(), &c.inserted);
+        }
+        hunks
+    }
+
+    /// The text of state `at`; `None` if the stored steps don't fit each other.
+    pub fn text_of(&self, at: Option<usize>) -> Option<String> {
+        let (undo, redo) = self.route(self.current, at);
+        let mut text = self.text.clone();
+        let fits = undo
+            .iter()
+            .all(|&i| self.steps[i].change.revert(&mut text))
+            && redo
+                .iter()
+                .all(|&i| self.steps[i].change.apply(&mut text));
+        fits.then_some(text)
+    }
+
+    /// Follows the note's buffer after an edit, an undo or a redo.
+    pub fn observe(&mut self, edit: &TextEdit, now: u64) {
+        let (undo, redo) = edit.history_len();
+        let (undid, redid) = std::mem::replace(&mut self.depth, (undo, redo));
+        let text = edit.text.as_str();
+        if redo > redid {
+            self.open = false;
+            if self.text != text && !self.travel(true, redo - redid, text) {
+                self.record(text, true, now);
+            }
+        } else if redo < redid && (redo > 0 || self.reaches(false, redid, text).is_some()) {
+            self.open = false;
+            if self.text != text && !self.travel(false, redid - redo, text) {
+                self.record(text, true, now);
+            }
+        } else if self.text != text {
+            let new_step = redid > 0
+                || undo > undid
+                || self.emptied == Some(false)
+                || self.left_a_step_behind(edit, undid);
+            self.record(text, new_step, now);
+        }
+    }
+
+    /// Whether Rune started a step for the edit just made, though its count didn't grow.
+    fn left_a_step_behind(&self, edit: &TextEdit, undid: usize) -> bool {
+        if !self.open || (undid < TextEdit::MAX_HISTORY_STEPS && self.bytes() < RUNE_BYTES) {
+            return false;
+        }
+        let mut probe = edit.clone();
+        probe.undo();
+        probe.text == self.text
+    }
+
+    /// The state `groups` Rune steps back or ahead, if its text is `expect`.
+    fn reaches(&self, back: bool, groups: usize, expect: &str) -> Option<Option<usize>> {
+        let mut at = self.current;
+        for _ in 0..groups {
+            if back {
+                loop {
+                    let step = &self.steps[at?];
+                    at = step.parent;
+                    if !step.joined {
+                        break;
+                    }
+                }
+            } else {
+                at = Some(self.next_of(at)?);
+                while let Some(next) = self.next_of(at).filter(|&i| self.steps[i].joined) {
+                    at = Some(next);
+                }
+            }
+        }
+        (self.text_of(at)? == expect).then_some(at)
+    }
+
+    /// Moves along undo or redo to where Rune went. False when the tree can't say where.
+    fn travel(&mut self, back: bool, groups: usize, expect: &str) -> bool {
+        let found = self.reaches(back, groups, expect).or_else(|| {
+            // Rune's steps and these can differ after trimming: find the text itself.
+            let line: Vec<Option<usize>> = if back {
+                let mut line: Vec<_> = self.path(self.current).into_iter().map(Some).collect();
+                line.pop();
+                line.reverse();
+                line.push(None);
+                line
+            } else {
+                std::iter::successors(self.next_of(self.current), |&i| self.steps[i].next)
+                    .map(Some)
+                    .collect()
+            };
+            line.into_iter()
+                .find(|&at| self.text_of(at).as_deref() == Some(expect))
+        });
+        // Several Rune steps were recorded as one: keep the state between them too.
+        let Some(to) = found else {
+            return back && self.split(expect);
+        };
+        self.point(to);
+        self.current = to;
+        self.text = expect.to_owned();
+        self.revision += 1;
+        true
+    }
+
+    /// Puts a state reading `text` between the current step and its parent, and goes there.
+    fn split(&mut self, text: &str) -> bool {
+        let Some(i) = self.current else { return false };
+        let mut parent = self.text.clone();
+        if !self.steps[i].change.revert(&mut parent) {
+            return false;
+        }
+        let (Some(first), Some(second)) = (
+            Change::between(&parent, text),
+            Change::between(text, &self.text),
+        ) else {
+            return false;
+        };
+        let mut between = self.steps[i].clone();
+        between.change = first;
+        between.saved = None;
+        // It goes before step `i`, so the steps from there on move up one.
+        let moved = |at: &mut Option<usize>| *at = at.map(|n| if n >= i { n + 1 } else { n });
+        for step in &mut self.steps {
+            moved(&mut step.parent);
+            moved(&mut step.next);
+        }
+        moved(&mut self.root_next);
+        let parent = self.steps[i].parent;
+        if self.next_of(parent) == Some(i + 1) {
+            self.set_next(parent, Some(i));
+        }
+        between.next = Some(i + 1);
+        between.parent = parent;
+        self.steps[i].parent = Some(i);
+        self.steps[i].joined = false;
+        self.steps[i].change = second;
+        self.steps.insert(i, between);
+        self.current = Some(i);
+        self.text = text.to_owned();
+        self.revision += 1;
+        true
+    }
+
+    /// Whether every step fits the state it leaves from, as a stored tree must.
+    pub fn fits(&self) -> bool {
+        let Some(mut text) = self.text_of(None) else {
+            return false;
+        };
+        let mut children = vec![Vec::new(); self.steps.len() + 1];
+        for (i, step) in self.steps.iter().enumerate() {
+            children[step.parent.map_or(0, |p| p + 1)].push(i);
+        }
+        // Each step is applied on the way down and taken back on the way up.
+        let mut walk: Vec<(usize, bool)> = children[0].iter().map(|&i| (i, false)).collect();
+        while let Some((i, done)) = walk.pop() {
+            let change = &self.steps[i].change;
+            if done {
+                if !change.revert(&mut text) {
+                    return false;
+                }
+                continue;
+            }
+            if !change.apply(&mut text) {
+                return false;
+            }
+            walk.push((i, true));
+            walk.extend(children[i + 1].iter().map(|&child| (child, false)));
+        }
+        true
+    }
+
+    /// Makes redo lead to `to` from every state before it.
+    fn point(&mut self, to: Option<usize>) {
+        let mut from = None;
+        for i in self.path(to) {
+            self.set_next(from, Some(i));
+            from = Some(i);
+        }
+    }
+
+    fn record(&mut self, text: &str, new_step: bool, now: u64) {
+        let Some(change) = Change::between(&self.text, text) else {
+            return;
+        };
+        let large = change.units() >= LARGE;
+        let join = self
+            .current
+            .filter(|&i| !new_step && !large && self.open && self.takes_more(i, now));
+        self.emptied = None;
+        if let Some(i) = join {
+            let mut parent = self.text.clone();
+            if self.steps[i].change.revert(&mut parent) {
+                match Change::between(&parent, text) {
+                    Some(change) => {
+                        let step = &mut self.steps[i];
+                        step.change = change;
+                        step.operations += 1;
+                        step.time = now;
+                    }
+                    // Typed and taken back: no step is left.
+                    None => {
+                        let step = &self.steps[i];
+                        let (parent, joined) = (step.parent, step.joined);
+                        self.current = parent;
+                        self.remove(i);
+                        self.emptied = Some(joined);
+                        self.open = false;
+                    }
+                }
+            }
+        } else {
+            let at = self.steps.len();
+            self.steps.push(Step {
+                parent: self.current,
+                change,
+                started: now,
+                time: now,
+                operations: 1,
+                joined: !new_step && self.current.is_some(),
+                next: None,
+                saved: None,
+            });
+            self.set_next(self.current, Some(at));
+            self.current = Some(at);
+            self.open = true;
+        }
+        self.text = text.to_owned();
+        self.revision += 1;
+        self.trim();
+    }
+
+    /// Whether step `i`, the current one, can take another edit into it.
+    fn takes_more(&self, i: usize, now: u64) -> bool {
+        let step = &self.steps[i];
+        step.saved.is_none()
+            && now.saturating_sub(step.time) < PAUSE
+            && now.saturating_sub(step.started) < TYPING
+            && step.operations < JOIN_OPERATIONS
+            && step.change.bytes() < JOIN_BYTES
+            && !(step.operations == 1 && step.change.units() >= LARGE)
+            // A state other steps leave from stays as it is.
+            && !self.steps[i + 1..].iter().any(|s| s.parent == Some(i))
+    }
+
+    /// A save took this text: the step stops taking typing, and keeps when it was saved.
+    /// `previous` is the text the save replaced and when that version was kept.
+    pub fn saved_as(&mut self, previous: Option<(&str, u64)>, version: Option<u64>) {
+        if let Some((text, time)) = previous
+            && self.root_saved.is_none()
+            && self.text_of(None).as_deref() == Some(text)
+        {
+            self.root_saved = Some(time);
+        }
+        self.open = false;
+        if let Some(time) = version {
+            match self.current {
+                Some(i) => self.steps[i].saved = Some(time),
+                None => self.root_saved = Some(time),
+            }
+        }
+    }
+
+    /// Steps the text of state `to`, and Rune's undo and redo lead through it.
+    pub fn go(&mut self, edit: &mut TextEdit, to: Option<usize>) -> bool {
+        let Some(text) = self.text_of(to) else {
+            return false;
+        };
+        let caret = Change::between(&self.text, &text).map(|c| c.at + c.inserted.len());
+        self.point(to);
+        self.current = to;
+        self.text = text.clone();
+        self.open = false;
+        self.emptied = None;
+        self.revision += 1;
+        if edit.text != text {
+            edit.replace_text(text);
+        }
+        if let Some(caret) = caret {
+            edit.set_caret(caret);
+        }
+        self.project(edit);
+        true
+    }
+
+    /// Gives Rune the undo and redo steps through the current state. `edit` holds its text.
+    pub fn project(&mut self, edit: &mut TextEdit) {
+        edit.clear_history();
+        if let Some(history) = self.rune_history()
+            && edit.text == self.text
+        {
+            edit.restore_history_json_str(&history.to_string());
+        }
+        self.seen(edit);
+    }
+
+    /// Builds the tree from the one line of steps Rune holds, as an earlier build kept it.
+    pub fn import(&mut self, edit: &TextEdit, time: u64) {
+        let mut probe = edit.clone();
+        let (undo, redo) = probe.history_len();
+        for _ in 0..undo {
+            probe.undo();
+        }
+        let mut tree = Self::new(&probe.text);
+        for _ in 0..undo + redo {
+            probe.redo();
+            tree.record(&probe.text, true, time);
+            tree.open = false;
+        }
+        if tree.go_back_to(&edit.text, redo) {
+            tree.revision = self.revision + 1;
+            tree.seen(edit);
+            *self = tree;
+        }
+    }
+
+    /// Steps back `redo` steps from the newest state, which should leave `text`.
+    fn go_back_to(&mut self, text: &str, redo: usize) -> bool {
+        for _ in 0..redo {
+            let Some(i) = self.current else { return false };
+            if !self.steps[i].change.revert(&mut self.text) {
+                return false;
+            }
+            self.current = self.steps[i].parent;
+        }
+        self.text == text
+    }
+
+    /// Takes Rune's counts as they are, after its history was set from outside.
+    pub fn seen(&mut self, edit: &TextEdit) {
+        self.depth = edit.history_len();
+        self.open = false;
+    }
+
+    /// The line through the current state as `TextEdit::restore_history_json_str` reads it.
+    fn rune_history(&self) -> Option<Value> {
+        const STEPS: usize = TextEdit::MAX_HISTORY_STEPS;
+        // Splits a line of steps into Rune's: each starts at a step that isn't joined.
+        let groups = |line: &[usize]| -> Vec<Vec<usize>> {
+            let mut groups: Vec<Vec<usize>> = Vec::new();
+            for &i in line {
+                match groups.last_mut() {
+                    Some(group) if self.steps[i].joined => group.push(i),
+                    _ => groups.push(vec![i]),
+                }
+            }
+            groups
+        };
+        let hunks = |group: &[usize]| {
+            let mut hunks = Vec::new();
+            for &i in group {
+                let c = &self.steps[i].change;
+                compose(&mut hunks, c.at, c.removed.len(), &c.inserted);
+            }
+            hunks
+        };
+        let mut undo = Vec::new();
+        let mut text = self.text.clone();
+        for group in groups(&self.path(self.current)).iter().rev().take(STEPS) {
+            let after = text.len();
+            for &i in group.iter().rev() {
+                if !self.steps[i].change.revert(&mut text) {
+                    return None;
+                }
+            }
+            undo.extend(rune_step(&text, after, &hunks(group))?);
+        }
+        undo.reverse();
+        let line: Vec<usize> =
+            std::iter::successors(self.next_of(self.current), |&i| self.steps[i].next).collect();
+        let mut redo = Vec::new();
+        let mut text = self.text.clone();
+        for group in groups(&line).iter().take(STEPS) {
+            let before = text.clone();
+            for &i in group {
+                if !self.steps[i].change.apply(&mut text) {
+                    return None;
+                }
+            }
+            redo.extend(rune_step(&before, text.len(), &hunks(group))?);
+        }
+        // Rune takes the next step to redo from the end.
+        redo.reverse();
+        (!undo.is_empty() || !redo.is_empty())
+            .then(|| json!({ "v": 2, "d": self.text, "undo": undo, "redo": redo }))
+    }
+
+    fn bytes(&self) -> usize {
+        self.steps.iter().map(|s| s.change.bytes() + 64).sum()
+    }
+
+    /// Removes step `i`, which no other step leaves from, or which is the only one that leaves
+    /// the oldest state and becomes it.
+    fn remove(&mut self, i: usize) {
+        self.steps.remove(i);
+        let moved = |at: &mut Option<usize>| {
+            *at = match *at {
+                Some(n) if n == i => None,
+                Some(n) if n > i => Some(n - 1),
+                other => other,
+            }
+        };
+        for step in &mut self.steps {
+            moved(&mut step.parent);
+            moved(&mut step.next);
+        }
+        moved(&mut self.current);
+        moved(&mut self.root_next);
+    }
+
+    fn trim(&mut self) {
+        self.trim_to(MAX_STEPS, MAX_BYTES);
+    }
+
+    /// Branches go first, oldest first, then the oldest undo steps, then the farthest redo
+    /// steps. The newest step stays however large it is.
+    fn trim_to(&mut self, steps: usize, bytes: usize) {
+        while self.steps.len() > 1 && (self.steps.len() > steps || self.bytes() > bytes) {
+            let mut kept = vec![false; self.steps.len()];
+            let line = self.path(self.current).into_iter().chain(std::iter::successors(
+                self.next_of(self.current),
+                |&i| self.steps[i].next,
+            ));
+            for i in line {
+                kept[i] = true;
+            }
+            let mut leaf = vec![true; self.steps.len()];
+            for step in &self.steps {
+                if let Some(parent) = step.parent {
+                    leaf[parent] = false;
+                }
+            }
+            if let Some(i) = (0..self.steps.len()).find(|&i| leaf[i] && !kept[i]) {
+                let step = &self.steps[i];
+                let (parent, newest) = (step.parent, i);
+                if self.next_of(parent) == Some(newest) {
+                    let other = (0..self.steps.len())
+                        .rev()
+                        .find(|&j| j != i && self.steps[j].parent == parent);
+                    self.set_next(parent, other);
+                }
+                self.remove(i);
+            } else if let Some(&first) = self.path(self.current).first() {
+                // Only one line is left: its first state becomes the oldest one.
+                self.root_saved = self.steps[first].saved;
+                self.root_next = self.steps[first].next;
+                for step in &mut self.steps {
+                    if step.parent == Some(first) {
+                        step.parent = None;
+                        step.joined = false;
+                    }
+                }
+                if self.current == Some(first) {
+                    self.current = None;
+                }
+                let next = self.root_next;
+                self.remove(first);
+                self.root_next = next.map(|n| if n > first { n - 1 } else { n });
+            } else {
+                // Everything is redo: drop the farthest.
+                let last = self.steps.len() - 1;
+                self.remove(last);
+            }
+        }
+    }
+}
+
+/// One step of Rune's history JSON: `hunks` replace parts of `before`.
+fn rune_step(before: &str, after_len: usize, hunks: &[Hunk]) -> Option<Option<Value>> {
+    let mut parts = Vec::new();
+    let mut delta = 0isize;
+    let (mut old_caret, mut new_caret) = (0, 0);
+    for h in hunks {
+        let removed = before.get(h.from..h.to)?;
+        if removed != h.insert {
+            parts.push(json!([h.from, removed, h.insert]));
+            old_caret = h.to;
+            new_caret = (h.from + h.insert.len()).checked_add_signed(delta)?;
+        }
+        delta += h.insert.len() as isize - (h.to - h.from) as isize;
+    }
+    if parts.is_empty() {
+        return Some(None);
+    }
+    let meta = |caret: usize| json!({ "a": caret, "f": caret, "m": [], "k": [], "s": [] });
+    let mut step = json!({
+        "bl": before.len(), "al": after_len, "b": meta(old_caret), "a": meta(new_caret),
+    });
+    if parts.len() == 1 {
+        let part = &parts[0];
+        step["at"] = part[0].clone();
+        step["r"] = part[1].clone();
+        step["i"] = part[2].clone();
+    } else {
+        step["h"] = Value::Array(parts);
+    }
+    Some(Some(step))
+}
+
+#[cfg(test)]
+#[path = "undo_tree_tests.rs"]
+mod tests;

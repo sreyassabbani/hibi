@@ -39,6 +39,8 @@ pub struct Note {
     /// The text last read from or written to the file (or the initial text of a draft).
     pub original: String,
     pub edit: TextEdit,
+    /// Every undo step of `edit`, with the branches its own history drops.
+    pub tree: crate::undo_tree::Tree,
     pub vim: crate::vim::Buffer,
     pub nodes: Vec<Node>,
     block_tree: OnceCell<crate::blocks::BlockTree>,
@@ -57,6 +59,7 @@ impl Note {
         let mut note = Self {
             title,
             origin,
+            tree: crate::undo_tree::Tree::new(&source),
             original: source,
             edit,
             vim: Default::default(),
@@ -188,6 +191,7 @@ pub struct State {
     pub search: Search,
     pub export: crate::export::Export,
     pub history: crate::history::History,
+    pub recovery: crate::recovery::Journal,
     pub properties: Option<crate::frontmatter_panel::Panel>,
     pub vim: crate::vim::Vim,
     pub backlinks: Backlinks,
@@ -230,6 +234,7 @@ impl State {
             search: Search::default(),
             export: Default::default(),
             history: Default::default(),
+            recovery: Default::default(),
             properties: None,
             vim: Default::default(),
             backlinks: Backlinks::default(),
@@ -255,6 +260,7 @@ impl State {
             || self.palette.is_open()
             || self.menus.is_open()
             || self.history.open()
+            || self.recovery.offering()
             || self.properties.is_some()
             || self.vim.command_open()
     }
@@ -275,6 +281,12 @@ impl State {
                 (name.to_string_lossy().into_owned(), false)
             }
         }
+    }
+
+    /// Waits for app data still being written, as before quitting.
+    pub fn flush_writes(&self) {
+        self.history.writer.flush();
+        self.recovery.writer.flush();
     }
 
     pub fn defer_exit(&mut self) -> bool {
@@ -309,10 +321,12 @@ impl State {
         if self.ui.prefs.editor.keep_undo {
             for note in &mut self.notes {
                 if let Origin::File(path) = &note.origin {
-                    self.history.load_undo(path, &mut note.edit);
+                    self.history
+                        .load_undo(path, &mut note.edit, &mut note.tree);
                 }
             }
         }
+        self.history.prune_missing();
     }
 
     pub fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
@@ -341,7 +355,8 @@ impl State {
             if self.ui.prefs.editor.keep_undo
                 && let Origin::File(path) = &note.origin
             {
-                self.history.load_undo(path, &mut note.edit);
+                self.history
+                    .load_undo(path, &mut note.edit, &mut note.tree);
             }
         }
         Ok(())

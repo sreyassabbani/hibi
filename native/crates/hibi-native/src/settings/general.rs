@@ -3,7 +3,7 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider, Switch};
+use rune_kit::{Button, Kit, Select, SelectAppearance, SelectOption, Slider, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
@@ -73,6 +73,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         }
     })
     .build(k, overlays);
+    let recovery = super::recovery::rows(s, theme, k, overlays);
     col()
         .key("editor")
         .w_full()
@@ -157,7 +158,10 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     String::new(),
                     delay,
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(recovery)
+            .collect(),
         ))
         .child(section(
             theme,
@@ -205,13 +209,20 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                         let keep = !s.ui.prefs.editor.keep_undo;
                         if change(s, |prefs| prefs.editor.keep_undo = keep)
                             && !keep
-                            && let Some(root) = &s.history.folder
-                            && let Err(error) = crate::undo_history::clear_all(root)
+                            && let Err(error) = s.history.clear_undo()
                         {
                             s.error = Some(format!("Couldn’t remove saved undo history. {error}"));
                         }
                     })
                     .build(k).key("keep-undo"),
+            ), setting(
+                theme,
+                "setting-clear-undo",
+                "Clear undo history",
+                "Removes the undo steps of open notes and the ones kept for closed notes.".into(),
+                Button::new("Clear")
+                    .on_press(|s: &mut State, _: &mut Tx| s.history.ask_clear())
+                    .build(k).key("clear-undo-history"),
             )],
         ))
         .child(section(
