@@ -29,7 +29,7 @@ edits in closed tabs.
 
 Differences from Electron in the file explorer: **New file** creates the empty
 file at once instead of keeping it in memory until the first save, rows select
-one at a time, rows can't be dragged to move them, there is no right sidebar,
+one at a time, rows can’t be dragged to move them,
 and renaming a note doesn't rewrite links to it in Obsidian vaults.
 
 Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
@@ -333,7 +333,9 @@ Compared with `origin/dev` at `1a937d7f`, the macOS port covers the document
 workflow above with a few different implementations. The `dev` branch still
 offers these behaviors that the native port lacks:
 
-- Workspace graph and the separate right sidebar.
+- Workspace graph and sidebar resizing. The separate right sidebar supports
+  outline, backlinks, search and tags. Each of these views opens on one side
+  at a time.
 - Branched undo history and automatic points from unsaved edits.
 - Vim config imports, macros, and blockwise selections.
 - Export customization, including canonical URLs, site graph, and password

@@ -182,7 +182,7 @@ fn command_palette_filters_and_runs_toggle_sidebar() {
     assert_eq!(names(&rt), all);
 
     type_text(&mut rt, "toggle sid");
-    assert_eq!(names(&rt), ["Toggle sidebar"]);
+    assert_eq!(names(&rt), ["Toggle sidebar", "Toggle right sidebar"]);
     assert!(rt.state.sidebar);
     press(&mut rt, Key::Enter, Mods::default());
     assert!(!rt.state.palette.is_open());

@@ -437,6 +437,15 @@ static COMMANDS: &[Command] = &{
             guarded!(toggle_sidebar),
         ),
         command(
+            "toggle-right-sidebar",
+            "View",
+            "Toggle Right Sidebar",
+            "view",
+            "Toggle right sidebar",
+            "",
+            guarded!(sidebar::toggle_right),
+        ),
+        command(
             "previous-tab",
             "View",
             "Previous Tab",

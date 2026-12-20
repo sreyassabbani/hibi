@@ -105,6 +105,7 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
     }
     let quick = commands::with_shortcut(s, "Quick open", "quick-open");
     let settings = commands::with_shortcut(s, "Settings", "settings");
+    let right = commands::with_shortcut(s, "Toggle right sidebar", "toggle-right-sidebar");
     bar.child(tabs(s, cx, k))
         .children(
             s.active_note()
@@ -129,6 +130,16 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
                 .child(
                     tool("open-settings", &settings, &icons::SETTINGS, false, k)
                         .on_press(crate::settings::toggle),
+                )
+                .child(
+                    tool(
+                        "right-sidebar-toggle",
+                        &right,
+                        &icons::PANEL_RIGHT,
+                        s.right_sidebar,
+                        k,
+                    )
+                    .on_press(sidebar::toggle_right),
                 ),
         )
 }
@@ -172,6 +183,12 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
         k,
     )
     .on_press(State::new_tab);
+    let fade = 12.0;
+    let max_tab_width = cx
+        .layout_with("tabs", move |[_, _, width, _]| {
+            (width - metrics::CONTROL_HEIGHT - metrics::SPACE_1 - 2.0 * fade).clamp(44.0, 200.0)
+        })
+        .unwrap_or(200.0);
     TabStrip::new("tabs", TabOrientation::Horizontal)
         .tabs(items)
         .active(active.as_deref())
@@ -183,9 +200,9 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
         .row_height(metrics::CONTROL_HEIGHT)
         .tab_radius(metrics::RADIUS_CONTROL)
         .gap(metrics::SPACE_1)
-        .overflow(TabOverflow::Scroll { fade_width: 12.0 })
-        .tab_min_width(72.0)
-        .tab_max_width(200.0)
+        .overflow(TabOverflow::Scroll { fade_width: fade })
+        .tab_min_width(72.0_f32.min(max_tab_width))
+        .tab_max_width(max_tab_width)
         .viewport_width(cx.layout_size("tabs").map(|size| size[0]))
         .drag_state(&s.drag, |s: &mut State| &mut s.drag)
         .on_reorder(State::reorder)

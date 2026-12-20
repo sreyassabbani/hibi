@@ -6,7 +6,7 @@ mod outline;
 pub mod search;
 
 use hibi_theme::{Colors, metrics, motion, type_scale};
-use rune::{El, Icon, ScrollSpec, TextStyle, Tx, col, icon, row, spacer, text};
+use rune::{Cx, El, Icon, PointerPress, ScrollSpec, TextStyle, Tx, col, icon, row, spacer, text};
 use rune_kit::{
     Kit,
     shell::{Sidebar, SidebarRow},
@@ -46,7 +46,7 @@ impl View {
         Self::Search,
     ];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace",
             Self::Workspaces => "Workspaces",
@@ -57,7 +57,7 @@ impl View {
         }
     }
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Workspace => "view-workspace",
             Self::Workspaces => "view-workspaces",
@@ -66,6 +66,16 @@ impl View {
             Self::Search => "view-search",
             Self::Tags => "view-tags",
         }
+    }
+
+    pub const RIGHT: [Self; 4] = [Self::Outline, Self::Backlinks, Self::Search, Self::Tags];
+
+    fn shares_panel_with(self, other: Self) -> bool {
+        self == other
+            || matches!(
+                (self, other),
+                (Self::Search, Self::Tags) | (Self::Tags, Self::Search)
+            )
     }
 
     fn icon(self) -> &'static Icon {
@@ -83,7 +93,10 @@ impl View {
 impl State {
     /// Whether `view` is on screen now, so its background work is worth doing.
     pub fn showing(&self, view: View) -> bool {
-        self.sidebar && self.view == view && !self.ui.open && !self.zen
+        !self.ui.open
+            && !self.zen
+            && ((self.sidebar && self.view == view)
+                || (self.right_sidebar && self.right_view == Some(view)))
     }
 }
 
@@ -92,6 +105,11 @@ pub fn show(s: &mut State, view: View, tx: &mut Tx) {
     s.ui.open = false;
     s.zen = false;
     s.sidebar = true;
+    if s.right_view
+        .is_some_and(|other| view.shares_panel_with(other))
+    {
+        s.right_view = None;
+    }
     s.view = view;
     if matches!(view, View::Search | View::Tags) {
         search::shown(s, view == View::Tags, tx);
@@ -99,6 +117,10 @@ pub fn show(s: &mut State, view: View, tx: &mut Tx) {
 }
 
 pub fn show_search(s: &mut State, tx: &mut Tx) {
+    if s.showing(View::Search) && s.right_view == Some(View::Search) {
+        search::shown(s, false, tx);
+        return;
+    }
     show(s, View::Search, tx);
 }
 
@@ -112,12 +134,37 @@ pub fn show_tag(s: &mut State, tag: &str, tx: &mut Tx) {
 }
 
 pub fn toggle_backlinks(s: &mut State, tx: &mut Tx) {
+    if s.showing(View::Backlinks) && s.right_view == Some(View::Backlinks) {
+        s.right_view = None;
+        return;
+    }
     let view = if s.showing(View::Backlinks) {
         View::Workspace
     } else {
         View::Backlinks
     };
     show(s, view, tx);
+}
+
+pub fn toggle_right(s: &mut State, tx: &mut Tx) {
+    s.zen = false;
+    s.ui.open = false;
+    s.right_sidebar = !s.right_sidebar;
+    if !s.right_sidebar {
+        s.focus_active(tx);
+    }
+}
+
+pub fn show_right(s: &mut State, view: Option<View>, tx: &mut Tx) {
+    s.right_view = view;
+    if let Some(view) = view {
+        if s.view.shares_panel_with(view) {
+            s.view = View::Workspace;
+        }
+        if matches!(view, View::Search | View::Tags) {
+            search::shown(s, view == View::Tags, tx);
+        }
+    }
 }
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
@@ -215,6 +262,66 @@ pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
             ui::ease_out(motion::PANE_MS),
         )
         .justify_end()
+        .clip_x()
+        .fill(color(theme.sidebar))
+        .child(pane)
+}
+
+fn right_width(s: &State, cx: &Cx<State>) -> f32 {
+    if !s.sidebar {
+        return metrics::SIDEBAR_WIDTH;
+    }
+    cx.layout_with("content", |[_, _, width, _]| {
+        (width - metrics::SIDEBAR_WIDTH - 260.0).clamp(160.0, metrics::SIDEBAR_WIDTH)
+    })
+    .unwrap_or(metrics::SIDEBAR_WIDTH)
+}
+
+pub fn right(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
+    let width = right_width(s, cx);
+    let body = match s.right_view {
+        Some(View::Outline) => scroll(outline::view(s, theme, k)).key("right-sidebar-scroll"),
+        Some(View::Backlinks) => scroll(backlinks::view(s, k)).key("right-sidebar-scroll"),
+        Some(View::Search | View::Tags) => search::view(s, theme, k),
+        _ => col(),
+    };
+    let title = s.right_view.map_or("Right sidebar", View::label);
+    let anchor = cx
+        .layout("right-sidebar-views")
+        .map(|[x, y, _, h]| PointerPress { x, y: y + h });
+    let views = tool(
+        "right-sidebar-views",
+        "Right sidebar views",
+        &icons::ELLIPSIS,
+        false,
+        k,
+    )
+    .on_press(move |s: &mut State, tx: &mut Tx| {
+        if let Some(at) = anchor.or_else(|| tx.press_point().map(|point| point.window())) {
+            menus::open(s, Target::RightSidebar, at);
+        }
+    });
+    let mut pane = Sidebar::new()
+        .label(title)
+        .inset(0.0)
+        .header_padding(metrics::SPACE_2, metrics::SPACE_1)
+        .header(heading(title, vec![views], k))
+        .body(body)
+        .build(k)
+        .key("right-sidebar")
+        .w(width)
+        .fill(color(theme.sidebar));
+    if !s.right_sidebar {
+        pane = pane.inert().a11y_hidden();
+    }
+    row()
+        .key("right-sidebar-slot")
+        .h_full()
+        .min_w(0.0)
+        .animated_width(
+            if s.right_sidebar { width } else { 0.0 },
+            ui::ease_out(motion::PANE_MS),
+        )
         .clip_x()
         .fill(color(theme.sidebar))
         .child(pane)
@@ -437,4 +544,10 @@ pub fn backlinks_scene(s: &mut State) {
 pub fn outline_scene(s: &mut State) {
     s.samples();
     s.view = View::Outline;
+}
+
+pub fn right_scene(s: &mut State) {
+    s.workspace_scene(false);
+    s.right_sidebar = true;
+    s.right_view = Some(View::Outline);
 }

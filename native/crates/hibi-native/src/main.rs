@@ -110,7 +110,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .children(formatting::toolbar(s, cx, theme, &kit))
                         .child(body)
                         .children(shell::footer(s, theme)),
-                ),
+                )
+                .children((!s.zen).then(|| sidebar::right(s, cx, theme, &kit))),
         )
     };
     if s.confirm_quit {
@@ -221,6 +222,7 @@ fn app(state: State) -> App<State> {
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
             ("outline", sidebar::outline_scene),
+            ("right-sidebar", sidebar::right_scene),
             ("backlinks", sidebar::backlinks_scene),
             ("search", sidebar::search::scene),
             ("tags", sidebar::search::tags_scene),

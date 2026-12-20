@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn right_sidebar_can_follow_the_note_while_the_file_explorer_stays_open() {
+    let dir = fixture();
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    rt.click("right-sidebar-toggle");
+    settle(&mut rt);
+    rt.click("right-sidebar-views");
+    settle(&mut rt);
+    rt.click("menu-view-outline");
+    settle(&mut rt);
+    assert_eq!(rt.state.view, crate::sidebar::View::Workspace);
+    assert_eq!(rt.state.right_view, Some(crate::sidebar::View::Outline));
+    assert!(rt.find("Alpha.md").is_some());
+    assert!(rt.find("outline-heading-0").is_some());
+
+    rt.click("right-sidebar-views");
+    settle(&mut rt);
+    rt.click("menu-view-search");
+    settle(&mut rt);
+    assert_eq!(rt.state.right_view, Some(crate::sidebar::View::Search));
+    assert!(rt.find("workspace-search-query").is_some());
+    rt.click("right-sidebar-toggle");
+    settle(&mut rt);
+    assert!(!rt.state.right_sidebar);
+    assert!(rt.state.sidebar);
+    rt.click("right-sidebar-toggle");
+    settle(&mut rt);
+    assert_eq!(rt.state.right_view, Some(crate::sidebar::View::Search));
+}
+
+#[test]
 fn outline_tracks_the_live_document_and_reveals_the_selected_heading() {
     let mut rt = runtime(State::load(None).unwrap().with_prefs(None));
     command(&mut rt, 'n');

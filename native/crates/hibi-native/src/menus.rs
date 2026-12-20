@@ -24,6 +24,7 @@ pub enum Target {
     Tab(Tab),
     Block(crate::block_drag::Block),
     Formatting(usize),
+    RightSidebar,
     /// A session note, by index.
     Note(usize),
     /// A folder in the list of known workspaces.
@@ -324,6 +325,24 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
                     .disabled(!available)
                 })
                 .collect(),
+        ),
+        Target::RightSidebar => (
+            "Right sidebar views".into(),
+            std::iter::once(item("no-right-view", "No view", |s, tx| {
+                crate::sidebar::show_right(s, None, tx)
+            }))
+            .chain(
+                crate::sidebar::View::RIGHT
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, view)| {
+                        let entry = item(view.key(), view.label(), move |s, tx| {
+                            crate::sidebar::show_right(s, Some(view), tx)
+                        });
+                        if i == 0 { entry.separated() } else { entry }
+                    }),
+            )
+            .collect(),
         ),
         Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
         Target::Note(index) => ("Note actions".into(), note_items(s, *index)),

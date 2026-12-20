@@ -153,7 +153,10 @@ fn narrow_window_reveals_new_tabs_and_sidebar_selections() {
         rt.pointer_move(x, y);
         settle(&mut rt);
         assert!(rt.try_click(&close).is_ok(), "close button for note {i}");
-        assert!(!rt.state.tabs.contains(&Tab::Note(i)));
+        assert!(
+            !rt.state.tabs.contains(&Tab::Note(i)),
+            "close button left note {i} open"
+        );
     }
 }
 

@@ -166,6 +166,8 @@ pub struct State {
     here: usize,
     next_blank: usize,
     pub sidebar: bool,
+    pub right_sidebar: bool,
+    pub right_view: Option<View>,
     /// What the sidebar shows.
     pub view: View,
     pub panes: crate::panes::Panes,
@@ -209,6 +211,8 @@ impl State {
             visited: Vec::new(),
             here: 0,
             sidebar: true,
+            right_sidebar: false,
+            right_view: None,
             view: View::default(),
             panes: Default::default(),
             block_drag: Default::default(),
