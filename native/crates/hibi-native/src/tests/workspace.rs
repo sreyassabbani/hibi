@@ -93,7 +93,7 @@ fn the_tree_lists_notes_expands_folders_and_opens_files_into_tabs() {
     // Folders first, then files. Collapsed folders hide their contents. Hidden things never show.
     assert!(rt.find("notes").is_some() && rt.find("Alpha.md").is_some());
     assert!(rt.find("notes/Beta.md").is_none());
-    assert!(rt.find(".git").is_none() && rt.find("image.png").is_none());
+    assert!(rt.find(".git").is_none() && rt.find("image.png").is_some());
     let (_, notes_y) = rt.find("notes").unwrap();
     let (_, alpha_y) = rt.find("Alpha.md").unwrap();
     assert!(notes_y < alpha_y);

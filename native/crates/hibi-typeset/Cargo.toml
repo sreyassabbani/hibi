@@ -13,7 +13,5 @@ ratex-svg = { version = "=0.1.16", features = ["embed-fonts"] }
 ratex-types = "=0.1.16"
 # Draws the SVG; the same version Typst's renderer uses.
 resvg = { version = "0.47", default-features = false }
-typst = "=0.15.1"
-typst-assets = { version = "=0.15.1", features = ["fonts"] }
-typst-render = "=0.15.1"
-typst-layout = "=0.15.1"
+# Reads the pages the Typst command writes.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }

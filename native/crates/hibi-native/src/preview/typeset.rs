@@ -1,20 +1,23 @@
-//! LaTeX math and Typst in the preview. One worker thread typesets, so typing never waits for it;
+//! LaTeX math and Typst in the preview. Worker threads typeset, so typing never waits for them;
 //! until a drawing arrives the note shows its source.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use hibi_theme::{Rgba8, metrics, type_scale};
 use hibi_typeset::{Drawing, Project, Rgb, Style};
+use hibi_workspace::tools::{self, Tool};
 use rune::{El, Family, InlineImage, Pixels, TextStyle, Tx, Waker, col, el, row, text};
 
 use super::{Ctx, EM, Widget, heading_level, reveal_source};
 use crate::session::{Origin, State};
-use crate::{BODY, color};
+use crate::{BODY, UI, color};
 
 /// Drawings kept beyond those on screen, so scrolling and undo don't typeset again.
 const KEPT: usize = 400;
@@ -32,11 +35,15 @@ pub enum Job {
         source: String,
         block: bool,
         project: Project,
+        /// The compiler to run.
+        program: PathBuf,
+        /// Counts changes to the files a document may import.
+        revision: u64,
     },
 }
 
 impl Job {
-    fn run(&self) -> Result<Vec<Drawing>, String> {
+    fn run(&self, moot: &dyn Fn() -> bool) -> Result<Vec<Drawing>, String> {
         match self {
             Self::Math {
                 latex,
@@ -48,7 +55,30 @@ impl Job {
                 source,
                 block,
                 project,
-            } => hibi_typeset::typst(source, *block, project),
+                program,
+                ..
+            } => hibi_typeset::typst(program, source, *block, project, moot),
+        }
+    }
+
+    /// Whether `other` draws the same source, perhaps from older imports.
+    fn same_source(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Typst {
+                    source: a,
+                    block: x,
+                    project: p,
+                    ..
+                },
+                Self::Typst {
+                    source: b,
+                    block: y,
+                    project: q,
+                    ..
+                },
+            ) => a == b && x == y && p == q,
+            _ => self == other,
         }
     }
 
@@ -89,14 +119,38 @@ pub enum Status {
 type Output = Option<Result<Vec<Drawing>, String>>;
 
 struct Worker {
-    jobs: Sender<Job>,
+    math: Sender<Job>,
+    /// Typst has its own thread: the first compile of a document may download packages.
+    typst: Sender<Job>,
     results: Receiver<(Job, Output)>,
+    /// How many whole documents were asked for, so compiling an outdated one can stop.
+    asked: Arc<AtomicU64>,
+}
+
+fn work(queue: &Receiver<Job>, send: &Sender<(Job, Output)>, asked: &AtomicU64, wake: &Waker) {
+    while let Ok(first) = queue.recv() {
+        let batch: Vec<Job> = std::iter::once(first).chain(queue.try_iter()).collect();
+        for (i, job) in batch.iter().enumerate() {
+            let whole = matches!(job, Job::Typst { block: false, .. });
+            let turn = asked.load(Ordering::Relaxed);
+            let moot = || whole && asked.load(Ordering::Relaxed) != turn;
+            let replaced = batch[i + 1..].iter().any(|newer| job.superseded_by(newer));
+            let output = (!replaced).then(|| job.run(&moot)).filter(|_| !moot());
+            if send.send((job.clone(), output)).is_err() {
+                return;
+            }
+            wake();
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Typesetter {
     worker: Option<Worker>,
     entries: RefCell<HashMap<Job, (Status, u64)>>,
+    revision: std::cell::Cell<u64>,
+    /// Where Typst was found for each folder asked about.
+    programs: RefCell<HashMap<Option<PathBuf>, Option<Tool>>>,
     /// Counts the previews built, to tell which drawings are still in use.
     turn: std::cell::Cell<u64>,
     /// The last pages of the Typst document on screen, shown while the next version compiles.
@@ -105,22 +159,36 @@ pub struct Typesetter {
 
 impl Typesetter {
     pub fn attach_waker(&mut self, wake: Waker) {
-        let (jobs, queue) = mpsc::channel::<Job>();
         let (send, results) = mpsc::channel();
-        std::thread::spawn(move || {
-            while let Ok(first) = queue.recv() {
-                let batch: Vec<Job> = std::iter::once(first).chain(queue.try_iter()).collect();
-                for (i, job) in batch.iter().enumerate() {
-                    let moot = batch[i + 1..].iter().any(|newer| job.superseded_by(newer));
-                    let output = (!moot).then(|| job.run());
-                    if send.send((job.clone(), output)).is_err() {
-                        return;
-                    }
-                    wake();
-                }
-            }
+        let asked = Arc::new(AtomicU64::new(0));
+        let spawn = || {
+            let (jobs, queue) = mpsc::channel::<Job>();
+            let (send, asked, wake) = (send.clone(), asked.clone(), wake.clone());
+            std::thread::spawn(move || work(&queue, &send, &asked, &wake));
+            jobs
+        };
+        self.worker = Some(Worker {
+            math: spawn(),
+            typst: spawn(),
+            results,
+            asked,
         });
-        self.worker = Some(Worker { jobs, results });
+    }
+
+    /// A file that a Typst document might import changed, so documents compile again.
+    pub fn files_changed(&self, changed: &BTreeSet<PathBuf>) {
+        let matters = changed.iter().any(|path| {
+            let kind = path.extension().unwrap_or_default().to_ascii_lowercase();
+            kind != "md" && kind != "markdown"
+        });
+        if matters {
+            self.revision.set(self.revision.get() + 1);
+        }
+    }
+
+    /// Forgets where Typst was found, because settings or the workspace changed.
+    pub fn look_again(&self) {
+        self.programs.borrow_mut().clear();
     }
 
     /// Takes in finished drawings. Returns whether any arrived.
@@ -174,13 +242,29 @@ impl Typesetter {
             *used = self.turn.get();
             return status.clone();
         }
+        // Keep showing the last drawing of this source while its imports are read again.
+        let before = entries
+            .iter()
+            .filter(|(old, _)| old.same_source(&job))
+            .find(|(_, (status, _))| matches!(status, Status::Ready(_)))
+            .map(|(_, (status, _))| status.clone());
         let Some(worker) = &self.worker else {
             return Status::Pending;
         };
-        if worker.jobs.send(job.clone()).is_ok() {
-            entries.insert(job, (Status::Pending, self.turn.get()));
+        let queue = match &job {
+            Job::Math { .. } => &worker.math,
+            Job::Typst { block, .. } => {
+                if !block {
+                    worker.asked.fetch_add(1, Ordering::Relaxed);
+                }
+                &worker.typst
+            }
+        };
+        let status = before.unwrap_or(Status::Pending);
+        if queue.send(job.clone()).is_ok() {
+            entries.insert(job, (status.clone(), self.turn.get()));
         }
-        Status::Pending
+        status
     }
 }
 
@@ -188,21 +272,103 @@ fn rgb(c: Rgba8) -> Rgb {
     [c.r, c.g, c.b]
 }
 
-/// Where a note's Typst may read files from: its workspace, or its folder outside one.
+/// The folder a note's Typst reads from: the workspace, or for a note opened on its own the
+/// project around it, or its own folder.
+fn root(s: &State, path: &Path) -> Option<PathBuf> {
+    let workspace = s.workspace.as_ref().map(|ws| ws.root.as_path());
+    if let Some(root) = workspace.filter(|root| path.starts_with(root)) {
+        return Some(root.to_owned());
+    }
+    let folder = path.parent()?;
+    let marks = [".git", ".devenv", "devenv.nix", "flake.nix", "typst.toml"];
+    let home = std::env::home_dir();
+    let project = folder
+        .ancestors()
+        .take_while(|dir| Some(*dir) != home.as_deref())
+        .find(|dir| marks.iter().any(|mark| dir.join(mark).exists()));
+    Some(project.unwrap_or(folder).to_owned())
+}
+
 fn project(s: &State, index: usize) -> Project {
     let Origin::File(path) = &s.notes[index].origin else {
         return Project::default();
     };
-    let workspace = s.workspace.as_ref().map(|ws| ws.root.as_path());
-    let root = workspace
-        .filter(|root| path.starts_with(root))
-        .or(path.parent());
+    let root = root(s, path);
+    let entry = root.as_ref().and_then(|root| path.strip_prefix(root).ok());
     Project {
-        root: root.map(Path::to_owned),
-        entry: root
-            .and_then(|root| path.strip_prefix(root).ok())
-            .map_or_else(String::new, |rel| rel.to_string_lossy().into_owned()),
+        entry: entry.map_or_else(String::new, |rel| rel.to_string_lossy().into_owned()),
+        root,
     }
+}
+
+/// The Typst compiler for a note, or for the open workspace without one.
+pub fn compiler(s: &State, index: Option<usize>) -> Option<Tool> {
+    let workspace = s.workspace.as_ref().map(|ws| ws.root.clone());
+    let (folder, root) = match index.map(|i| &s.notes[i].origin) {
+        Some(Origin::File(path)) => (path.parent().map(Path::to_owned), root(s, path)),
+        _ => (workspace.clone(), workspace),
+    };
+    let key = folder.clone();
+    if let Some(found) = s.typeset.programs.borrow().get(&key) {
+        return found.clone();
+    }
+    let found = tools::find(
+        "typst",
+        s.ui.prefs.typst.as_deref(),
+        folder.as_deref(),
+        root.as_deref(),
+    );
+    s.typeset.programs.borrow_mut().insert(key, found.clone());
+    found
+}
+
+fn open_setup(s: &mut State, _: &mut Tx) {
+    s.ui.open = true;
+    s.ui.section = crate::settings::Section::Dependencies;
+}
+
+/// Says that there is no compiler, with a way to set one up.
+fn setup(key: String, theme: &hibi_theme::Colors) -> El {
+    let chosen = "Install Typst, or choose where it is in Settings.";
+    col()
+        .key(key)
+        .w_full()
+        .gap(metrics::SPACE_2)
+        .padding(metrics::SPACE_4)
+        .radius(metrics::RADIUS_CONTROL)
+        .fill(color(theme.surface))
+        .border(1.0, color(theme.border))
+        .items_start()
+        .child(
+            text("Typst isn’t set up")
+                .font(TextStyle {
+                    weight: 500.0,
+                    ..UI
+                })
+                .color(color(theme.ink)),
+        )
+        .child(
+            text(format!("Hibi couldn’t find it on this computer. {chosen}"))
+                .font(UI)
+                .color(color(theme.muted))
+                .wrap(),
+        )
+        .child(
+            row()
+                .key("set-up-typst")
+                .role("button")
+                .label("Set up Typst")
+                .focusable(true)
+                .h(metrics::CONTROL_HEIGHT)
+                .px(metrics::SPACE_3)
+                .center_y()
+                .radius(metrics::RADIUS_CONTROL)
+                .border(1.0, color(theme.border))
+                .fill(color(theme.background))
+                .hover_fill(color(theme.active))
+                .on_press(open_setup)
+                .child(text("Set up Typst").font(UI).color(color(theme.ink))),
+        )
 }
 
 fn picture(sheet: &Sheet, label: &str) -> El {
@@ -306,10 +472,17 @@ impl Ctx<'_> {
         let at = self
             .child(i, "CodeText")
             .map_or(range.start, |k| self.range(k).start);
+        let Some(tool) = compiler(s, Some(index)) else {
+            let note = setup(format!("typst-setup-{}", range.start), self.theme);
+            self.out.widgets.push(Widget::below(range.end, note));
+            return false;
+        };
         let status = s.typeset.get(Job::Typst {
             source: source.clone(),
             block: true,
             project: project(s, index),
+            program: tool.path,
+            revision: s.typeset.revision.get(),
         });
         match status {
             Status::Ready(sheets) if !self.touched(&range) && !sheets.is_empty() => {
@@ -452,18 +625,30 @@ impl Ctx<'_> {
 
 /// A `.typ` file's pages, in place of the editor. Source view edits it.
 pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
+    let Some(tool) = compiler(s, Some(index)) else {
+        return setup("typst-setup".into(), theme);
+    };
     let project = project(s, index);
     s.typeset.begin();
     let status = s.typeset.get(Job::Typst {
         source: s.notes[index].edit.text.clone(),
         block: false,
         project: project.clone(),
+        program: tool.path,
+        revision: s.typeset.revision.get(),
     });
     let mut last = s.typeset.pages.borrow_mut();
     if let Status::Ready(sheets) = &status {
         *last = Some((project.clone(), sheets.clone()));
     }
     let sheets = last.as_ref().filter(|(of, _)| *of == project);
+    if sheets.is_none() && matches!(status, Status::Pending) {
+        return text("Typesetting…")
+            .key("typst-progress")
+            .role("status")
+            .font(UI)
+            .color(color(theme.muted));
+    }
     let mut view = col().key("typst-pages").w_full().gap(metrics::SPACE_4);
     if let Status::Failed(err) = &status {
         view = view.child(

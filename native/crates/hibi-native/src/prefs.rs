@@ -21,6 +21,8 @@ const AUTOSAVE: &str = "autosave";
 const STARTUP: &str = "startup";
 const EDITOR: &str = "editor";
 const WINDOW: &str = "window";
+const WORKSPACE: &str = "workspace";
+const TOOLS: &str = "tools";
 const ELECTRON: &str = "importedElectronHotkeys";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +123,10 @@ pub struct Prefs {
     pub hotkeys: BTreeMap<String, String>,
     pub autosave: Autosave,
     pub editor: Editor,
+    /// List files of every type in the sidebar, not only notes.
+    pub all_files: bool,
+    /// The `typst` command to run. Without a choice, Hibi looks for it.
+    pub typst: Option<PathBuf>,
     /// Show the status bar under the note.
     pub status_bar: bool,
     /// Outline the control that has keyboard focus.
@@ -147,6 +153,8 @@ impl Default for Prefs {
             hotkeys: BTreeMap::new(),
             autosave: Autosave::default(),
             editor: Editor::default(),
+            all_files: true,
+            typst: None,
             status_bar: true,
             focus_outlines: true,
             reopen_workspace: true,
@@ -259,11 +267,20 @@ impl Prefs {
                 .filter(|p| *p <= Editor::MAX_PADDING)
                 .unwrap_or(defaults.padding),
         };
+        let all_files = flag(WORKSPACE, "showAllFiles", true);
+        let typst = prefs
+            .root
+            .get(TOOLS)
+            .and_then(|t| t.get("typst"))
+            .and_then(Value::as_str)
+            .map(PathBuf::from);
         let (status_bar, focus_outlines) = (
             flag(WINDOW, "statusBar", true),
             flag(WINDOW, "focusOutlines", true),
         );
         prefs.editor = editor;
+        prefs.all_files = all_files;
+        prefs.typst = typst;
         prefs.status_bar = status_bar;
         prefs.focus_outlines = focus_outlines;
         prefs
@@ -330,6 +347,12 @@ impl Prefs {
         table.insert("tabIndents".into(), self.editor.tab_indents.into());
         table.insert("indent".into(), self.editor.indent.text().into());
         table.insert("padding".into(), self.editor.padding.into());
+        object(&mut root, WORKSPACE).insert("showAllFiles".into(), self.all_files.into());
+        let table = object(&mut root, TOOLS);
+        match &self.typst {
+            Some(path) => table.insert("typst".into(), path.to_string_lossy().into()),
+            None => table.remove("typst"),
+        };
         let table = object(&mut root, WINDOW);
         table.insert("statusBar".into(), self.status_bar.into());
         table.insert("focusOutlines".into(), self.focus_outlines.into());

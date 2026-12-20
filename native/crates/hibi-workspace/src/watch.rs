@@ -70,15 +70,19 @@ impl Watcher {
     }
 }
 
-/// Hidden names (`.git`, our own `.tmp` staging files) and `node_modules` never matter to the
-/// tree or to open notes.
+/// Hidden folders, our own `.tmp` staging files, `.DS_Store` and `node_modules` never matter to
+/// the tree or to open notes.
 fn ignored(base: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(base) else {
         return true;
     };
-    rel.components().any(|part| {
+    let count = rel.components().count();
+    rel.components().enumerate().any(|(i, part)| {
         let part = part.as_os_str().to_string_lossy();
-        part.starts_with('.') || part == "node_modules"
+        let folder = i + 1 < count || path.is_dir();
+        part == "node_modules"
+            || part == ".DS_Store"
+            || (part.starts_with('.') && (folder || part.ends_with(".tmp")))
     })
 }
 
@@ -185,7 +189,7 @@ mod tests {
         let dir = TempDir::new();
         let (watcher, wakes) = start(&dir);
         dir.write(".git/HEAD", "ref");
-        dir.write(".secret.md", "x");
+        dir.write(".secret/a.md", "x");
         crate::write_atomic(&dir.path().join("saved.md"), "text").unwrap();
         let got = collect(&watcher, &wakes, |c| {
             c.paths.contains(&dir.path().join("saved.md"))

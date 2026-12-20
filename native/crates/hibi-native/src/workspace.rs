@@ -12,7 +12,7 @@ use rune::{Color, El, FileDialogOptions, Tx, WakeKey, col, row, text};
 use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle, glyphs};
 
 use crate::menus::{self, Target};
-use crate::session::{Conflict, Note, Origin, State};
+use crate::session::{Conflict, Note, Origin, State, Tab};
 use crate::sidebar::{self, Backlinks, View};
 use crate::{UI, color, ui};
 
@@ -83,7 +83,7 @@ impl State {
             Ok(_) => return self.drop_recent(path, io::Error::other("It isn’t a folder.")),
             Err(err) => return self.drop_recent(path, err),
         };
-        let entries = scan(&root)?;
+        let entries = scan(&root, self.ui.prefs.all_files)?;
         let watcher = self.watch(&root);
         let name = folder_name(&root);
         if let Some(recents) = &self.recents {
@@ -102,6 +102,7 @@ impl State {
         self.backlinks = Backlinks::default();
         self.backlinks.invalidate_inventory();
         self.search.workspace_changed();
+        self.typeset.look_again();
         self.sidebar = true;
         self.error = None;
         self.select_active_in_tree();
@@ -181,8 +182,15 @@ impl State {
         Err(err)
     }
 
-    /// Notes the workspace holds, as `/`-separated paths from its root, for quick open.
+    /// The notes the workspace holds, as `/`-separated paths from its root.
     pub fn workspace_files(&self) -> Vec<String> {
+        let mut files = self.listed_files();
+        files.retain(|path| hibi_workspace::is_document_name(path));
+        files
+    }
+
+    /// Every file the sidebar lists, for quick open.
+    pub fn listed_files(&self) -> Vec<String> {
         self.workspace.as_ref().map_or_else(Vec::new, |ws| {
             ws.entries
                 .iter()
@@ -204,6 +212,9 @@ impl State {
 
     pub fn active_relative(&self) -> Option<String> {
         let ws = self.workspace.as_ref()?;
+        if let Some(Tab::Other(i)) = self.active {
+            return relative(&ws.root, self.others.get(i)?);
+        }
         match &self.notes.get(self.active_note()?)?.origin {
             Origin::File(path) => relative(&ws.root, path),
             _ => None,
@@ -241,7 +252,7 @@ impl State {
         let Some(ws) = &mut self.workspace else {
             return false;
         };
-        let entries = match scan(&ws.root) {
+        let entries = match scan(&ws.root, self.ui.prefs.all_files) {
             Ok(entries) => entries,
             Err(err) => {
                 self.error = Some(format!("Couldn’t read {}. {err}", ws.root.display()));
@@ -446,6 +457,7 @@ impl State {
     fn apply_changes(&mut self, changes: Changes) -> bool {
         if let Some(ws) = &self.workspace {
             self.backlinks.invalidate_disk(&ws.root, &changes);
+            self.typeset.files_changed(&changes.paths);
         }
         self.search.invalidate();
         // The search view refreshes its results on the next poll.
@@ -617,6 +629,7 @@ impl State {
             ("Projects/Hibi/Roadmap.md", "# Roadmap\n"),
             ("Projects/Hibi/Notes 2.md", "# Notes 2\n"),
             ("Projects/Hibi/Notes 10.md", "# Notes 10\n"),
+            ("Projects/Hibi/budget.csv", "item,cost\nseeds,12\n"),
         ] {
             let file = dir.join(path);
             let _ = std::fs::create_dir_all(file.parent().expect("parent"));

@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(target_os = "macos")]
+mod control_tab;
 mod editing;
 mod editor_find;
 mod files;
@@ -6,6 +8,7 @@ mod icons;
 mod links;
 mod menus;
 mod note_index;
+mod other_file;
 mod palette;
 mod prefs;
 mod preview;
@@ -51,7 +54,7 @@ fn color(value: Rgba8) -> Color {
 
 fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El {
     let note = &s.notes[index];
-    let preview = if s.source {
+    let preview = if s.source || !note.is_formatted() {
         s.images.clear();
         Preview::default()
     } else {
@@ -145,7 +148,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         match s.active_note() {
             Some(i) if s.notes[i].is_typst() && !s.source => typst_document(s, i, theme, &kit),
             Some(i) => document(s, i, theme, &kit),
-            None => shell::welcome(s, theme, &kit),
+            None => match s.active {
+                Some(session::Tab::Other(i)) => other_file::page(s, i, theme, &kit),
+                _ => shell::welcome(s, theme, &kit),
+            },
         }
     };
 
@@ -231,7 +237,12 @@ fn main() -> ExitCode {
             eprintln!("Hibi: Unknown theme {id:?}, using your saved colorscheme.");
         }
     }
-    app(state).run();
+    let app = app(state);
+    #[cfg(target_os = "macos")]
+    if !rune::is_headless() {
+        control_tab::watch(app.handle());
+    }
+    app.run();
     ExitCode::SUCCESS
 }
 
@@ -335,6 +346,11 @@ fn app(state: State) -> App<State> {
             }),
             ("preview", preview::showcase),
             ("preview-media", preview::media),
+            ("other-file", other_file::scene),
+            ("typst-setup", preview::typst_setup_scene),
+            ("settings-dependencies", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Dependencies)
+            }),
             ("preview-math", preview::math),
             ("typst", preview::typst_scene),
             ("editor-find", editor_find::showcase),

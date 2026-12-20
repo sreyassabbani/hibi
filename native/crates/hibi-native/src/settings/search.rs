@@ -40,6 +40,18 @@ fn index() -> Vec<Entry> {
             "startup launch open recent folder",
         ),
         entry(
+            Section::Workspace,
+            "setting-show-all-files",
+            "Show all files in sidebar",
+            "hidden types explorer",
+        ),
+        entry(
+            Section::Dependencies,
+            "setting-typst",
+            "Typst",
+            "compiler path program install",
+        ),
+        entry(
             Section::Editor,
             "setting-spell-check",
             "Spell check",

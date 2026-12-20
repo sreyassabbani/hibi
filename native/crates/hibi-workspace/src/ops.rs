@@ -158,7 +158,9 @@ fn check_target(from: &Path, to: &Path) -> io::Result<()> {
     if folder && to.starts_with(from) {
         return refuse("A folder cannot be placed inside itself. Choose another location.");
     }
-    if !folder && !is_document_name(&to.to_string_lossy()) {
+    // A note that stopped being one would leave the sidebar. Other files can have any name.
+    let name = |path: &Path| is_document_name(&path.to_string_lossy());
+    if !folder && name(from) && !name(to) {
         return refuse("Use a supported file extension: .md, .markdown, .txt or .typ.");
     }
     Ok(())

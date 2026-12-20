@@ -85,6 +85,35 @@ impl ImageView<'_> {
     }
 }
 
+/// The picture in the file at `path`, once it is decoded. `None` if it isn't one.
+pub fn picture(s: &State, path: &Path) -> Option<rune::El> {
+    let kind = path.extension()?.to_string_lossy().to_lowercase();
+    if !matches!(
+        kind.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp"
+    ) {
+        return None;
+    }
+    let file = LocalImage {
+        direct: path.to_owned(),
+        fallback: None,
+        website_path: false,
+    };
+    let image = s.images.begin().load(file)?;
+    if !image.is_ready() {
+        // Nothing yet, rather than a claim that it can't be opened.
+        return Some(el());
+    }
+    let [w, h] = image.intrinsic_size()?;
+    (w > 0.0 && h > 0.0).then(|| {
+        el().pixels(image.pixels())
+            .w(w)
+            .max_w_full()
+            .max_h_full()
+            .aspect_ratio(w / h)
+    })
+}
+
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct LocalImage {
     direct: PathBuf,

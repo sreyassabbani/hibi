@@ -2,10 +2,10 @@
 //! both functions are meant to run off its thread.
 
 mod math;
-mod typeset;
+mod typst;
 
 pub use math::{Style, formula};
-pub use typeset::{Project, typst};
+pub use typst::{Project, typst};
 
 /// An opaque sRGB color.
 pub type Rgb = [u8; 3];
@@ -30,7 +30,7 @@ impl std::fmt::Debug for Drawing {
 
 pub(crate) const SCALE: f64 = 2.0;
 
-fn straight(pixels: &resvg::tiny_skia::Pixmap) -> Vec<u8> {
+fn straight(pixels: &tiny_skia::Pixmap) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(pixels.data().len());
     for pixel in pixels.pixels() {
         let c = pixel.demultiply();
@@ -39,8 +39,8 @@ fn straight(pixels: &resvg::tiny_skia::Pixmap) -> Vec<u8> {
     rgba
 }
 
-/// Runs a typesetting library on source a person is still typing. Either one panicking on it is
-/// a bug there, not a reason to lose the note.
+/// Runs a typesetting library on source a person is still typing. One panicking on it is a bug
+/// there, not a reason to lose the note.
 fn guard<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err("This could not be typeset.".into()))

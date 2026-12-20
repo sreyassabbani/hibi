@@ -45,11 +45,11 @@ a cell reveals its table's Markdown with the caret at the cell. Local inline
 Markdown image links render as image widgets below their source line. VoiceOver
 reads both as Markdown source, because Rune presents a text field as text only.
 `$…$` and `$$` LaTeX is typeset by RaTeX, a Rust port of KaTeX, from Hibi's own
-math grammar, and ```` ```typst ```` fences by the Typst compiler. A paragraph
+math grammar, and ```` ```typst ```` fences by the installed Typst. A paragraph
 with inline math is drawn whole, so the caret brings back its full source rather
 than one formula's. Normal view shows a `.typ` document's typeset pages and Source
-view edits it. Both run on one worker thread. Typst reads only workspace files and
-never downloads packages. `.tex` documents, which need Tectonic, aren't supported.
+view edits it. Both run on worker threads. Typst compiles a staged copy of links to
+the project, so unsaved text previews and nothing is written beside the note. `.tex` documents, which need Tectonic, aren't supported.
 HTML,
 footnotes and frontmatter show as source. What a Rune text input can't express,
 and so differs from Electron:
@@ -136,9 +136,12 @@ Sources: `spike/RESULTS.md` and the research reports (`~/workflow/hibi-perf/rese
    fonts and metrics without a second JavaScript bundle or an HTML renderer. The
    Chromium formula comparison above is still to be done.
 6. **Typst:** the exact compiler fork Hibi bundles today, with SVG export drawn natively. It runs in a separate helper process that can be killed. Size is watched: today's Typst addon alone is bigger than 30 MB.
-   *Changed on 2026-12-19:* for now Typst 0.15.1 runs inside the app on a worker
-   thread and draws pixels. A runaway document can hold up other drawings, but not
-   typing.
+   *Changed on 2026-12-19:* Hibi ships no compiler. It runs the `typst` command on this
+   computer, so the version matches the project, packages download on first use and
+   the app is 40 MB smaller. `hibi_workspace::tools` looks at the path chosen in
+   **Settings → Dependencies**, then the project's environment, then `PATH` and the
+   usual package managers' folders. It never runs a program stored in the workspace.
+   Tectonic or `latexmk` for `.tex` documents can use the same lookup.
 7. **Binary size:** prune Rune's default features to what Hibi uses. The spike's 42 MB stripped binary includes media, PDF preview and spellcheck.
 
 ## Pixel parity: how "not a pixel changes" is enforced

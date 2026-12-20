@@ -205,15 +205,26 @@ fn section(theme: &Colors, title: &str, key: &str, rows: Vec<El>) -> El {
 }
 
 pub fn workspace(s: &State, theme: &Colors, k: &Kit) -> El {
-    let rows = vec![toggle_row(
-        s,
-        theme,
-        k,
-        "reopen-workspace",
-        "Reopen last workspace",
-        "Open the workspace you used last when Hibi starts. Turn this off to start empty.",
-        |p| &mut p.reopen_workspace,
-    )];
+    let rows = vec![
+        toggle_row(
+            s,
+            theme,
+            k,
+            "reopen-workspace",
+            "Reopen last workspace",
+            "Open the workspace you used last when Hibi starts. Turn this off to start empty.",
+            |p| &mut p.reopen_workspace,
+        ),
+        toggle_row(
+            s,
+            theme,
+            k,
+            "show-all-files",
+            "Show all files in sidebar",
+            "Show files of any type, including hidden files. Pictures open here, and other files that aren’t text open in their own app.",
+            |p| &mut p.all_files,
+        ),
+    ];
     col()
         .key("workspace-settings")
         .w_full()

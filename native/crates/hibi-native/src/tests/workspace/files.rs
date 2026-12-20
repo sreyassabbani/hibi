@@ -279,3 +279,60 @@ fn the_workspaces_view_switches_and_forgets_folders() {
     assert_eq!(rt.state.recent, [dir.0.join("workspace")]);
     assert!(second.exists());
 }
+
+#[test]
+fn every_file_is_listed_and_one_that_is_not_text_says_so() {
+    let dir = fixture();
+    dir.file("workspace/data.csv", "a,b\n1,*2*\n");
+    dir.file("workspace/.env", "KEY=1\n");
+    std::fs::write(dir.0.join("workspace/song.mp3"), [0u8, 255, 1, 2]).unwrap();
+    let mut rt = open(&dir, false);
+    settle(&mut rt);
+    for file in ["data.csv", ".env", "song.mp3", "image.png"] {
+        assert!(rt.find(file).is_some(), "{file}");
+    }
+    assert!(rt.find(".git").is_none());
+
+    // Text of any kind opens as it is, and saves.
+    rt.click("data.csv");
+    settle(&mut rt);
+    let i = rt.state.active_note().unwrap();
+    assert!(!rt.state.notes[i].is_formatted());
+    type_text(&mut rt, "x,y\n");
+    command(&mut rt, 's');
+    assert!(dir.read("workspace/data.csv").contains("x,y\n"));
+
+    rt.click("song.mp3");
+    settle(&mut rt);
+    assert!(rt.find("open-elsewhere").is_some());
+    assert_eq!(rt.state.active_note(), None);
+    rt.click("show-in-finder");
+    assert_eq!(rt.take_path_requests().len(), 1);
+    let tabs = rt.state.tabs.len();
+    rt.click("song.mp3");
+    assert_eq!(rt.state.tabs.len(), tabs, "one tab per file");
+
+    // Turned off, the sidebar lists notes only, at once.
+    command(&mut rt, ',');
+    rt.click("settings-workspace");
+    rt.frame(DT);
+    rt.click("show-all-files");
+    rt.click("settings-back");
+    settle(&mut rt);
+    assert!(rt.find("data.csv").is_none() && rt.find("Alpha.md").is_some());
+}
+
+#[test]
+fn typst_without_a_compiler_leads_to_settings() {
+    let dir = fixture();
+    dir.file("workspace/Desk.typ", "= Desk\n");
+    let mut rt = open(&dir, false);
+    rt.state.ui.prefs.typst = Some(dir.0.join("nowhere/typst"));
+    rt.click("Desk.typ");
+    settle(&mut rt);
+    rt.click("set-up-typst");
+    settle(&mut rt);
+    assert!(rt.find("setting-typst").is_some());
+    rt.click("typst-automatic");
+    assert_eq!(rt.state.ui.prefs.typst, None);
+}

@@ -6,6 +6,7 @@ mod atomic;
 pub mod ops;
 mod recents;
 mod scan;
+pub mod tools;
 mod watch;
 
 pub use atomic::{write_atomic, write_atomic_if_unchanged};

@@ -26,7 +26,7 @@ use rune::{
 
 use crate::color;
 use crate::session::State;
-pub use images::Images;
+pub use images::{Images, picture};
 
 /// The editor's font size, which every `em` below is relative to.
 pub const EM: f32 = hibi_theme::type_scale::EDITOR;
@@ -560,6 +560,12 @@ pub fn typst_scene(s: &mut State) {
     let source = "= A quieter desk\n\nKeep ideas *close* to where you find them.\n\n$ integral_0^1 x dif x = 1/2 $\n\n#table(columns: 2, [Plant], [Sow], [Basil], [April])\n";
     let _ = std::fs::write(root.join("Desk.typ"), source);
     let _ = s.open_file(&root.join("Desk.typ"));
+}
+
+/// A Typst document with no compiler to set it.
+pub fn typst_setup_scene(s: &mut State) {
+    typst_scene(s);
+    s.ui.prefs.typst = Some("/nowhere/typst".into());
 }
 
 pub fn showcase(s: &mut State) {

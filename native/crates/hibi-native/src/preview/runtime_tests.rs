@@ -375,3 +375,32 @@ fn typst_fences_and_documents_are_typeset_and_errors_say_why() {
     rt.frame(DT);
     assert!(has_element(&rt, "note-editor"));
 }
+
+#[test]
+#[ignore = "manual check of a real document: set HIBI_NOTE to a .typ file"]
+fn a_real_typst_document_is_typeset() {
+    let path = std::env::var_os("HIBI_NOTE").expect("HIBI_NOTE");
+    let state = State::load(Some(std::path::Path::new(&path))).unwrap();
+    let mut rt = app(state).headless_runtime((1050.0, 900.0), Env::new(true, 2.0));
+    let started = std::time::Instant::now();
+    while !has_element(&rt, "typst-page-0") {
+        rt.frame(DT);
+        let shown: Vec<_> = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect();
+        assert!(!has_element(&rt, "typst-error"), "{shown:?}");
+        assert!(started.elapsed().as_secs() < 60, "timed out");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let pages = rt
+        .elements()
+        .iter()
+        .filter(|e| {
+            let key = e.key.as_deref().unwrap_or("");
+            key.starts_with("typst-page-")
+        })
+        .count();
+    println!("{pages} pages in {:.2?}", started.elapsed());
+}

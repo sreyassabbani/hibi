@@ -22,16 +22,17 @@ pub fn is_document_name(name: &str) -> bool {
         .any(|known| extension.eq_ignore_ascii_case(known))
 }
 
-/// Lists a workspace like Electron does: documents and every folder, without dotfiles or dot
-/// folders (so `.git`), `node_modules` or symbolic links. Entries come folder-first by name,
+/// Lists a workspace like Electron does: every folder, and documents or with `all` every file.
+/// Dotfiles show only with `all`. Dot folders (so `.git`), `node_modules` and symbolic links
+/// never do. Entries come folder-first by name,
 /// each folder followed by its contents, so the order is stable between scans.
-pub fn scan(root: &Path) -> io::Result<Vec<Entry>> {
+pub fn scan(root: &Path, all: bool) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    walk(root, "", &mut entries, true)?;
+    walk(root, "", &mut entries, true, all)?;
     Ok(entries)
 }
 
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>, root: bool) -> io::Result<()> {
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>, root: bool, all: bool) -> io::Result<()> {
     let read = match fs::read_dir(dir) {
         Ok(read) => read,
         // A subfolder that vanished or is unreadable shows as empty. The root must exist.
@@ -47,10 +48,11 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>, root: bool) -> io::Resul
         let Ok(kind) = child.file_type() else {
             continue;
         };
-        if name.starts_with('.') || name == "node_modules" || kind.is_symlink() {
+        let hidden = name.starts_with('.') && (kind.is_dir() || !all);
+        if hidden || name == ".DS_Store" || name == "node_modules" || kind.is_symlink() {
             continue;
         }
-        if kind.is_dir() || (kind.is_file() && is_document_name(&name)) {
+        if kind.is_dir() || (kind.is_file() && (all || is_document_name(&name))) {
             children.push((name, kind.is_dir()));
         }
     }
@@ -67,7 +69,7 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>, root: bool) -> io::Resul
             dir: is_dir,
         });
         if is_dir {
-            walk(&dir.join(&name), &path, out, false)?;
+            walk(&dir.join(&name), &path, out, false, all)?;
         }
     }
     Ok(())
@@ -139,7 +141,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("empty")).unwrap();
         std::os::unix::fs::symlink(dir.path().join("b.md"), dir.path().join("link.md")).unwrap();
 
-        let paths: Vec<_> = scan(dir.path())
+        let paths: Vec<_> = scan(dir.path(), false)
             .unwrap()
             .into_iter()
             .map(|e| (e.path, e.dir))
@@ -163,14 +165,26 @@ mod tests {
             expected.map(|(p, d)| (p.to_owned(), d)).to_vec(),
             "folders first, then natural name order, depth first"
         );
+        let all = scan(dir.path(), true).unwrap();
+        let extra: Vec<_> = all
+            .iter()
+            .filter(|e| !e.dir && !is_document_name(&e.name))
+            .map(|e| e.path.as_str())
+            .collect();
+        assert_eq!(extra, ["image.png", "noext"]);
+        assert!(all.iter().any(|e| e.path == ".hidden.md"));
+        assert!(
+            all.iter()
+                .all(|e| !e.path.contains('/') || !e.path.starts_with('.'))
+        );
     }
 
     #[test]
     fn a_missing_root_is_an_error_but_a_vanished_subfolder_is_not() {
         let dir = TempDir::new();
-        assert!(scan(&dir.path().join("nope")).is_err());
+        assert!(scan(&dir.path().join("nope"), true).is_err());
         dir.write("sub/a.md", "");
-        assert_eq!(scan(dir.path()).unwrap().len(), 2);
+        assert_eq!(scan(dir.path(), false).unwrap().len(), 2);
     }
 
     #[test]

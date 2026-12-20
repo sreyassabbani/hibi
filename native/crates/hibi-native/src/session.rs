@@ -70,6 +70,10 @@ impl Note {
 
     pub fn reparse(&mut self, parser: &Parser) {
         self.headings.take();
+        if !self.is_formatted() {
+            self.nodes.clear();
+            return;
+        }
         self.nodes = parser.edit(&self.edit.text).unwrap_or_else(|err| {
             eprintln!("Hibi preview: {err}");
             Vec::new()
@@ -79,6 +83,16 @@ impl Note {
     /// Whether this is a Typst document, which is typeset as pages rather than styled in place.
     pub fn is_typst(&self) -> bool {
         self.title.to_ascii_lowercase().ends_with(".typ")
+    }
+
+    /// Whether the formatted view applies. Other text files show as they are.
+    pub fn is_formatted(&self) -> bool {
+        match &self.origin {
+            Origin::File(path) => {
+                hibi_workspace::is_document_name(&path.to_string_lossy()) && !self.is_typst()
+            }
+            Origin::Sample | Origin::Draft => true,
+        }
     }
 
     pub fn changed(&self) -> bool {
@@ -99,6 +113,8 @@ impl Note {
 pub enum Tab {
     Note(usize),
     Blank(usize),
+    /// A file that isn't text, by index in [`State::others`].
+    Other(usize),
 }
 
 impl Tab {
@@ -106,8 +122,21 @@ impl Tab {
         match self {
             Self::Note(i) => format!("note-{i}"),
             Self::Blank(i) => format!("blank-{i}"),
+            Self::Other(i) => format!("other-{i}"),
         }
     }
+}
+
+/// Files this large open in another app: the editor would be slow.
+const MAX_TEXT: u64 = 8 * 1024 * 1024;
+
+/// The file's text, or `None` if it isn't text Hibi can edit.
+fn read_text(path: &Path) -> std::io::Result<Option<String>> {
+    if path.metadata()?.len() > MAX_TEXT {
+        return Ok(None);
+    }
+    let text = String::from_utf8(std::fs::read(path)?).ok();
+    Ok(text.filter(|text| !text.contains('\0')))
 }
 
 pub struct State {
@@ -116,6 +145,8 @@ pub struct State {
     pub typeset: crate::preview::typeset::Typesetter,
     // Append only. Sidebar order and editor identities are independent of tab order.
     pub notes: Vec<Note>,
+    /// Files opened that aren't text: shown if they are pictures, or handed to another app.
+    pub others: Vec<PathBuf>,
     pub tabs: Vec<Tab>,
     pub active: Option<Tab>,
     pub drag: TabDragState,
@@ -154,6 +185,7 @@ impl State {
             images: crate::preview::Images::default(),
             typeset: Default::default(),
             notes: Vec::new(),
+            others: Vec::new(),
             tabs: Vec::new(),
             active: None,
             next_blank: 0,
@@ -245,7 +277,13 @@ impl State {
         {
             self.open_note(i);
         } else {
-            let source = std::fs::read_to_string(&path)?;
+            let source = match read_text(&path)? {
+                Some(source) => source,
+                None => {
+                    self.open_other(path);
+                    return Ok(());
+                }
+            };
             let title = path
                 .file_name()
                 .unwrap_or(path.as_os_str())
@@ -275,8 +313,21 @@ impl State {
         self.focus_active(tx);
     }
 
+    /// Opens a tab for a file that isn't text.
+    fn open_other(&mut self, path: PathBuf) {
+        let i = self.others.iter().position(|other| *other == path);
+        let i = i.unwrap_or_else(|| {
+            self.others.push(path);
+            self.others.len() - 1
+        });
+        self.open_tab(Tab::Other(i));
+    }
+
     pub fn open_note(&mut self, i: usize) {
-        let tab = Tab::Note(i);
+        self.open_tab(Tab::Note(i));
+    }
+
+    fn open_tab(&mut self, tab: Tab) {
         // Open into the current blank, or jump to an existing tab without duplicating it.
         if let Some(blank @ Tab::Blank(_)) = self.active {
             let index = self.tabs.iter().position(|t| *t == blank).unwrap();

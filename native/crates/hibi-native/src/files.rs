@@ -120,6 +120,15 @@ impl State {
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         }
+        for other in &mut self.others {
+            if let Ok(below) = other.strip_prefix(&old) {
+                *other = if below.as_os_str().is_empty() {
+                    new.clone()
+                } else {
+                    new.join(below)
+                };
+            }
+        }
         let expanded = self.expanded_folders();
         self.rescan();
         if let Some(ws) = &mut self.workspace {
@@ -189,7 +198,12 @@ impl State {
             .filter(|(_, note)| !note.changed())
             .map(|(i, _)| Tab::Note(i))
             .collect();
-        for tab in closing {
+        let gone = |i: &usize| self.others[*i].starts_with(&path);
+        let others: Vec<Tab> = (0..self.others.len())
+            .filter(gone)
+            .map(Tab::Other)
+            .collect();
+        for tab in closing.into_iter().chain(others) {
             self.close_tab(&tab.key(), tx);
         }
         self.rescan();

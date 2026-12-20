@@ -173,6 +173,7 @@ fn workspace_search_opens_and_reveals_workspace_hits_and_tracks_edits() {
 
     let mut state = State::load(None).unwrap().with_prefs(None);
     state.ui.prefs.autosave.enabled = false;
+    state.ui.prefs.all_files = false;
     state.open_file(&dir.0.join("outside.md")).unwrap();
     let mut rt = runtime(state);
     let shift_command = |rt: &mut Runtime<State>, key| {

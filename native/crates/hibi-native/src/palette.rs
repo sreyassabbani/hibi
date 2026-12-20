@@ -67,9 +67,10 @@ pub fn quick_open_items(s: &State) -> Vec<Item> {
                 (Origin::File(p), Some(path)) if p == path
             ),
             Tab::Blank(_) => false,
+            Tab::Other(i) => path.as_ref() == Some(&s.others[*i]),
         })
     };
-    let files = s.workspace_files().into_iter().map(|rel| Item {
+    let files = s.listed_files().into_iter().map(|rel| Item {
         open: open_file(&rel),
         recent: None,
         source: Source::File(rel.clone()),

@@ -8,6 +8,7 @@
 
 mod about;
 mod appearance;
+mod dependencies;
 mod general;
 mod hotkeys;
 mod search;
@@ -36,6 +37,7 @@ use appearance::appearance;
 pub enum Section {
     Workspace,
     Editor,
+    Dependencies,
     Appearance,
     Hotkeys,
     About,
@@ -44,9 +46,10 @@ pub enum Section {
 
 impl Section {
     /// Electron's order (`settings-categories.ts`).
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Workspace,
         Self::Editor,
+        Self::Dependencies,
         Self::Appearance,
         Self::Hotkeys,
         Self::About,
@@ -57,6 +60,7 @@ impl Section {
         match self {
             Self::Workspace => "Workspace settings",
             Self::Editor => "Editor",
+            Self::Dependencies => "Dependencies",
             Self::Appearance => "Appearance",
             Self::Hotkeys => "Hotkeys",
             Self::About => "About",
@@ -68,6 +72,7 @@ impl Section {
         match self {
             Self::Workspace => "settings-workspace",
             Self::Editor => "settings-editor",
+            Self::Dependencies => "settings-dependencies",
             Self::Appearance => "settings-appearance",
             Self::Hotkeys => "settings-hotkeys",
             Self::About => "settings-about",
@@ -79,6 +84,7 @@ impl Section {
         match self {
             Self::Workspace => &icons::FOLDER,
             Self::Editor => &icons::FILE_TEXT,
+            Self::Dependencies => &icons::PACKAGE,
             Self::Appearance => &icons::PANEL_TOP,
             Self::Hotkeys => &icons::KEYBOARD,
             Self::About => &icons::FILE,
@@ -92,7 +98,7 @@ impl Section {
             Self::Editor => Some("Editing"),
             Self::Appearance => Some("Interface"),
             Self::About => Some(""),
-            Self::Workspace | Self::Hotkeys | Self::Credits => None,
+            Self::Workspace | Self::Dependencies | Self::Hotkeys | Self::Credits => None,
         }
     }
 }
@@ -126,6 +132,8 @@ pub struct Ui {
     pub dark_select: SelectState,
     pub delay_select: SelectState,
     pub license: bool,
+    /// Whether the sidebar last listed every file.
+    listed_all: bool,
     /// The open entry on the Credits page.
     pub credit: Option<&'static str>,
     pub view_select: SelectState,
@@ -154,6 +162,7 @@ pub struct Ui {
 impl Ui {
     pub fn new(prefs: Prefs) -> Self {
         let keymap = Keymap::new(&prefs.hotkeys);
+        let listed_all = prefs.all_files;
         let log = menu_log(&commands::menu(&keymap, false));
         Self {
             menu_sent: (keymap.epoch, false),
@@ -167,6 +176,7 @@ impl Ui {
             dark_select: SelectState::new(),
             delay_select: SelectState::new(),
             license: false,
+            listed_all,
             credit: None,
             view_select: SelectState::new(),
             indent_select: SelectState::new(),
@@ -248,6 +258,10 @@ impl Ui {
 /// and after every handler.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     s.ui.sync(tx);
+    // The sidebar lists other files as soon as the choice changes.
+    if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
+        return s.rescan();
+    }
     false
 }
 
@@ -402,6 +416,7 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
     let page = match s.ui.section {
         Section::Workspace => page.child(general::workspace(s, theme, k)),
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
+        Section::Dependencies => page.child(dependencies::page(s, theme, k)),
         Section::Appearance => page.child(appearance(s, scheme, k, overlays)),
         Section::Hotkeys => page.child(hotkeys::page(s, theme, k)),
         Section::About => page.child(about::about(theme, k)),

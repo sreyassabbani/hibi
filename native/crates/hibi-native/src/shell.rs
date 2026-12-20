@@ -164,10 +164,12 @@ fn views(s: &State, k: &Kit) -> El {
 
 fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
     let active = s.active.map(Tab::key);
+    let other_names: Vec<String> = s.others.iter().map(|path| folder_name(path)).collect();
     let items = s.tabs.iter().map(|&tab| {
         let (title, changed) = match tab {
             Tab::Note(i) => (s.notes[i].title.as_str(), s.notes[i].changed()),
             Tab::Blank(_) => ("New tab", false),
+            Tab::Other(i) => (other_names[i].as_str(), false),
         };
         TabItem::new(tab.key(), title)
             .icon(&icons::FILE_TEXT)
