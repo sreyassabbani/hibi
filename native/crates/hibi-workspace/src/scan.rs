@@ -12,7 +12,22 @@ pub struct Entry {
     pub dir: bool,
 }
 
-/// The extensions Hibi opens as documents: Markdown, plain text and Typst.
+/// The Pandoc reader for an alternate markup document.
+pub fn markup_reader(name: &str) -> Option<&'static str> {
+    let extension = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "adoc" | "asciidoc" => "asciidoc",
+        "creole" => "creole",
+        "dj" | "djot" => "djot",
+        "mediawiki" | "wiki" => "mediawiki",
+        "org" => "org",
+        "rst" => "rst",
+        "textile" => "textile",
+        _ => return None,
+    })
+}
+
+/// The extensions Hibi opens as documents.
 pub fn is_document_name(name: &str) -> bool {
     let Some((_, extension)) = name.rsplit_once('.') else {
         return false;
@@ -20,6 +35,7 @@ pub fn is_document_name(name: &str) -> bool {
     ["md", "markdown", "txt", "typ", "tex"]
         .iter()
         .any(|known| extension.eq_ignore_ascii_case(known))
+        || markup_reader(name).is_some()
 }
 
 /// Lists a workspace like Electron does: every folder, and documents or with `all` every file.
@@ -197,6 +213,13 @@ mod tests {
             "a.typ",
             "a.TEX",
             "x.y.md",
+            "a.ORG",
+            "a.rst",
+            "a.adoc",
+            "a.dj",
+            "a.mediawiki",
+            "a.textile",
+            "a.creole",
         ] {
             assert!(is_document_name(name), "{name}");
         }

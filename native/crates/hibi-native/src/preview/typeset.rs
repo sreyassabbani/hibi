@@ -14,9 +14,11 @@ use hibi_theme::{Rgba8, metrics, type_scale};
 use hibi_typeset::{Drawing, Project, Rgb, Style};
 use hibi_workspace::tools::{self, Tool};
 use rune::image::PdfPreview;
-use rune::{El, Family, InlineImage, Pixels, TextStyle, Tx, Waker, col, el, row, text};
+use rune::{
+    El, Family, InlineImage, Pixels, TextEdit, TextStyle, Tx, Waker, col, el, row, text, text_input,
+};
 
-use super::{Ctx, EM, Widget, heading_level, reveal_source};
+use super::{Ctx, EM, Preview, Widget, heading_level, reveal_source};
 use crate::session::{Origin, State};
 use crate::{BODY, UI, color};
 
@@ -27,6 +29,7 @@ const KEPT: usize = 400;
 pub enum Engine {
     Typst,
     Latex,
+    Pandoc,
 }
 
 impl Engine {
@@ -36,6 +39,8 @@ impl Engine {
             Some(Self::Typst)
         } else if ext.eq_ignore_ascii_case("tex") {
             Some(Self::Latex)
+        } else if hibi_workspace::markup_reader(title).is_some() {
+            Some(Self::Pandoc)
         } else {
             None
         }
@@ -45,6 +50,7 @@ impl Engine {
         match self {
             Self::Typst => "Typst",
             Self::Latex => "Tectonic",
+            Self::Pandoc => "Pandoc",
         }
     }
 
@@ -52,6 +58,7 @@ impl Engine {
         match self {
             Self::Typst => "typst",
             Self::Latex => "tectonic",
+            Self::Pandoc => "pandoc",
         }
     }
 
@@ -59,6 +66,7 @@ impl Engine {
         match self {
             Self::Typst => &mut prefs.typst,
             Self::Latex => &mut prefs.tectonic,
+            Self::Pandoc => &mut prefs.pandoc,
         }
     }
 
@@ -66,6 +74,7 @@ impl Engine {
         match self {
             Self::Typst => prefs.typst.as_deref(),
             Self::Latex => prefs.tectonic.as_deref(),
+            Self::Pandoc => prefs.pandoc.as_deref(),
         }
     }
 }
@@ -129,8 +138,8 @@ pub enum Job {
 }
 
 impl Job {
-    fn run(&self, moot: &dyn Fn() -> bool) -> Result<Vec<Drawing>, String> {
-        match self {
+    fn run(&self, moot: &dyn Fn() -> bool) -> Result<Rendered, String> {
+        let drawings = match self {
             Self::Math {
                 latex,
                 style,
@@ -147,8 +156,18 @@ impl Job {
             } => match engine {
                 Engine::Typst => hibi_typeset::typst(program, source, *block, project, moot),
                 Engine::Latex => latex_pages(program, source, project, moot),
+                Engine::Pandoc => {
+                    let reader = hibi_workspace::markup_reader(&project.entry)
+                        .ok_or("There is no Pandoc reader for this document.")?;
+                    let markdown = hibi_typeset::pandoc_markdown(program, reader, source, moot)?;
+                    let nodes = hibi_lezer_md::Parser::new()
+                        .and_then(|parser| parser.parse(&markdown))
+                        .map_err(|err| err.to_string())?;
+                    return Ok(Rendered::Markup(markdown, nodes));
+                }
             },
-        }
+        }?;
+        Ok(Rendered::Drawings(drawings))
     }
 
     /// Whether `other` draws the same source, perhaps from older imports.
@@ -205,10 +224,21 @@ impl Sheet {
 pub enum Status {
     Pending,
     Ready(Rc<[Sheet]>),
+    Markup(Rc<Converted>),
     Failed(Rc<str>),
 }
 
-type Output = Option<Result<Vec<Drawing>, String>>;
+enum Rendered {
+    Drawings(Vec<Drawing>),
+    Markup(String, Vec<hibi_lezer_md::Span>),
+}
+
+pub struct Converted {
+    edit: TextEdit,
+    nodes: Vec<hibi_lezer_md::Span>,
+}
+
+type Output = Option<Result<Rendered, String>>;
 
 /// A request stays current until a newer preview of the same document is queued.
 struct Request {
@@ -297,6 +327,7 @@ impl Typesetter {
         };
         let entries = self.entries.get_mut();
         let mut arrived = false;
+        let mut converted = false;
         for (job, output) in worker.results.try_iter() {
             arrived = true;
             let status = match output {
@@ -305,7 +336,18 @@ impl Typesetter {
                     continue;
                 }
                 Some(Err(err)) => Status::Failed(err.into()),
-                Some(Ok(drawings)) => Status::Ready(
+                Some(Ok(Rendered::Markup(markdown, nodes))) => {
+                    converted = true;
+                    // Only the latest markup preview per document needs to stay in memory.
+                    entries.retain(|old, (status, _)| {
+                        !matches!(status, Status::Markup(_)) || old.document() != job.document()
+                    });
+                    Status::Markup(Rc::new(Converted {
+                        edit: TextEdit::new(&markdown),
+                        nodes,
+                    }))
+                }
+                Some(Ok(Rendered::Drawings(drawings))) => Status::Ready(
                     drawings
                         .into_iter()
                         .map(|d| Sheet {
@@ -318,6 +360,21 @@ impl Typesetter {
                 ),
             };
             entries.insert(job, (status, self.turn.get()));
+        }
+        if converted {
+            let mut newest: Vec<_> = entries
+                .iter()
+                .filter_map(|(job, (status, used))| {
+                    matches!(status, Status::Markup(_)).then(|| (job.clone(), *used))
+                })
+                .collect();
+            if newest.len() > 4 {
+                newest.sort_unstable_by_key(|(_, used)| *used);
+                let remove = newest.len() - 4;
+                for (old, _) in newest.into_iter().take(remove) {
+                    entries.remove(&old);
+                }
+            }
         }
         arrived
     }
@@ -345,7 +402,7 @@ impl Typesetter {
         let before = entries
             .iter()
             .filter(|(old, _)| old.same_source(&job))
-            .find(|(_, (status, _))| matches!(status, Status::Ready(_)))
+            .find(|(_, (status, _))| matches!(status, Status::Ready(_) | Status::Markup(_)))
             .map(|(_, (status, _))| status.clone());
         let Some(worker) = &self.worker else {
             return Status::Pending;
@@ -370,6 +427,16 @@ impl Typesetter {
             (latest, version)
         });
         Request { job, version }
+    }
+
+    fn last_markup(&self, project: &Project) -> Option<Rc<Converted>> {
+        self.entries
+            .borrow()
+            .iter()
+            .find_map(|(job, (status, _))| match status {
+                Status::Markup(doc) if job.document() == Some(project) => Some(doc.clone()),
+                _ => None,
+            })
     }
 }
 
@@ -661,7 +728,7 @@ impl Ctx<'_> {
                         rune::Span::new(range.start, range.end)
                             .color(color(self.theme.status_danger)),
                     ),
-                    Status::Pending => {}
+                    Status::Pending | Status::Markup(_) => {}
                 }
             }
             // A formula across source lines can't stand in a line of text.
@@ -751,6 +818,22 @@ pub fn pages(s: &State, index: usize, engine: Engine, theme: &hibi_theme::Colors
         program: tool.path,
         revision: s.typeset.revision.get(),
     });
+    let markup = engine == Engine::Pandoc;
+    let converted = match &status {
+        Status::Markup(doc) => Some(doc.clone()),
+        Status::Pending if markup => s.typeset.last_markup(&project),
+        _ => None,
+    };
+    if let Some(doc) = converted {
+        return Preview::new(&doc.edit.text, &doc.nodes, usize::MAX..usize::MAX, theme).decorate(
+            text_input(&doc.edit, BODY)
+                .key("pandoc-preview")
+                .read_only(true)
+                .color(color(theme.ink))
+                .w_full(),
+            theme,
+        );
+    }
     let mut last = s.typeset.pages.borrow_mut();
     if let Status::Ready(sheets) = &status {
         last.retain(|(of, _)| *of != project);
@@ -760,13 +843,17 @@ pub fn pages(s: &State, index: usize, engine: Engine, theme: &hibi_theme::Colors
             last.remove(0);
         }
     }
-    let sheets = last.iter().find(|(of, _)| *of == project);
+    let sheets = last.iter().find(|(of, _)| *of == project && !markup);
     if sheets.is_none() && matches!(status, Status::Pending) {
-        return text("Typesetting…")
-            .key(format!("{key}-progress"))
-            .role("status")
-            .font(UI)
-            .color(color(theme.muted));
+        return text(if markup {
+            "Converting…"
+        } else {
+            "Typesetting…"
+        })
+        .key(format!("{key}-progress"))
+        .role("status")
+        .font(UI)
+        .color(color(theme.muted));
     }
     let mut view = col()
         .key(format!("{key}-pages"))

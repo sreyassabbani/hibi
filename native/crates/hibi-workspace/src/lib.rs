@@ -11,7 +11,7 @@ mod watch;
 
 pub use atomic::{write_atomic, write_atomic_bytes, write_atomic_if_unchanged};
 pub use recents::{MAX_SHOWN, Recents};
-pub use scan::{Entry, is_document_name, scan};
+pub use scan::{Entry, is_document_name, markup_reader, scan};
 pub use watch::{Changes, Watcher};
 
 #[cfg(test)]

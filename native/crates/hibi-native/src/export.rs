@@ -202,26 +202,39 @@ pub fn note_pdf(s: &mut State, tx: &mut Tx) {
         .and_then(Path::to_str)
         .unwrap_or(&note.title)
         .to_owned();
+    let pandoc = hibi_workspace::markup_reader(&note.title);
+    let mut conversion = None;
     if let Some(engine) = note.engine() {
         let Some(tool) = typeset::compiler(s, Some(i), engine) else {
             typeset::open_setup(s, tx);
             return;
         };
         let project = typeset::project(s, i);
-        save(s, tx, "PDF", "pdf", title, move |path| {
-            let bytes = match engine {
-                Engine::Typst => hibi_typeset::typst_pdf(&tool.path, &source, &project)?,
-                Engine::Latex => {
-                    hibi_typeset::latex_pdf(&tool.path, &source, &project, MAX_SITE, &|| false)?
-                }
-            };
-            hibi_workspace::write_atomic_bytes(&path, &bytes).map_err(|err| err.to_string())?;
-            Ok(Done::Written)
-        });
-        return;
+        match engine {
+            Engine::Pandoc => conversion = pandoc.map(|reader| (tool.path, reader)),
+            Engine::Typst | Engine::Latex => {
+                save(s, tx, "PDF", "pdf", title, move |path| {
+                    let bytes = if engine == Engine::Typst {
+                        hibi_typeset::typst_pdf(&tool.path, &source, &project)?
+                    } else {
+                        hibi_typeset::latex_pdf(&tool.path, &source, &project, MAX_SITE, &|| false)?
+                    };
+                    hibi_workspace::write_atomic_bytes(&path, &bytes)
+                        .map_err(|err| err.to_string())?;
+                    Ok(Done::Written)
+                });
+                return;
+            }
+        }
     }
     let plain = extension(&note.title) == "txt";
     save(s, tx, "PDF", "pdf", title.clone(), move |path| {
+        let source = match conversion {
+            Some((program, reader)) => {
+                hibi_typeset::pandoc_markdown(&program, reader, &source, &|| false)?
+            }
+            None => source,
+        };
         let renderer = MarkdownHtml::new().map_err(|err| err.to_string())?;
         let options = Links {
             root,
@@ -427,6 +440,7 @@ mod tests {
                 "README.md".into(),
                 "---\nsecret: omitted\n---\n# Unsaved\n\n[[Two]] and ![Photo](sample.png)\n\n<script>raw</script>\n\n[bad](javascript:bad())".into(),
             )]),
+            pandoc: None,
         };
         let result = export.render().unwrap().standalone();
         assert!(result.contains("<h1>Unsaved</h1>"));

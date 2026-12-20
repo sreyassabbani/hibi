@@ -143,6 +143,7 @@ pub struct Prefs {
     /// The `typst` command to run. Without a choice, Hibi looks for it.
     pub typst: Option<PathBuf>,
     pub tectonic: Option<PathBuf>,
+    pub pandoc: Option<PathBuf>,
     /// Show the status bar under the note.
     pub status_bar: bool,
     /// Outline the control that has keyboard focus.
@@ -172,6 +173,7 @@ impl Default for Prefs {
             all_files: true,
             typst: None,
             tectonic: None,
+            pandoc: None,
             status_bar: true,
             focus_outlines: true,
             reopen_workspace: true,
@@ -314,6 +316,7 @@ impl Prefs {
         );
         prefs.typst = tool("typst");
         prefs.tectonic = tool("tectonic");
+        prefs.pandoc = tool("pandoc");
         prefs.editor = editor;
         prefs.all_files = all_files;
         prefs.status_bar = status_bar;
@@ -398,7 +401,11 @@ impl Prefs {
         table.insert("padding".into(), self.editor.padding.into());
         object(&mut root, WORKSPACE).insert("showAllFiles".into(), self.all_files.into());
         let table = object(&mut root, TOOLS);
-        for (name, path) in [("typst", &self.typst), ("tectonic", &self.tectonic)] {
+        for (name, path) in [
+            ("typst", &self.typst),
+            ("tectonic", &self.tectonic),
+            ("pandoc", &self.pandoc),
+        ] {
             match path {
                 Some(path) => table.insert(name.into(), path.to_string_lossy().into()),
                 None => table.remove(name),

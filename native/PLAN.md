@@ -105,10 +105,10 @@ from the focused editor, reopen it from the sidebar and undo the edit.
 
 ### Editor progress
 
-The new document crate has a versioned, immutable UTF-16 rope with TypeScript
-oracle tests. The prototype still uses Rune's text model. The semantics crate
-ports outline label formatting and text counting over parsed input. Extracting
-headings and rendered text and connecting them to the editor are still pending.
+The document crate has a versioned, immutable UTF-16 rope with TypeScript oracle
+tests. The running app uses Rune's text model. The outline and word count
+derive from the open buffer through the native Markdown parser and semantics
+code.
 
 Typing cost, measured on 2026-12-19 in release mode as headless input dispatch
 plus CPU frame work over 200 alternating inserts and backspaces:
@@ -161,6 +161,12 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   cache counts entries, while each entry can own several raster pages. Track
   total pixel bytes as well as entry count before enabling previews in more
   document formats.
+- **Alternate markup.** An installed Pandoc converts Org, reStructuredText,
+  AsciiDoc, Djot, MediaWiki, Textile, and Creole for preview and export.
+  Their source remains editable in Source or Side-by-side view. Use
+  **Settings → Dependencies → Pandoc** to choose a program if automatic
+  discovery fails. Workspace HTML includes these documents when Pandoc is
+  available. All seven readers were verified with Pandoc 3.15.
 - **Export and history.** **File → Export as PDF** exports the current
   Markdown, text, Typst or LaTeX buffer. Workspace HTML packages Markdown and
   text notes with internal links and local raster images into one file.
@@ -168,10 +174,11 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   relative links and a shared CSS file into a fresh directory.
   Markdown exports render inline and display math as vector images.
   **File → History** opens saved snapshots and can move through the active
-  Rune undo and redo stack. Restoring a saved snapshot is an undoable buffer
-  edit. Saved files keep a bounded undo stack across restarts unless that is
-  disabled in **Settings → Editor → Undo history**. Electron also keeps
-  abandoned undo branches and named points from unsaved editing.
+  Rune undo and redo stack, with a preview of changes from the current text.
+  Restoring a saved snapshot is an undoable buffer edit. Saved files keep a
+  bounded undo stack across restarts unless that is disabled in
+  **Settings → Editor → Undo history**. Electron also keeps abandoned undo
+  branches and identifies points from unsaved editing.
 - **Vim.** **Settings → Editor → Vim** enables normal, insert, character
   visual and line visual modes in source panes. Common motions, edit
   operators, the unnamed register, basic file commands and ranged Ex
@@ -319,6 +326,19 @@ What's dropped, per your call: Electron, the Playwright test suite, Obsidian plu
 | **P0 (the spike + first usable build)** | Open a workspace folder; file tree; tabs; markdown live preview (headings, emphasis, lists and tasks, links, `[[wikilinks]]`, inline code, fenced code with highlighting, blockquotes, hr); edit, save and autosave; undo/redo; quick open (fuzzy); appearance (light/dark, catppuccin palettes) |
 | **P1** | Workspace search, backlinks, outline, find/replace, tables, images, math (KaTeX → native math rendering), front matter, tags, word count, block drag, the hotkeys config, recent workspaces |
 | **P2** | Typst (the installed `typst` command), PDF/HTML export, the other markup flavors (org, rst, asciidoc…), vim mode, the slash menu, a plugin system rethought (WASM or Rust), Windows/Linux |
+
+### Differences from the fork’s dev branch
+
+Compared with `origin/dev` at `1a937d7f`, the macOS port covers the document
+workflow above with a few different implementations. The `dev` branch still
+offers these behaviors that the native port lacks:
+
+- Workspace graph and the separate right sidebar.
+- Branched undo history and automatic points from unsaved edits.
+- Vim config imports, macros, and blockwise selections.
+- Export customization, including canonical URLs, site graph, and password
+  protection. Alternate markup exports use Pandoc’s Markdown conversion.
+- Component-based formats such as MDX and MDsveX, and the Electron addon catalog.
 
 ## Architecture
 

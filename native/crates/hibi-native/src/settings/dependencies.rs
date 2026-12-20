@@ -88,6 +88,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
             vec![
                 dependency(s, theme, k, Engine::Typst),
                 dependency(s, theme, k, Engine::Latex),
+                dependency(s, theme, k, Engine::Pandoc),
             ],
         ))
 }

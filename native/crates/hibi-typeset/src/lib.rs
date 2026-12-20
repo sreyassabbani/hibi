@@ -3,6 +3,8 @@
 mod external;
 mod latex;
 mod math;
+mod pandoc;
+pub use pandoc::pandoc_markdown;
 mod typst;
 
 pub use external::{MAX_PAGES, Project};

@@ -58,6 +58,12 @@ fn index() -> Vec<Entry> {
             "latex tex compiler path program install",
         ),
         entry(
+            Section::Dependencies,
+            "setting-pandoc",
+            "Pandoc",
+            "org rst asciidoc djot mediawiki textile creole path program install",
+        ),
+        entry(
             Section::Editor,
             "setting-spell-check",
             "Spell check",

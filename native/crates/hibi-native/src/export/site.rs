@@ -8,6 +8,7 @@ pub(super) struct Workspace {
     pub title: String,
     pub files: Vec<String>,
     pub drafts: HashMap<String, String>,
+    pub pandoc: Option<PathBuf>,
 }
 
 pub(super) struct Site {
@@ -32,10 +33,15 @@ impl Workspace {
             .and_then(|p| p.to_str())
             .unwrap_or("Workspace")
             .to_owned();
+        let pandoc = typeset::compiler(s, None, Engine::Pandoc).map(|tool| tool.path);
         let files = s
             .workspace_files()
             .into_iter()
-            .filter(|p| markdown(p) || extension(p) == "txt")
+            .filter(|p| {
+                markdown(p)
+                    || extension(p) == "txt"
+                    || (pandoc.is_some() && hibi_workspace::markup_reader(p).is_some())
+            })
             .collect();
         let drafts = s
             .notes
@@ -54,6 +60,7 @@ impl Workspace {
             title,
             files,
             drafts,
+            pandoc,
         })
     }
 
@@ -67,7 +74,7 @@ impl Workspace {
 
     fn render_as(mut self, static_folder: bool) -> Result<Site, String> {
         if self.files.is_empty() {
-            return Err("This workspace has no Markdown or text notes.".into());
+            return Err("This workspace has no notes available for HTML export.".into());
         }
         self.files.sort_by_key(|p| {
             (
@@ -103,7 +110,18 @@ impl Workspace {
                 from: name.clone(),
                 nav: Some(Rc::clone(&nav)),
             };
-            let body = render(&renderer, &source, !markdown(&name), options)?;
+            let converted = self
+                .pandoc
+                .as_ref()
+                .zip(hibi_workspace::markup_reader(&name));
+            let (source, plain) = if let Some((program, reader)) = converted {
+                let rendered = hibi_typeset::pandoc_markdown(program, reader, &source, &|| false)
+                    .map_err(|err| format!("{name}: {err}"))?;
+                (rendered, false)
+            } else {
+                (source, !markdown(&name))
+            };
+            let body = render(&renderer, &source, plain, options)?;
             size += name.len() + body.len();
             if size > MAX_SITE {
                 return Err("Workspace export exceeds 64 MiB.".into());
@@ -244,6 +262,7 @@ mod tests {
                 title: "Garden".into(),
                 files: vec!["notes/Other & café.md".into(), "README.md".into()],
                 drafts: HashMap::new(),
+                pandoc: None,
             }
             .render_static()
             .unwrap()

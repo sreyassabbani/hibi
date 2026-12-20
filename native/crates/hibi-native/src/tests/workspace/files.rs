@@ -335,6 +335,7 @@ fn typeset_documents_without_a_compiler_lead_to_settings() {
     for (title, body, engine) in [
         ("Desk.typ", "= Desk\n", Engine::Typst),
         ("Desk.tex", "\\documentclass{article}\n", Engine::Latex),
+        ("Desk.org", "* Desk\n", Engine::Pandoc),
     ] {
         let dir = fixture();
         dir.file(&format!("workspace/{title}"), body);
