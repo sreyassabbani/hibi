@@ -919,6 +919,8 @@ const PAGE_TITLE: TextStyle = TextStyle::new(28.0, 700.0).family(SANS).lh(35.0);
 
 impl State {
     /// Saves the inline editable title buffer as the note's filename, restoring it on invalid input.
+    /// The file is renamed and unsaved text written before this returns. In a workspace, naming a
+    /// draft creates its file.
     pub fn commit_title(&mut self, index: usize, focus_body: bool, tx: &mut Tx) {
         if index >= self.notes.len() {
             return;
@@ -948,6 +950,8 @@ impl State {
             crate::session::Origin::File(path) => Some(path.clone()),
             crate::session::Origin::Sample | crate::session::Origin::Draft => None,
         };
+        let creates = self.workspace.is_some()
+            && matches!(self.notes[index].origin, crate::session::Origin::Draft);
         let result = match origin {
             Some(path) => {
                 if let Some(rel) = self
@@ -979,6 +983,7 @@ impl State {
                         .map_err(|err| format!("Couldn’t rename {current}. {err}"))
                 }
             }
+            None if creates => self.save_draft(index, &next_name, tx),
             None => hibi_workspace::ops::validate_name(&next_name)
                 .map(|()| {
                     let note = &mut self.notes[index];
@@ -990,12 +995,15 @@ impl State {
         match result {
             Ok(()) => {
                 self.notes[index].sync_title_edit();
+                self.save_now(index);
                 if focus_body && !self.modal() {
                     self.focus_side(tx);
                 }
             }
             Err(message) => {
                 self.error = Some(message);
+                // The click that left the title may go on to change tabs, which clears errors.
+                self.keep_error = !focus_body;
                 self.notes[index].sync_title_edit();
             }
         }
@@ -1005,7 +1013,14 @@ impl State {
 /// Seamless, borderless single-line title buffer rendered above a note's body text.
 fn inline_title(s: &State, pane: Pane, index: usize, theme: &Colors) -> El {
     let note = &s.notes[index];
-    text_input(&note.title_edit, PAGE_TITLE)
+    // As for the body: of two fields over one buffer, only the one in use may say it has the
+    // keyboard.
+    let unfocused = (s.pane() != pane && note.title_edit.focused).then(|| {
+        let mut edit = note.title_edit.clone();
+        edit.focused = false;
+        edit
+    });
+    let field = text_input(unfocused.as_ref().unwrap_or(&note.title_edit), PAGE_TITLE)
         .key(pane.title_key())
         .label("Page title")
         .placeholder("Untitled", color(theme.muted))
@@ -1036,6 +1051,15 @@ fn inline_title(s: &State, pane: Pane, index: usize, theme: &Colors) -> El {
                 s.commit_title(index, false, tx);
             }
         })
+        // Before the split's own press handler, which would give the body the keyboard.
+        .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
+            if inside(&point) && !s.modal() {
+                s.activate(pane, tx);
+            }
+        });
+    // Rune reports a lost focus to whatever field is at the old path. Keyed by note, the field
+    // goes away with its note, and the rename reaches the note that was typed in.
+    col().key(format!("title-of-{index}")).w_full().child(field)
 }
 
 /// The scrolling column a note's content sits in. `linked` ones scroll with their neighbor.

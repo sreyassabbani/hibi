@@ -6,6 +6,7 @@ mod history;
 mod links;
 mod navigation;
 mod resize;
+mod title;
 
 use super::*;
 use crate::session::Conflict;

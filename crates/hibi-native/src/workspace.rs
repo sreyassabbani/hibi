@@ -325,6 +325,37 @@ impl State {
         }
     }
 
+    /// Writes a note's unsaved text to its file without waiting for autosave. A note that
+    /// conflicts with its file stays as it is until the person chooses.
+    pub(crate) fn save_now(&mut self, i: usize) {
+        if self.notes[i].changed() && self.notes[i].conflict.is_none() {
+            self.write_note(i, true);
+        }
+    }
+
+    /// Creates `name` in the workspace folder from draft `i`. An existing file is never replaced.
+    pub(crate) fn save_draft(&mut self, i: usize, name: &str, tx: &mut Tx) -> Result<(), String> {
+        let Some(ws) = &self.workspace else {
+            return Ok(());
+        };
+        let path = ws.root.join(name);
+        hibi_workspace::ops::validate_name(name)
+            .map_err(|err| err.to_string())
+            .and_then(|()| {
+                if path.symlink_metadata().is_ok() || self.is_open(&path) {
+                    return Err(
+                        "A file or folder exists at that location. Choose another name.".into(),
+                    );
+                }
+                self.write_new(i, path, false, tx)
+            })
+            .map_err(|err| format!("Couldn’t create {name}. {err}"))?;
+        if self.active_note() == Some(i) {
+            self.reveal_active(tx);
+        }
+        Ok(())
+    }
+
     /// Writes a file-backed note and marks it saved. Failures keep the text and say why.
     fn write_note(&mut self, i: usize, automatic: bool) -> bool {
         let note = &mut self.notes[i];
@@ -410,9 +441,25 @@ impl State {
             ));
             return;
         }
+        match self.write_new(i, path.clone(), true, tx) {
+            Ok(()) => self.focus_active(tx),
+            Err(err) => self.error = Some(format!("Couldn’t save {}. {err}", path.display())),
+        }
+    }
+
+    /// Writes note `i` to `path` and makes it the note's file. With `replace`, a file already
+    /// there is kept in version history and overwritten. Without, it makes the write fail.
+    fn write_new(
+        &mut self,
+        i: usize,
+        path: PathBuf,
+        replace: bool,
+        tx: &mut Tx,
+    ) -> Result<(), String> {
         let text = self.notes[i].edit.text.clone();
         let write = (|| {
             let previous = match std::fs::read_to_string(&path) {
+                _ if !replace => None,
                 Ok(previous) => Some(previous),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => None,
                 Err(err) => return Err(err),
@@ -427,10 +474,7 @@ impl State {
             }
             Ok(())
         })();
-        if let Err(err) = write {
-            self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
-            return;
-        }
+        write.map_err(|err| err.to_string())?;
         let path = path.canonicalize().unwrap_or(path);
         let history = self.history.after(&path, &text, false).and_then(|version| {
             self.notes[i].tree.saved_as(None, version);
@@ -454,7 +498,7 @@ impl State {
         });
         self.rescan();
         self.text_changed(i, tx.clock());
-        self.focus_active(tx);
+        Ok(())
     }
 
     /// Tells the views that read workspace notes that note `i` reads differently now.

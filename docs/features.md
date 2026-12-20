@@ -21,6 +21,14 @@ file against the last saved copy before writing. Change shortcuts in
 **Settings → Hotkeys**. Quitting with edits asks for confirmation, including
 edits in closed tabs.
 
+## Page title
+
+The title above a note is its file name. Press Enter or click anywhere else to
+rename it. The file is renamed at once and unsaved text is written with it.
+Escape cancels. In a workspace, naming a new note creates `<title>.md` in the
+workspace folder, and never replaces a file. Without a workspace, a new note
+takes the name and waits for ⌘S.
+
 ## Files and the sidebar
 
 Drag a file or folder onto a folder to move it there, or below the last row to

@@ -210,6 +210,8 @@ pub struct State {
     pub zen: bool,
     pub ui: Ui,
     pub error: Option<String>,
+    /// The next change of tab leaves `error` showing.
+    pub keep_error: bool,
     pub confirm_quit: bool,
     pub workspace: Option<Workspace>,
     /// Where recent workspaces are kept. Unset in tests unless they inject a temporary folder.
@@ -259,6 +261,7 @@ impl State {
             zen: false,
             ui: Ui::new(Prefs::default()),
             error: None,
+            keep_error: false,
             confirm_quit: false,
             workspace: None,
             recents: None,
@@ -544,7 +547,9 @@ impl State {
 
     pub fn focus_active(&mut self, tx: &mut Tx) {
         self.settle_split();
-        self.error = None;
+        if !std::mem::take(&mut self.keep_error) {
+            self.error = None;
+        }
         self.side_changed(tx);
         let focus_find = crate::editor_find::reset_on_tab_change(self, self.active_note(), tx);
         if self.active_note().is_none() {
