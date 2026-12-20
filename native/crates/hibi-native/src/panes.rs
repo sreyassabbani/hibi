@@ -133,6 +133,7 @@ pub struct Panes {
     /// Which pane of each side the other one follows: the last one scrolled or used.
     leads: [Part; 2],
     places: [Place; 4],
+    pub drag: crate::split_drag::SplitDrag,
 }
 
 impl Default for Place {
@@ -262,12 +263,14 @@ impl State {
         }
     }
 
-    /// Runs `open`, which makes a tab active, and shows that tab beside the one now on screen.
-    pub fn open_right(&mut self, open: impl FnOnce(&mut Self, &mut Tx), tx: &mut Tx) {
-        let left = self
-            .panes
-            .split
-            .map_or(self.active, |split| Some(split.tabs[0]));
+    /// Runs `open`, which makes a tab active, and shows that tab on the right, beside `left`.
+    fn open_beside(
+        &mut self,
+        left: Option<Tab>,
+        open: impl FnOnce(&mut Self, &mut Tx),
+        tx: &mut Tx,
+    ) {
+        let split = self.panes.split;
         let view = self.view_mode();
         self.error = None;
         open(self, tx);
@@ -279,7 +282,11 @@ impl State {
         if self.error.is_some() || !self.tabs.contains(&left) || matches!(left, Tab::Blank(_)) {
             return;
         }
-        if self.panes.split.is_none() {
+        // A side that keeps its tab keeps its view. A new one takes the view in use.
+        if split.is_none_or(|s| s.side == Side::Left || s.tabs[0] != left) {
+            self.panes.views[0] = view;
+        }
+        if split.is_none_or(|s| s.side == Side::Right || s.tabs[1] != right) {
             self.panes.views[1] = view;
         }
         self.panes.split = Some(Split {
@@ -294,8 +301,35 @@ impl State {
         self.panes.split.is_some() || matches!(self.active, Some(Tab::Note(_) | Tab::Other(_)))
     }
 
-    /// Shows `tab` beside the one on screen.
+    /// Shows `tab` beside the tab in use, which takes the left side, as Split right and dropping
+    /// a tab on the page do. The tab in use can show beside itself.
     pub fn split_right(&mut self, tab: Tab, tx: &mut Tx) {
+        let left = self.active;
+        self.open_beside(
+            left,
+            |s, tx| {
+                s.open_tab(tab);
+                s.focus_active(tx);
+            },
+            tx,
+        );
+    }
+
+    /// The tab that stays on the left when something opens to the right.
+    fn left_tab(&self) -> Option<Tab> {
+        self.panes
+            .split
+            .map_or(self.active, |split| Some(split.tabs[0]))
+    }
+
+    /// Runs `open`, which makes a tab active, and shows that tab on the right, beside the left
+    /// side as it is, as Open to the right does.
+    pub fn open_right(&mut self, open: impl FnOnce(&mut Self, &mut Tx), tx: &mut Tx) {
+        let left = self.left_tab();
+        self.open_beside(left, open, tx);
+    }
+
+    pub fn open_tab_right(&mut self, tab: Tab, tx: &mut Tx) {
         self.open_right(
             |s, tx| {
                 s.open_tab(tab);

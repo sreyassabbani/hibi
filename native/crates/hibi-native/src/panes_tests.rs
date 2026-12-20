@@ -259,3 +259,134 @@ fn a_drag_that_starts_in_the_other_pane_selects_text() {
     assert!(edit.focus > 11, "{}..{}", edit.anchor, edit.focus);
     assert_eq!(rt.state.editor(), "note-source");
 }
+
+/// Presses the middle of tab `key` and moves the pointer to `to` in steps, without releasing.
+fn drag_tab(rt: &mut Runtime<State>, key: &str, to: (f32, f32)) {
+    let (x, y) = rt.find(key).unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    for step in 1..=8 {
+        let part = step as f32 / 8.0;
+        rt.pointer_move(x + (to.0 - x) * part, y + (to.1 - y) * part);
+        rt.frame(DT);
+    }
+}
+
+fn release(rt: &mut Runtime<State>, at: (f32, f32)) {
+    rt.pointer_up(at.0, at.1);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+}
+
+/// A point a part of the way across and halfway down the page.
+fn on_page(rt: &Runtime<State>, across: f32) -> (f32, f32) {
+    let [x, y, w, h] = rt.state.panes.drag.page.get();
+    (x + w * across, y + h / 2.0)
+}
+
+fn three() -> Runtime<State> {
+    let notes = [("a.md", "# A"), ("b.md", "# B"), ("c.md", "# C")];
+    let mut rt = runtime(&notes, View::Normal);
+    rt.click("t-note-0");
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn tabs_of(rt: &Runtime<State>) -> Option<[Tab; 2]> {
+    rt.state.panes.split.map(|split| split.tabs)
+}
+
+#[test]
+fn a_tab_dragged_to_the_right_half_opens_beside_the_one_on_screen() {
+    let mut rt = three();
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-1", right);
+    assert!(rt.find("split-drop").is_some(), "the preview shows");
+    assert!(rt.find("split-drop-label").is_some());
+    assert_eq!(rt.state.active, Some(Tab::Note(0)), "a drag selects nothing");
+
+    // It goes away over the left half, and comes back.
+    let left = on_page(&rt, 0.25);
+    rt.pointer_move(left.0, left.1);
+    rt.frame(DT);
+    assert!(rt.find("split-drop").is_none());
+    rt.pointer_move(right.0, right.1);
+    rt.frame(DT);
+    assert!(rt.find("split-drop").is_some());
+
+    release(&mut rt, right);
+    assert!(rt.find("split-drop").is_none());
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(1)]));
+    assert_eq!(rt.state.side(), Side::Right);
+    rt.ime(Ime::Commit("typed ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[1].edit.text.contains("typed "));
+}
+
+#[test]
+fn a_tab_dropped_on_the_left_half_or_cancelled_changes_nothing() {
+    let mut rt = three();
+    let order = rt.state.tabs.clone();
+    let left = on_page(&rt, 0.25);
+    drag_tab(&mut rt, "t-note-1", left);
+    release(&mut rt, left);
+    assert_eq!(tabs_of(&rt), None);
+    assert_eq!(rt.state.tabs, order);
+    assert_eq!(rt.state.active, Some(Tab::Note(0)));
+
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-1", right);
+    assert!(rt.find("split-drop").is_some());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("split-drop").is_none(), "Escape cancels");
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), None);
+    assert_eq!(rt.state.tabs, order);
+}
+
+#[test]
+fn tabs_still_reorder_within_the_strip() {
+    let mut rt = three();
+    let (x, y) = rt.find("t-note-2").unwrap();
+    let to = (x + 30.0, y + 6.0);
+    drag_tab(&mut rt, "t-note-0", to);
+    assert!(rt.find("split-drop").is_none());
+    release(&mut rt, to);
+    assert_eq!(rt.state.tabs, [Tab::Note(1), Tab::Note(2), Tab::Note(0)]);
+    assert_eq!(tabs_of(&rt), None);
+    // A click still selects.
+    rt.click("t-note-2");
+    assert_eq!(rt.state.active, Some(Tab::Note(2)));
+}
+
+#[test]
+fn dragging_in_a_split_pairs_the_tab_with_the_side_in_use() {
+    let mut rt = three();
+    // The only tab, or the one on screen, shows beside itself.
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-0", right);
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(0)]));
+    rt.ime(Ime::Commit("both ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.contains("both "));
+    assert!(rt.find("note-editor").is_some() && rt.find("note-editor-right").is_some());
+
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-1", right);
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(1)]));
+    // With the right side in use, its tab moves to the left.
+    let right = on_page(&rt, 0.75);
+    drag_tab(&mut rt, "t-note-2", right);
+    release(&mut rt, right);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(1), Tab::Note(2)]));
+    // Closing either side ends the split.
+    rt.update(|s: &mut State, tx| s.close_tab("note-1", tx));
+    rt.frame(DT);
+    assert_eq!(tabs_of(&rt), None);
+    assert_eq!(rt.state.active, Some(Tab::Note(2)));
+}

@@ -27,6 +27,7 @@ mod settings_tests;
 mod shell;
 mod sidebar;
 mod slash;
+mod split_drag;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -88,7 +89,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(if s.zen && !s.ui.open {
             shell::zen_bar(theme, &kit)
         } else {
-            shell::header(s, cx, theme, &kit)
+            shell::header(s, cx, theme, &kit, &mut overlays)
         });
     let base = if s.ui.open {
         base.child(body)
@@ -104,12 +105,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(
                     col()
                         .key("page")
+                        .drawn_rect_into(&s.panes.drag.page)
                         .grow(1.0)
                         .min_w(0.0)
                         .h_full()
                         .children(formatting::toolbar(s, cx, theme, &kit))
                         .child(body)
-                        .children(shell::footer(s, theme)),
+                        .children(shell::footer(s, theme))
+                        .children(split_drag::preview(s, theme)),
                 )
                 .children((!s.zen).then(|| sidebar::right(s, cx, theme, &kit))),
         )
