@@ -9,7 +9,9 @@ use rune_kit::{
     Switch,
 };
 
-use super::{change, group, setting, subheading, toggle_row};
+use super::{
+    change, code_detail, detail_text, group, setting, setting_with_detail, subheading, toggle_row,
+};
 use crate::justfile::{self, Action};
 use crate::preview::typeset::Engine;
 use crate::session::State;
@@ -76,7 +78,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
         let rows: Vec<El> = known
             .into_iter()
             .enumerate()
-            .map(|(i, (path, is_active))| workspace_row(s, i, path, is_active, k))
+            .map(|(i, (path, is_active))| workspace_row(s, i, path, is_active, theme, k))
             .collect();
         out = out
             .child(subheading(theme, &ui::case(lower, "Workspaces")))
@@ -97,9 +99,16 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     out
 }
 
-fn workspace_row(s: &State, index: usize, path: PathBuf, is_active: bool, k: &Kit) -> El {
+fn workspace_row(
+    s: &State,
+    index: usize,
+    path: PathBuf,
+    is_active: bool,
+    theme: &Colors,
+    k: &Kit,
+) -> El {
     let name = folder_name(&path);
-    let mut meta = path.display().to_string();
+    let mut meta = String::new();
     let prefs = s.ui.prefs.workspace_prefs(&path);
     let has_override = !prefs.is_default();
     let has_just = justfile::find(&path).is_some();
@@ -112,14 +121,22 @@ fn workspace_row(s: &State, index: usize, path: PathBuf, is_active: bool, k: &Ki
     if has_override {
         meta.push_str(" · Customized");
     }
-    ListRow::new(name)
+    let detail = code_detail(theme, "", &path.to_string_lossy(), &meta);
+    let description = format!("{}{meta}", path.display());
+    ListRow::new(name.clone())
         .key(format!("workspace-item-{index}"))
-        .description(meta)
+        .title_with(move |font, ink| {
+            col()
+                .gap(3.0)
+                .child(text(name).font(font).color(ink).truncate())
+                .child(detail)
+        })
         .leading(icon(&icons::FOLDER, metrics::ICON_SIZE).color(k.c.icon_muted))
         .chevron()
         .on_press(move |s: &mut State, tx: &mut Tx| open(s, path.clone(), tx))
         .build(k)
         .role("button")
+        .description(description)
         .radius(metrics::RADIUS_CONTROL)
 }
 
@@ -133,9 +150,14 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
         Engine::Pandoc => None,
     };
     let status = match &chosen {
-        Some(bin) => format!("Override: {}", bin.display()),
-        None => "Using project environment or global setting.".into(),
+        Some(bin) => code_detail(theme, "Override: ", &bin.to_string_lossy(), ""),
+        None => detail_text(theme, "Using project environment or global setting."),
     };
+    let directory = chosen
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .unwrap_or(path)
+        .to_path_buf();
     let (reset_path, pick_path) = (path.to_path_buf(), path.to_path_buf());
     let controls = row()
         .gap(metrics::SPACE_2)
@@ -156,32 +178,43 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
                 .key(format!("ws-{key}-default"))
         }))
         .child(
-            Button::new("Choose…")
-                .on_press(move |_: &mut State, tx: &mut Tx| {
-                    let target = pick_path.clone();
-                    let options = FileDialogOptions {
-                        title: format!("Choose {label} for this workspace"),
-                        ..Default::default()
-                    };
-                    tx.open_files(options, move |s: &mut State, result, _| {
-                        if let Ok(Some(paths)) = result
-                            && let Some(bin) = paths.into_iter().next()
-                        {
-                            change(s, |prefs| {
-                                prefs.edit_workspace(&target, |w| match engine {
-                                    Engine::Typst => w.typst = Some(bin.clone()),
-                                    Engine::Latex => w.tectonic = Some(bin.clone()),
-                                    Engine::Pandoc => {}
-                                });
+            Button::new(if chosen.is_some() {
+                "Change…"
+            } else {
+                "Choose…"
+            })
+            .on_press(move |_: &mut State, tx: &mut Tx| {
+                let target = pick_path.clone();
+                let options = FileDialogOptions {
+                    title: format!("Choose {label} for this workspace"),
+                    directory: Some(directory.clone()),
+                    ..Default::default()
+                };
+                tx.open_files(options, move |s: &mut State, result, _| {
+                    if let Ok(Some(paths)) = result
+                        && let Some(bin) = paths.into_iter().next()
+                    {
+                        change(s, |prefs| {
+                            prefs.edit_workspace(&target, |w| match engine {
+                                Engine::Typst => w.typst = Some(bin.clone()),
+                                Engine::Latex => w.tectonic = Some(bin.clone()),
+                                Engine::Pandoc => {}
                             });
-                            s.typeset.look_again();
-                        }
-                    });
-                })
-                .build(k)
-                .key(format!("ws-{key}-choose")),
+                        });
+                        s.typeset.look_again();
+                    }
+                });
+            })
+            .build(k)
+            .key(format!("ws-{key}-choose")),
         );
-    setting(theme, &format!("ws-setting-{key}"), label, status, controls)
+    setting_with_detail(
+        theme,
+        &format!("ws-setting-{key}"),
+        label,
+        Some(status),
+        controls,
+    )
 }
 
 fn recipe_row(
@@ -308,12 +341,7 @@ pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: 
                         .truncate(),
                 ),
         )
-        .child(
-            text(path.display().to_string())
-                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
-                .color(color(theme.muted))
-                .wrap(),
-        )
+        .child(code_detail(theme, "", &path.to_string_lossy(), ""))
 }
 
 fn detail(
@@ -340,17 +368,19 @@ fn detail(
         })
         .build(k)
         .key("ws-justfile-enabled");
-    let mut just_rows = vec![setting(
+    let mut just_rows = vec![setting_with_detail(
         theme,
         "ws-justfile-row",
         &ui::case(lower, "Use justfile actions"),
-        match &found_just {
-            Some(file) => format!(
-                "Detected {}",
-                file.file_name().unwrap_or_default().to_string_lossy()
+        Some(match &found_just {
+            Some(file) => code_detail(
+                theme,
+                "Detected ",
+                &file.file_name().unwrap_or_default().to_string_lossy(),
+                "",
             ),
-            None => "No justfile found at this workspace root.".into(),
-        },
+            None => code_detail(theme, "No ", "justfile", " found at this workspace root."),
+        }),
         just_switch,
     )];
     if use_justfile {
@@ -363,18 +393,25 @@ fn detail(
         .just
         .running
         .as_ref()
-        .map(|name| (format!("Running `just {name}`…"), theme.muted))
+        .map(|name| code_detail(theme, "Running ", &format!("just {name}"), "…"))
         .or_else(|| {
             s.just.last.as_ref().map(|(name, res)| match res {
-                Ok(output) => (
-                    if output.is_empty() {
-                        format!("Finished just {name}.")
-                    } else {
-                        format!("Finished just {name}.\n{output}")
-                    },
-                    theme.status_success,
-                ),
-                Err(err) => (err.clone(), theme.status_danger),
+                Ok(output) => col()
+                    .gap(metrics::SPACE_1)
+                    .child(
+                        code_detail(theme, "Finished ", &format!("just {name}"), ".")
+                            .color(color(theme.status_success)),
+                    )
+                    .children((!output.is_empty()).then(|| {
+                        text(output.clone())
+                            .font(crate::MONO)
+                            .color(color(theme.muted))
+                            .wrap()
+                    })),
+                Err(err) => text(err.clone())
+                    .font(UI)
+                    .color(color(theme.status_danger))
+                    .wrap(),
             })
         });
     let mut out = col()
@@ -394,15 +431,8 @@ fn detail(
         )
         .child(subheading(theme, &ui::case(lower, "Build & justfile")))
         .child(group(theme, "ws-justfile-group", just_rows));
-    if let Some((msg, tint)) = status_note {
-        out = out.child(
-            text(msg)
-                .key("ws-justfile-status")
-                .font(UI)
-                .color(color(tint))
-                .mt(metrics::SPACE_3)
-                .wrap(),
-        );
+    if let Some(status) = status_note {
+        out = out.child(status.key("ws-justfile-status").mt(metrics::SPACE_3));
     }
     out
 }

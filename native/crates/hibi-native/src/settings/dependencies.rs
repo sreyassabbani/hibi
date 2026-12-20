@@ -1,18 +1,21 @@
 //! The Dependencies page (`DependencySettings.tsx`): the programs Hibi runs, and where they are.
 
+use std::path::{Path, PathBuf};
+
 use hibi_theme::{Colors, metrics};
 use hibi_workspace::tools::Origin;
 use rune::{El, FileDialogOptions, Tx, col, row, text};
-use rune_kit::{Button, Kit};
+use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
 
-use super::{change, group, setting};
+use super::{change, code_detail, detail_text, group, setting_with_detail};
 use crate::preview::typeset::{Engine, compiler};
 use crate::session::State;
-use crate::{UI, color};
+use crate::{UI, color, icons};
 
-fn choose(tx: &mut Tx, engine: Engine) {
+fn choose(tx: &mut Tx, engine: Engine, directory: Option<PathBuf>) {
     let options = FileDialogOptions {
         title: format!("Choose the {} program", engine.label()),
+        directory,
         ..Default::default()
     };
     tx.open_files(options, move |s: &mut State, result, _| match result {
@@ -30,7 +33,9 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
     let label = engine.label();
     let key = engine.command();
     let found = compiler(s, s.active_note(), engine);
-    let chosen = engine.chosen(&s.ui.prefs).is_some();
+    let chosen = engine.chosen(&s.ui.prefs);
+    let path = found.as_ref().map(|tool| tool.path.as_path()).or(chosen);
+    let directory = path.and_then(Path::parent).map(Path::to_owned);
     let status = match &found {
         Some(tool) => {
             let origin = match tool.origin {
@@ -38,14 +43,24 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
                 Origin::Project => "From this project’s environment",
                 Origin::System => "Found on this computer",
             };
-            format!("{origin}: {}", tool.path.display())
+            code_detail(
+                theme,
+                &format!("{origin}: "),
+                &tool.path.to_string_lossy(),
+                "",
+            )
         }
-        None if chosen => "There is no program at the path you chose.".into(),
-        None => format!("Install {label}, then check again, or choose the program."),
+        None => match chosen {
+            Some(path) => code_detail(theme, "No executable at ", &path.to_string_lossy(), ""),
+            None => detail_text(
+                theme,
+                format!("Install {label}, then check again, or choose the program."),
+            ),
+        },
     };
     let buttons = row()
         .gap(metrics::SPACE_2)
-        .children(chosen.then(|| {
+        .children(chosen.is_some().then(|| {
             Button::new("Find automatically")
                 .on_press(move |s: &mut State, _: &mut Tx| {
                     change(s, |prefs| *engine.pref(prefs) = None);
@@ -54,19 +69,32 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
                 .build(k)
                 .key(format!("{key}-automatic"))
         }))
-        .children((!chosen).then(|| {
-            Button::new("Check again")
+        .child(
+            IconButton::new(&icons::RESET)
+                .variant(IconButtonVariant::Outline)
+                .label(format!("Check for {label} again"))
                 .on_press(|s: &mut State, _: &mut Tx| s.typeset.look_again())
                 .build(k)
-                .key(format!("{key}-check"))
-        }))
+                .help(format!("Check for {label} again"))
+                .key(format!("{key}-check")),
+        )
         .child(
-            Button::new("Choose…")
-                .on_press(move |_: &mut State, tx: &mut Tx| choose(tx, engine))
-                .build(k)
-                .key(format!("{key}-choose")),
+            Button::new(if path.is_some() {
+                "Change…"
+            } else {
+                "Choose…"
+            })
+            .on_press(move |_: &mut State, tx: &mut Tx| choose(tx, engine, directory.clone()))
+            .build(k)
+            .key(format!("{key}-choose")),
         );
-    setting(theme, &format!("setting-{key}"), label, status, buttons)
+    setting_with_detail(
+        theme,
+        &format!("setting-{key}"),
+        label,
+        Some(status),
+        buttons,
+    )
 }
 
 pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {

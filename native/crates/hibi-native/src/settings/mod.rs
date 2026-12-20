@@ -23,8 +23,8 @@ use std::rc::Rc;
 
 use hibi_theme::{Appearance, Colors, Colorscheme, Mode, metrics, type_scale};
 use rune::{
-    AppHandle, ColorScheme, El, Icon, MenuItem, ScrollSpec, Shortcut, TextEdit, TextStyle, Tx, col,
-    el, row, text,
+    AppHandle, ColorScheme, El, Icon, MenuItem, ScrollSpec, Shortcut, Span, SpanStyle, TextEdit,
+    TextStyle, Tx, col, el, row, text,
 };
 use rune_kit::shell::{Sidebar, SidebarRow};
 use rune_kit::{Kit, SelectState, ShortcutRecorderState, Switch};
@@ -528,18 +528,43 @@ fn toggle_row(
 
 /// A row of the grouped card: label and description on the left, the control on the right.
 fn setting(theme: &Colors, key: &str, label: &str, description: String, control: El) -> El {
+    let detail = (!description.is_empty()).then(|| detail_text(theme, description));
+    setting_with_detail(theme, key, label, detail, control)
+}
+
+fn detail_text(theme: &Colors, value: impl Into<String>) -> El {
+    text(value.into())
+        .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
+        .color(color(theme.muted))
+        .wrap()
+}
+
+fn code_detail(theme: &Colors, before: &str, code: &str, after: &str) -> El {
+    let start = before.len();
+    let end = start + code.len();
+    detail_text(theme, format!("{before}{code}{after}"))
+        .wrap_anywhere()
+        .spans([Span::new(start, end)
+            .mono()
+            .color(color(theme.code_ink))
+            .bg(color(theme.code_background), 3.0)])
+        .span_styles([SpanStyle::new(start, end).family(type_scale::FONT_MONO)])
+}
+
+fn setting_with_detail(
+    theme: &Colors,
+    key: &str,
+    label: &str,
+    detail: Option<El>,
+    control: El,
+) -> El {
     let mut copy = col().grow(1.0).min_w(0.0).gap(3.0).child(
         text(label)
             .font(TextStyle::new(type_scale::UI, 500.0).family(SANS).lh(18.0))
             .color(color(theme.ink)),
     );
-    if !description.is_empty() {
-        copy = copy.child(
-            text(description)
-                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
-                .color(color(theme.muted))
-                .wrap(),
-        );
+    if let Some(detail) = detail {
+        copy = copy.child(detail);
     }
     row()
         .key(key)
