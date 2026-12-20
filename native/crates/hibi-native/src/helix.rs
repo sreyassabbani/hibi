@@ -67,13 +67,14 @@ pub fn status(s: &State, i: usize) -> Option<String> {
     Some(label)
 }
 
-/// Draws the block cursor in place of the caret outside insert mode.
+/// Draws the selection and block cursor at the text's height outside insert mode.
 pub fn decorate(s: &State, i: usize, field: El, theme: &Colors) -> El {
     if s.ui.prefs.editor.keys != Keybindings::Helix || mode(s, i) == Mode::Insert {
         return field;
     }
     field
         .caret_color(Color::TRANSPARENT)
+        .selection_color(Color::TRANSPARENT)
         .text_highlights(cursor::highlights(&s.notes[i].edit, theme))
 }
 
