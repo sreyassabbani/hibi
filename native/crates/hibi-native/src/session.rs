@@ -84,7 +84,7 @@ impl Note {
 
     pub fn blocks(&self) -> crate::blocks::Blocks<'_> {
         self.block_tree
-            .get_or_init(|| crate::blocks::BlockTree::new(&self.edit.text, &self.nodes))
+            .get_or_init(|| crate::blocks::BlockTree::new(&self.nodes))
             .blocks(&self.edit.text, &self.nodes)
     }
 

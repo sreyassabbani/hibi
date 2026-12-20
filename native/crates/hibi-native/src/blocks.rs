@@ -10,7 +10,7 @@ use hibi_lezer_md::Span as Node;
 pub struct BlockTree {
     parent: Vec<Option<usize>>,
     children: Vec<Vec<usize>>,
-    /// Frontmatter stays first. The grammar reads it as ordinary blocks.
+    /// Frontmatter stays first.
     frontmatter: usize,
 }
 
@@ -154,23 +154,8 @@ fn apart(text: &str) -> String {
     format!("{newline}{prefix}{text}")
 }
 
-fn frontmatter(src: &str) -> usize {
-    let mut lines = src.split_inclusive('\n');
-    let Some(first @ ("---\n" | "---\r\n")) = lines.next() else {
-        return 0;
-    };
-    let mut at = first.len();
-    for line in lines {
-        at += line.len();
-        if matches!(line.trim_end(), "---" | "...") {
-            return at;
-        }
-    }
-    0
-}
-
 impl BlockTree {
-    pub fn new(src: &str, nodes: &[Node]) -> Self {
+    pub fn new(nodes: &[Node]) -> Self {
         let mut parent = vec![None; nodes.len()];
         let mut children = vec![Vec::new(); nodes.len()];
         let mut open: Vec<usize> = Vec::new();
@@ -190,7 +175,7 @@ impl BlockTree {
         Self {
             parent,
             children,
-            frontmatter: frontmatter(src),
+            frontmatter: crate::frontmatter::end(nodes),
         }
     }
 
@@ -204,10 +189,6 @@ impl BlockTree {
 }
 
 impl Blocks<'_> {
-    pub fn in_frontmatter(&self, at: usize) -> bool {
-        at < self.tree.frontmatter
-    }
-
     pub fn kind(&self, node: usize) -> &'static str {
         self.nodes[node].kind
     }
@@ -637,7 +618,7 @@ impl Blocks<'_> {
         debug_assert_eq!(result.get(from..from + moved), Some(text.as_str()));
 
         let nodes = parse(&result)?;
-        let tree = BlockTree::new(&result, &nodes);
+        let tree = BlockTree::new(&nodes);
         let after = tree.blocks(&result, &nodes);
         if result == self.src || self.outline(Some((block, at, down))) != after.outline(None) {
             return None;

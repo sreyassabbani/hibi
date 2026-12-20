@@ -162,6 +162,35 @@ mod tests {
         assert!(!updated.iter().any(|s| s.kind == "FencedCode"));
     }
 
+    #[test]
+    fn frontmatter_uses_the_yaml_mapping_and_keeps_markdown_offsets() {
+        let parser = Parser::new().unwrap();
+        let yaml = "\u{feff}---\r\n{ title: '🌿 # Not a heading', link: '[[Hidden]]' }\r\n...";
+        let raw = format!("{yaml}\r\n\r\n# Show this");
+        let spans = parser.edit(&raw).unwrap();
+        assert_eq!(spans, parser.parse(&raw).unwrap());
+        assert_eq!(
+            spans[1],
+            Span {
+                kind: "Frontmatter",
+                from: 0,
+                to: yaml.len()
+            }
+        );
+        assert!(!spans.iter().any(|n| n.kind == "WikiLink"));
+        assert!(
+            spans
+                .iter()
+                .any(|n| n.kind == "ATXHeading1" && &raw[n.from..n.to] == "# Show this")
+        );
+
+        let divider = "---\n\nParagraph\n---";
+        let spans = parser.edit(divider).unwrap();
+        assert_eq!(spans, parser.parse(divider).unwrap());
+        assert!(!spans.iter().any(|n| n.kind == "Frontmatter"));
+        assert!(spans.iter().any(|n| n.kind == "SetextHeading2"));
+    }
+
     /// Edits a note in many random ways. After each one the reused tree must match a fresh parse.
     #[test]
     fn incremental_parses_match_full_ones() {

@@ -14,7 +14,6 @@ pub struct Heading {
 }
 
 pub fn headings(source: &str, nodes: &[Span]) -> Vec<Heading> {
-    let body = body_start(source);
     nodes
         .iter()
         .enumerate()
@@ -25,9 +24,6 @@ pub fn headings(source: &str, nodes: &[Span]) -> Vec<Heading> {
                 .or_else(|| node.kind.strip_prefix("SetextHeading"))?
                 .parse()
                 .ok()?;
-            if node.from < body {
-                return None;
-            }
             let mut label = String::new();
             visible_text(source, node, descendants(nodes, index), &mut label);
             Some(Heading {
@@ -103,10 +99,9 @@ pub enum Reference {
 }
 
 pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
-    let body = body_start(source);
     let mut definitions = HashMap::new();
     for (index, span) in nodes.iter().enumerate() {
-        if span.kind == "LinkReference" && span.from >= body {
+        if span.kind == "LinkReference" {
             let nodes = descendants(nodes, index);
             if let (Some(label), Some(url)) = (find(nodes, "LinkLabel"), find(nodes, "URL")) {
                 definitions
@@ -118,7 +113,6 @@ pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
     nodes
         .iter()
         .enumerate()
-        .filter(|(_, span)| span.from >= body)
         .filter_map(|(index, span)| match span.kind {
             "WikiLink" | "WikiEmbed" => {
                 let target = find(descendants(nodes, index), "WikiTarget")?;
@@ -163,39 +157,6 @@ fn destination(raw: &str) -> String {
         .and_then(|raw| raw.strip_suffix('>'))
         .unwrap_or(raw);
     unescape(raw)
-}
-
-// The native parser uses Markdown for the whole buffer. A leading, closed YAML
-// block belongs to the note's metadata and contributes neither headings nor links.
-fn body_start(source: &str) -> usize {
-    let mut lines = source.split_inclusive('\n');
-    let Some(first) = lines.next() else { return 0 };
-    if first.trim_start_matches('\u{feff}').trim_end() != "---" {
-        return 0;
-    }
-    let mut end = first.len();
-    let mut has_mapping = false;
-    for line in lines {
-        end += line.len();
-        if matches!(line.trim_end(), "---" | "...") {
-            return if has_mapping { end } else { 0 };
-        }
-        // A divider followed by Markdown is common. Only skip delimited
-        // content that starts like a block mapping.
-        if !has_mapping {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            has_mapping = line.split_once(':').is_some_and(|(key, value)| {
-                !key.is_empty() && (value.is_empty() || value.starts_with([' ', '\t']))
-            });
-            if !has_mapping {
-                return 0;
-            }
-        }
-    }
-    0
 }
 
 #[cfg(test)]

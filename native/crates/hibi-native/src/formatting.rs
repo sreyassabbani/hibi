@@ -160,7 +160,7 @@ pub fn run(s: &mut State, format: Format, tx: &mut Tx) {
         let end = selection
             .end
             .saturating_sub(usize::from(!selection.is_empty()));
-        if note.blocks().in_frontmatter(selection.start)
+        if crate::frontmatter::contains(&note.nodes, selection.start)
             || editing::in_code(note, selection.start)
             || editing::in_code(note, end)
         {

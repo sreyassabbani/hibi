@@ -7,6 +7,7 @@ mod editing;
 mod editor_find;
 mod files;
 mod formatting;
+mod frontmatter;
 mod icons;
 mod links;
 mod menus;

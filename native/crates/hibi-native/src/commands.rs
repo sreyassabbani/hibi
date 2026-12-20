@@ -264,6 +264,15 @@ static COMMANDS: &[Command] = &{
             "",
             guarded!(|s, tx| crate::block_drag::step(s, crate::blocks::Direction::Down, tx)),
         ),
+        command(
+            "frontmatter.add",
+            "Format",
+            "Add Frontmatter",
+            "edit",
+            "Add frontmatter",
+            "",
+            guarded!(crate::frontmatter::add),
+        ),
         format!(
             "format.bold",
             "Bold",

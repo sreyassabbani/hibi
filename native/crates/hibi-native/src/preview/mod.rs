@@ -287,6 +287,10 @@ impl Preview {
                 continue;
             }
             let drawn = match cx.kind(i) {
+                "Frontmatter" => {
+                    cx.frontmatter_widget(s, index, caret, i);
+                    true
+                }
                 "Table" => cx.table(i, index),
                 "Image" => cx.image(i, s, index, images),
                 "BlockMath" => cx.block_math(i, s, index),
@@ -340,6 +344,41 @@ fn reveal_source(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
 }
 
 impl Ctx<'_> {
+    /// The YAML is editable as soon as the caret or selection enters it.
+    fn frontmatter_widget(&mut self, s: &State, index: usize, caret: bool, node: usize) {
+        use crate::{UI, icons};
+        use hibi_theme::metrics;
+        use rune::{icon, row, text};
+
+        let range = self.range(node);
+        let note = &s.notes[index];
+        let at = crate::frontmatter::yaml_start(&note.edit.text);
+        if caret && note.edit.focused && note.edit.anchor.min(note.edit.focus) <= range.end {
+            return;
+        }
+        let props = row()
+            .key("frontmatter-properties")
+            .role("button")
+            .label("Edit properties")
+            .help("Edit properties")
+            .focusable(true)
+            .center_y()
+            .h(32.0)
+            .gap(metrics::SPACE_2)
+            .px(metrics::SPACE_2)
+            .radius(metrics::RADIUS_CONTROL)
+            .hover(color(self.theme.hover))
+            .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
+            .child(
+                icon(&icons::SLIDERS, metrics::ICON_SIZE)
+                    .color(color(self.theme.muted))
+                    .a11y_hidden(),
+            )
+            .child(text("Properties").font(UI).color(color(self.theme.muted)));
+        self.out.widgets.push(Widget::over(range.end, props));
+        self.conceal(range);
+    }
+
     fn node(&mut self, i: usize) {
         match self.kind(i) {
             kind if heading_level(kind).is_some() => self.heading(i),

@@ -5,7 +5,7 @@ use super::*;
 fn step(parser: &Parser, source: &str, at: &str, direction: Direction) -> Option<Move> {
     let nodes = parser.parse(source).unwrap();
     let at = source.find(at).unwrap();
-    BlockTree::new(source, &nodes)
+    BlockTree::new(&nodes)
         .blocks(source, &nodes)
         .step(direction, (at, at), |text| parser.parse(text).ok())
 }
@@ -119,7 +119,7 @@ fn every_move_in_a_real_note_keeps_the_rest_of_it() {
     let parser = Parser::new().unwrap();
     let source = crate::preview::SHOWCASE;
     let nodes = parser.parse(source).unwrap();
-    let tree = BlockTree::new(source, &nodes);
+    let tree = BlockTree::new(&nodes);
     let blocks = tree.blocks(source, &nodes);
     let parse = |text: &str| parser.parse(text).ok();
     let mut count = 0;

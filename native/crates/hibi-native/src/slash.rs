@@ -27,6 +27,14 @@ struct Command {
     caret: usize,
 }
 
+const FRONTMATTER: Command = Command {
+    id: "frontmatter",
+    label: "Add frontmatter",
+    keywords: "properties yaml metadata",
+    snippet: "",
+    caret: 0,
+};
+
 const COMMANDS: &[Command] = {
     const fn cmd(
         id: &'static str,
@@ -124,17 +132,18 @@ fn current(s: &State) -> Option<(usize, Range<usize>, &str)> {
             .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
         || s.slash.dismissed == Some((edit.model_id(), edit.content_revision(), start))
         || editing::in_code(note, start)
-        || note.blocks().in_frontmatter(start)
+        || crate::frontmatter::contains(&note.nodes, start)
     {
         return None;
     }
     Some((index, start..end, query))
 }
 
-fn choices(query: &str) -> Vec<&'static Command> {
+fn choices(s: &State, index: usize, query: &str) -> Vec<&'static Command> {
     let query = query.trim().to_lowercase();
     let mut matches: Vec<_> = COMMANDS
         .iter()
+        .chain((crate::frontmatter::end(&s.notes[index].nodes) == 0).then_some(&FRONTMATTER))
         .filter(|cmd| {
             let label = cmd.label.to_ascii_lowercase();
             query
@@ -161,7 +170,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((index, range, query)) = current(s) else {
         return false;
     };
-    let options = choices(query);
+    let options = choices(s, index, query);
     if options.is_empty() {
         return false;
     }
@@ -191,6 +200,10 @@ fn insert(s: &mut State, command: &Command, tx: &mut Tx) {
     let Some((index, range, _)) = current(s) else {
         return;
     };
+    if command.id == FRONTMATTER.id {
+        crate::frontmatter::insert(s, Some(range), tx);
+        return;
+    }
     let note = &mut s.notes[index];
     let offset = command.caret;
     formatting::write(
@@ -206,10 +219,10 @@ fn insert(s: &mut State, command: &Command, tx: &mut Tx) {
 }
 
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
-    let Some((_, _, query)) = current(s) else {
+    let Some((index, _, query)) = current(s) else {
         return;
     };
-    let options = choices(query);
+    let options = choices(s, index, query);
     if options.is_empty() {
         return;
     }

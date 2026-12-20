@@ -66,8 +66,10 @@ with inline math is drawn whole, so the caret brings back its full source rather
 than one formula's. Normal view shows a `.typ` document's typeset pages and Source
 view edits it. Both run on worker threads. Typst compiles a staged copy of links to
 the project, so unsaved text previews and nothing is written beside the note. `.tex` documents, which need Tectonic, aren't supported.
-HTML,
-footnotes and frontmatter show as source. What a Rune text input can't express,
+In formatted Markdown, **Properties** reveals the note's YAML frontmatter for
+editing. **Add frontmatter** and `/frontmatter` insert a mapping as one undo
+step. The typed property fields from Electron are still pending. HTML and
+footnotes show as source. What a Rune text input can't express,
 and so differs from Electron:
 list text hangs in its indent but quote text can't; a code block's padding is drawn outside its text
 (the box hangs 16px past the column); heading line boxes use 1.75, not 1.3

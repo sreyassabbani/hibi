@@ -669,3 +669,40 @@ fn slash_commands_work_by_key_and_pointer_without_leaving_the_editor() {
     assert!(rt.find("slash-menu").is_none());
     assert_eq!(rt.state.notes[0].edit.text, "```\n/h2\n```");
 }
+
+#[test]
+fn frontmatter_inserts_above_existing_text_and_keeps_yaml_editable() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("Body with an emoji 🌿\n\n/frontmatter".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-frontmatter").is_some());
+    rt.key(KeyEvent::from(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "---\n{}\n---\n\nBody with an emoji 🌿\n\n"
+    );
+    rt.ime(Ime::Commit("title: Field notes # Keep the comment".into()));
+    settle(&mut rt);
+    let source = "---\ntitle: Field notes # Keep the comment\n---\n\nBody with an emoji 🌿\n\n";
+    assert_eq!(rt.state.notes[0].edit.text, source);
+    let body = source.find("Body").unwrap();
+    let [x, y, _, h] = rt.text_line(EDITOR, body).unwrap().rect;
+    rt.pointer_down(x + 5.0, y + h / 2.0);
+    rt.pointer_up(x + 5.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(rt.find("frontmatter-properties").is_some());
+    rt.click("frontmatter-properties");
+    settle(&mut rt);
+    assert!(rt.find("frontmatter-properties").is_none());
+    assert_eq!(rt.state.notes[0].edit.focus, 4);
+    assert_eq!(rt.state.notes[0].edit.text, source);
+    command(&mut rt, 'z');
+    assert!(rt.state.notes[0].edit.text.starts_with("---\n{}\n---"));
+    command(&mut rt, 'z');
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "Body with an emoji 🌿\n\n/frontmatter"
+    );
+}
