@@ -5,7 +5,7 @@ use std::ops::Range;
 use hibi_theme::metrics;
 use rune::{Align, El, TextStyle, col, row, text};
 
-use super::{Ctx, Widget, reveal_source};
+use super::{Ctx, Tree, Widget, reveal_source};
 use crate::{BODY, color, session::State};
 
 impl Ctx<'_> {
@@ -79,9 +79,11 @@ impl Ctx<'_> {
             row_count += 1;
         }
         self.conceal(range.clone());
-        self.out
-            .widgets
-            .push(Widget::over(range.end, table.row_count(row_count)));
+        self.out.widgets.push(Widget::over(
+            range.end,
+            table.row_count(row_count),
+            ("table", &self.src[range.clone()]),
+        ));
         true
     }
 
@@ -105,7 +107,14 @@ impl Ctx<'_> {
                     })
                     .collect()
             });
-        let mut cx = Ctx::new(source, &nodes, source.len()..source.len(), self.theme);
+        let tree = Tree::new(&nodes);
+        let mut cx = Ctx::new(
+            source,
+            &nodes,
+            &tree,
+            source.len()..source.len(),
+            self.theme,
+        );
         for i in 0..nodes.len() {
             cx.node(i);
         }

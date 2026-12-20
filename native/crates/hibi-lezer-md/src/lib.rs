@@ -1,6 +1,8 @@
 //! Interim live-preview parser backed by the bundled Lezer grammars.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use rquickjs::{Context, Function, Result, Runtime};
@@ -45,7 +47,12 @@ pub struct Parser {
     context: Context,
     /// What [`Parser::edit`] parsed last. The JavaScript side holds the matching tree.
     last: RefCell<String>,
+    /// The nodes of that parse's top-level blocks, measured from each block's start.
+    blocks: RefCell<Blocks>,
 }
+
+/// A top-level block parses the same wherever it is, so its kind and text name its nodes.
+type Blocks = HashMap<(usize, Box<str>), Rc<[Span]>>;
 
 impl Parser {
     pub fn new() -> Result<Self> {
@@ -54,6 +61,7 @@ impl Parser {
         Ok(Self {
             context,
             last: RefCell::default(),
+            blocks: RefCell::default(),
         })
     }
 
@@ -67,8 +75,8 @@ impl Parser {
     }
 
     /// Parses the note being edited. Lezer reuses its last tree outside the part that changed
-    /// since the previous call, so a keystroke costs about the same in any size of note.
-    /// Another note's text is just a large change.
+    /// since the previous call, and only blocks with new text are read from the tree, so a
+    /// keystroke costs little even in a long note. Another note's text is just a large change.
     pub fn edit(&self, source: &str) -> Result<Vec<Span>> {
         let mut last = self.last.borrow_mut();
         let (from, to_old, to_new) = changed(&last, source);
@@ -76,26 +84,86 @@ impl Parser {
         let from_16 = utf16(&source[..from]);
         let to_old_16 = from_16 + utf16(&last[from..to_old]);
         let to_new_16 = from_16 + utf16(&source[from..to_new]);
-        let nodes = self.context.with(|ctx| {
+        let tree: Vec<usize> = self.context.with(|ctx| {
             let parse: Function = ctx.globals().get("previewEdit")?;
             parse.call((source, from_16, to_old_16, to_new_16))
         })?;
         last.clear();
         last.push_str(source);
-        self.spans(source, nodes)
+
+        let kinds = self.kinds()?;
+        let offsets = offsets(source);
+        let byte = |i: usize| offsets.as_ref().map_or(i, |table| table[i]);
+        let (frontmatter, root, top) = (tree[0], &tree[1..4], &tree[4..]);
+        let mut cache = self.blocks.borrow_mut();
+        let mut kept = Blocks::with_capacity(top.len() / 3);
+        let mut found = Vec::with_capacity(top.len() / 3);
+        let mut missing = Vec::new();
+        for (index, block) in top.chunks_exact(3).enumerate() {
+            let key = (block[0], Box::from(&source[byte(block[1])..byte(block[2])]));
+            let nodes = kept.get(&key).or_else(|| cache.get(&key)).cloned();
+            match &nodes {
+                Some(nodes) => drop(kept.insert(key, nodes.clone())),
+                None => missing.push(index),
+            }
+            found.push(nodes);
+        }
+        if !missing.is_empty() {
+            let read: Vec<usize> = self.context.with(|ctx| {
+                let blocks: Function = ctx.globals().get("previewBlocks")?;
+                blocks.call((missing.clone(),))
+            })?;
+            let mut rest = read.as_slice();
+            for index in missing {
+                let block = &top[index * 3..index * 3 + 3];
+                let (count, tail) = rest.split_first().expect("a block asked for");
+                let (nodes, tail) = tail.split_at(*count);
+                rest = tail;
+                let start = byte(block[1]);
+                let nodes: Rc<[Span]> = nodes
+                    .chunks_exact(3)
+                    .map(|node| Span {
+                        kind: kinds[node[0]],
+                        from: byte(block[1] + node[1]) - start,
+                        to: byte(block[1] + node[2]) - start,
+                    })
+                    .collect();
+                let key = (block[0], Box::from(&source[start..byte(block[2])]));
+                kept.insert(key, nodes.clone());
+                found[index] = Some(nodes);
+            }
+        }
+        *cache = kept;
+
+        let count = found.iter().flatten().map(|nodes| nodes.len()).sum::<usize>();
+        let mut spans = Vec::with_capacity(count + 2);
+        spans.push(Span {
+            kind: kinds[root[0]],
+            from: byte(root[1]),
+            to: byte(root[2]),
+        });
+        if frontmatter > 0 {
+            spans.push(Span {
+                kind: "Frontmatter",
+                from: 0,
+                to: byte(frontmatter),
+            });
+        }
+        for (block, nodes) in top.chunks_exact(3).zip(found) {
+            let start = byte(block[1]);
+            spans.extend(nodes.iter().flat_map(|nodes| nodes.iter()).map(|node| Span {
+                kind: node.kind,
+                from: start + node.from,
+                to: start + node.to,
+            }));
+        }
+        Ok(spans)
     }
 
     /// Turns the flat `kind, from, to` triples into spans.
     fn spans(&self, source: &str, nodes: Vec<usize>) -> Result<Vec<Span>> {
         let kinds = self.kinds()?;
-        // Lezer indexes UTF-16. Only non-ASCII notes need a translation table.
-        let offsets = (!source.is_ascii()).then(|| {
-            source
-                .char_indices()
-                .flat_map(|(i, ch)| std::iter::repeat_n(i, ch.len_utf16()))
-                .chain([source.len()])
-                .collect::<Vec<_>>()
-        });
+        let offsets = offsets(source);
         let byte = |i: usize| offsets.as_ref().map_or(i, |table| table[i]);
         Ok(nodes
             .chunks_exact(3)
@@ -124,6 +192,18 @@ impl Parser {
                 .collect()
         }))
     }
+}
+
+/// The byte offset of each UTF-16 offset, which Lezer indexes by. Only non-ASCII notes need the
+/// table.
+fn offsets(source: &str) -> Option<Vec<usize>> {
+    (!source.is_ascii()).then(|| {
+        source
+            .char_indices()
+            .flat_map(|(i, ch)| std::iter::repeat_n(i, ch.len_utf16()))
+            .chain([source.len()])
+            .collect()
+    })
 }
 
 /// The smallest range that differs: where it starts, and where it ends in `old` and in `new`.
@@ -246,6 +326,11 @@ mod tests {
             "[ref]: /y\n",
             "<!-- ",
             "-->",
+            " #tag ",
+            "===\n",
+            "1. ",
+            "~~~\n",
+            "  ",
         ];
         // A fixed linear congruential sequence keeps failures repeatable.
         let mut seed: usize = 7;
@@ -255,7 +340,7 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             (seed >> 33) % below.max(1)
         };
-        for step in 0..600 {
+        for step in 0..1500 {
             let boundary = |text: &str, mut at: usize| {
                 while !text.is_char_boundary(at) {
                     at -= 1;

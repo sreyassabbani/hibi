@@ -15,7 +15,13 @@ mod tables;
 #[cfg(test)]
 mod tests;
 pub mod typeset;
+mod window;
+#[cfg(test)]
+mod window_tests;
 
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use hibi_lezer_md::Span as Node;
@@ -25,8 +31,9 @@ use rune::{
 };
 
 use crate::color;
-use crate::session::State;
+use crate::session::{Note, State};
 pub use images::{ImageView, Images, picture};
+pub use window::{Viewport, Viewports, Window, long, track};
 
 /// The editor's font size, which every `em` below is relative to.
 pub const EM: f32 = hibi_theme::type_scale::EDITOR;
@@ -69,7 +76,6 @@ pub struct Gap {
     pub rule: Option<f32>,
 }
 
-#[derive(Default)]
 pub struct Preview {
     pub concealed: Vec<Range<usize>>,
     pub replacements: Vec<(Range<usize>, String)>,
@@ -82,44 +88,71 @@ pub struct Preview {
     pub indents: Vec<(usize, LineLayout)>,
     pub hits: Vec<Hit>,
     widgets: Vec<Widget>,
+    window: Window,
+    /// How many of the note's top-level blocks are drawn in full, and how many there are.
+    pub blocks: (usize, usize),
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            concealed: Vec::new(),
+            replacements: Vec::new(),
+            styles: Vec::new(),
+            spacing: Vec::new(),
+            strikes: Vec::new(),
+            fills: Vec::new(),
+            gaps: Vec::new(),
+            indents: Vec::new(),
+            hits: Vec::new(),
+            widgets: Vec::new(),
+            window: Window::everything(),
+            blocks: (0, 0),
+        }
+    }
 }
 
 /// An element in a space of its own below the line that holds byte `at`.
 struct Widget {
     at: usize,
     child: El,
+    /// Names what it draws, so the height it was laid out at can stand in for it.
+    drawn: u64,
 }
 
 impl Widget {
-    fn below(at: usize, child: El) -> Self {
-        Self { at, child }
+    fn below(at: usize, child: El, drawn: impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (false, drawn).hash(&mut hasher);
+        Self {
+            at,
+            child,
+            drawn: hasher.finish(),
+        }
     }
 
     /// Stands in for whole concealed lines. They leave one empty line behind, which the arrow
     /// keys need to bring the source back, so the widget is pulled up to cover it.
-    fn over(at: usize, child: El) -> Self {
+    fn over(at: usize, child: El, drawn: impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        (true, drawn).hash(&mut hasher);
         Self {
             at,
             child: col().w_full().child(child.mt(-LINE)),
+            drawn: hasher.finish(),
         }
     }
 }
 
-/// The tree behind a flat, preorder node list.
-pub(crate) struct Ctx<'a> {
-    pub src: &'a str,
-    pub nodes: &'a [Node],
-    pub parent: Vec<Option<usize>>,
-    pub kids: Vec<Vec<usize>>,
-    pub sel: Range<usize>,
-    pub theme: &'a Colors,
-    pub out: Preview,
-    /// Where each line starts, filled when a list first needs line numbers.
-    starts: Vec<usize>,
+/// The parent and children of each node in a flat, preorder list.
+#[derive(Clone)]
+pub struct Tree {
+    parent: Vec<Option<usize>>,
+    kids: Vec<Vec<usize>>,
 }
 
-impl<'a> Ctx<'a> {
-    fn new(src: &'a str, nodes: &'a [Node], sel: Range<usize>, theme: &'a Colors) -> Self {
+impl Tree {
+    pub fn new(nodes: &[Node]) -> Self {
         let mut parent = vec![None; nodes.len()];
         let mut kids = vec![Vec::new(); nodes.len()];
         let mut stack: Vec<usize> = Vec::new();
@@ -136,11 +169,46 @@ impl<'a> Ctx<'a> {
             }
             stack.push(i);
         }
+        Self { parent, kids }
+    }
+
+    /// The tree of a note's nodes, built once for each parse.
+    fn of(note: &Note) -> Cow<'_, Self> {
+        let tree = note.tree.get_or_init(|| Self::new(&note.nodes));
+        if tree.parent.len() == note.nodes.len() {
+            Cow::Borrowed(tree)
+        } else {
+            Cow::Owned(Self::new(&note.nodes))
+        }
+    }
+}
+
+/// What building the preview reads and writes.
+pub(crate) struct Ctx<'a> {
+    pub src: &'a str,
+    pub nodes: &'a [Node],
+    pub parent: &'a [Option<usize>],
+    pub kids: &'a [Vec<usize>],
+    pub sel: Range<usize>,
+    pub theme: &'a Colors,
+    pub out: Preview,
+    /// Where each line starts, filled when a list first needs line numbers.
+    starts: Vec<usize>,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(
+        src: &'a str,
+        nodes: &'a [Node],
+        tree: &'a Tree,
+        sel: Range<usize>,
+        theme: &'a Colors,
+    ) -> Self {
         Self {
             src,
             nodes,
-            parent,
-            kids,
+            parent: &tree.parent,
+            kids: &tree.kids,
             sel,
             theme,
             out: Preview::default(),
@@ -255,7 +323,8 @@ pub fn heading_size(level: usize) -> f32 {
 
 impl Preview {
     pub fn new(source: &str, nodes: &[Node], selection: Range<usize>, theme: &Colors) -> Self {
-        let mut cx = Ctx::new(source, nodes, selection, theme);
+        let tree = Tree::new(nodes);
+        let mut cx = Ctx::new(source, nodes, &tree, selection, theme);
         for i in 0..nodes.len() {
             cx.node(i);
         }
@@ -273,13 +342,27 @@ impl Preview {
         images: &mut ImageView<'_>,
         theme: &Colors,
     ) -> Self {
+        Self::within(s, index, caret, Window::everything(), images, theme)
+    }
+
+    /// [`Self::document`], drawing only what is in `window` in full.
+    pub fn within(
+        s: &State,
+        index: usize,
+        caret: bool,
+        window: Window,
+        images: &mut ImageView<'_>,
+        theme: &Colors,
+    ) -> Self {
         let note = &s.notes[index];
         let active = if caret && s.ui.prefs.editor.markers {
             note.active_lines()
         } else {
             usize::MAX..usize::MAX
         };
-        let mut cx = Ctx::new(&note.edit.text, &note.nodes, active, theme);
+        let tree = Tree::of(note);
+        let mut cx = Ctx::new(&note.edit.text, &note.nodes, &tree, active, theme);
+        cx.out.window = window;
         let mut drawn_to = 0;
         for i in 0..cx.nodes.len() {
             // Nodes inside a widget are already part of it.
@@ -305,13 +388,45 @@ impl Preview {
         }
         cx.inline_math(s, index);
         cx.gaps();
+        cx.count_blocks();
+        cx.out.drop_paint_outside_window();
         cx.out
     }
 
+    /// Colors, underlines, strikes and backgrounds move no text, so only the window needs
+    /// them. Sizes, weights and faces stay everywhere: they decide where lines wrap.
+    fn drop_paint_outside_window(&mut self) {
+        if self.window.is_everything() {
+            return;
+        }
+        let window = &self.window;
+        self.styles.retain(|span| {
+            span.size.is_some()
+                || span.weight.is_some()
+                || span.mono
+                || span.italic
+                || window.touches(span.start as usize..span.end as usize)
+        });
+        self.strikes
+            .retain(|&(start, end, _)| window.touches(start..end));
+        self.fills
+            .retain(|fill| window.touches(fill.start as usize..fill.end as usize));
+    }
+
     /// Puts the preview on the editor.
-    pub fn decorate(self, mut editor: El, theme: &Colors) -> El {
+    pub fn decorate(self, editor: El, theme: &Colors) -> El {
+        self.decorate_in(editor, theme, None)
+    }
+
+    /// Puts the preview on the editor of pane `pane`, whose `view` keeps what it has measured.
+    pub fn decorate_in(
+        mut self,
+        mut editor: El,
+        theme: &Colors,
+        view: Option<(usize, &RefCell<Viewport>)>,
+    ) -> El {
         let mut layouts = Vec::new();
-        for (line, layout) in self.indents {
+        for (line, layout) in std::mem::take(&mut self.indents) {
             if layouts.len() <= line {
                 layouts.resize(line + 1, LineLayout::default());
             }
@@ -319,20 +434,104 @@ impl Preview {
         }
         // Widgets go on first. Each one makes Rune map every span and concealed range already on
         // the field again, so hundreds of block gaps added last take 100 ms in a long note.
-        for widget in self.widgets {
-            editor = editor.line_widget_auto(widget.at, widget.child);
-        }
-        for gap in self.gaps {
-            editor = editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme));
-        }
+        editor = match view {
+            Some((pane, view)) if !self.window.is_everything() => {
+                self.spaced(editor, theme, pane, view)
+            }
+            _ => {
+                for widget in std::mem::take(&mut self.widgets) {
+                    editor = editor.line_widget_auto(widget.at, widget.child);
+                }
+                for gap in std::mem::take(&mut self.gaps) {
+                    editor = editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme));
+                }
+                editor
+            }
+        };
+        // Every one of these calls makes Rune map everything the field already holds again, so the
+        // long lists go on last.
         editor
+            .line_layouts(layouts)
+            .line_fills(self.fills)
+            .strikes(self.strikes)
+            .span_styles(self.spacing)
             .conceal(self.concealed)
             .replace_ranges(self.replacements)
             .spans(self.styles)
-            .span_styles(self.spacing)
-            .strikes(self.strikes)
-            .line_fills(self.fills)
-            .line_layouts(layouts)
+    }
+
+    /// Adds the widgets and gaps in the window, and a spacer for each run of those outside it
+    /// whose heights are known. A widget that has never been laid out is added once to measure.
+    fn spaced(
+        &mut self,
+        mut editor: El,
+        theme: &Colors,
+        pane: usize,
+        view: &RefCell<Viewport>,
+    ) -> El {
+        /// Limits on one spacer, which bound how far a line outside the window can be from its
+        /// true place.
+        const ITEMS: usize = 48;
+        const HEIGHT: f32 = 1600.0;
+        enum Piece {
+            Widget(Widget),
+            Gap(Gap),
+        }
+        let mut pieces: Vec<(usize, Piece)> = std::mem::take(&mut self.widgets)
+            .into_iter()
+            .map(|widget| (widget.at, Piece::Widget(widget)))
+            .chain(
+                std::mem::take(&mut self.gaps)
+                    .into_iter()
+                    .map(|gap| (gap.at, Piece::Gap(gap))),
+            )
+            .collect();
+        // A stable sort keeps a line's widgets above its gap.
+        pieces.sort_by_key(|(at, _)| *at);
+        let mut spacers: Vec<Vec<(usize, f32)>> = Vec::new();
+        let mut run: Vec<(usize, f32)> = Vec::new();
+        let mut total = 0.0;
+        let mut close = |editor: El, run: &mut Vec<(usize, f32)>, total: &mut f32| -> El {
+            let height = std::mem::take(total);
+            if run.is_empty() {
+                return editor;
+            }
+            let at = run[0].0;
+            spacers.push(std::mem::take(run));
+            editor.line_widget(at, height, el())
+        };
+        for (at, piece) in pieces {
+            let height = match &piece {
+                _ if self.window.holds(at) => None,
+                Piece::Gap(gap) => Some(gap.height),
+                Piece::Widget(widget) => view.borrow().height(widget.drawn),
+            };
+            if let Some(height) = height {
+                if run.len() >= ITEMS || total + height > HEIGHT {
+                    editor = close(editor, &mut run, &mut total);
+                }
+                run.push((at, height));
+                total += height;
+                continue;
+            }
+            editor = close(editor, &mut run, &mut total);
+            editor = match piece {
+                Piece::Gap(gap) => {
+                    editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme))
+                }
+                Piece::Widget(Widget { child, drawn, .. }) => {
+                    let child =
+                        child.on_layout_tx(move |s: &mut State, [_, _, _, h], tx: &mut Tx| {
+                            s.viewports.pane(pane).borrow_mut().measured(drawn, h);
+                            tx.live_only();
+                        });
+                    editor.line_widget_auto(at, child)
+                }
+            };
+        }
+        editor = close(editor, &mut run, &mut total);
+        view.borrow_mut().set_spacers(spacers);
+        editor
     }
 }
 
@@ -376,7 +575,9 @@ impl Ctx<'_> {
                     .a11y_hidden(),
             )
             .child(text("Properties").font(UI).color(color(self.theme.muted)));
-        self.out.widgets.push(Widget::over(range.end, props));
+        self.out
+            .widgets
+            .push(Widget::over(range.end, props, "properties"));
         self.conceal(range);
     }
 
@@ -456,13 +657,10 @@ fn tag_at(note: &crate::session::Note, offset: usize) -> Option<String> {
 
 /// What a click at byte `offset` of note `index` does, run with ⌘ held or not.
 pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &mut Tx) {
-    let note = &s.notes[index];
-    // Hit targets don't depend on color, so either appearance's scheme works.
-    let theme = &s.ui.scheme(true).colors;
-    let hits = Preview::new(&note.edit.text, &note.nodes, 0..0, theme).hits;
-    let Some(hit) = hits
-        .into_iter()
+    let Some(hit) = hits(s, index)
+        .iter()
         .find(|hit| hit.range.start <= offset && offset <= hit.range.end)
+        .cloned()
     else {
         return;
     };
@@ -478,6 +676,15 @@ pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &
     }
 }
 
+/// What a click can do in note `index`, found once for each parse.
+fn hits(s: &State, index: usize) -> &[Hit] {
+    let note = &s.notes[index];
+    // Hit targets don't depend on color, so either appearance's scheme works.
+    let theme = &s.ui.scheme(true).colors;
+    note.hits
+        .get_or_init(|| Preview::new(&note.edit.text, &note.nodes, 0..0, theme).hits)
+}
+
 /// Opens the link or wikilink that holds the caret. Returns whether there was one.
 pub fn follow(s: &mut State, index: usize, tx: &mut Tx) -> bool {
     let note = &s.notes[index];
@@ -485,9 +692,7 @@ pub fn follow(s: &mut State, index: usize, tx: &mut Tx) -> bool {
         return false;
     }
     let at = note.edit.focus;
-    let theme = &s.ui.scheme(true).colors;
-    let hits = Preview::new(&note.edit.text, &note.nodes, 0..0, theme).hits;
-    let linked = hits.iter().any(|hit| {
+    let linked = hits(s, index).iter().any(|hit| {
         hit.range.start <= at && at <= hit.range.end && !matches!(hit.action, Action::Toggle(_))
     });
     if linked {

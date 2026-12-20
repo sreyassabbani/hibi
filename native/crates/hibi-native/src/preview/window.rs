@@ -1,0 +1,198 @@
+//! Which part of a long note is drawn in full.
+//!
+//! Rune takes a text field's decorations whole on every build, and each widget added makes it
+//! walk the field's text again, so a long note costs widgets × bytes per key. Away from what
+//! shows and from the caret, a long note therefore keeps only what moves text: concealed
+//! syntax and the sizes, weights and faces that decide wrapping. Its block gaps and widgets
+//! are added up into a few spacers of the same height, so nothing near the window moves and
+//! the column stays as long.
+
+use std::cell::{Ref, RefCell};
+use std::collections::HashMap;
+use std::ops::Range;
+
+use rune::Tx;
+
+use crate::session::State;
+
+/// Notes shorter than this are drawn whole.
+const LONG: usize = 12_000;
+/// Text drawn in full before and after what shows. A screen holds about 2,000 bytes.
+const MARGIN: usize = 2_400;
+/// Text drawn in full around the caret and the anchor, so that arrow keys and jumps land on
+/// measured lines.
+const CARET: usize = 1_200;
+
+/// Whether a note of `len` bytes is long enough to draw only in part.
+pub fn long(len: usize) -> bool {
+    len >= LONG
+}
+
+/// The byte ranges of one note that are drawn in full.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window(Vec<Range<usize>>);
+
+impl Window {
+    pub fn everything() -> Self {
+        Self(vec![0..usize::MAX])
+    }
+
+    fn new(len: usize, seen: Option<&Range<usize>>, anchor: usize, focus: usize) -> Self {
+        if !long(len) {
+            return Self::everything();
+        }
+        let around = |range: &Range<usize>, by: usize| {
+            range.start.saturating_sub(by)..range.end.saturating_add(by)
+        };
+        // Before the first layout, assume the top of the note shows.
+        let shown = seen.map_or(0..MARGIN, Clone::clone);
+        Self(vec![
+            around(&shown, MARGIN),
+            around(&(anchor..anchor), CARET),
+            around(&(focus..focus), CARET),
+        ])
+    }
+
+    pub fn is_everything(&self) -> bool {
+        self.0.first().is_some_and(|r| r.end == usize::MAX)
+    }
+
+    /// Whether any of `range` is drawn in full.
+    pub fn touches(&self, range: Range<usize>) -> bool {
+        self.0
+            .iter()
+            .any(|r| range.start <= r.end && range.end >= r.start)
+    }
+
+    pub fn holds(&self, at: usize) -> bool {
+        self.touches(at..at)
+    }
+}
+
+/// What one formatted pane last showed and measured.
+#[derive(Default)]
+pub struct Viewport {
+    /// The buffer this describes. Another note starts over.
+    model: u64,
+    /// The bytes that were on screen.
+    seen: Option<Range<usize>>,
+    width: f32,
+    /// Heights of widgets that have been laid out, by what they draw.
+    heights: HashMap<u64, f32>,
+    /// The heights merged into each spacer of the last build, in order: the byte each belongs
+    /// under, and how tall it is. The spacer sits under the first.
+    spacers: Vec<Vec<(usize, f32)>>,
+}
+
+impl Viewport {
+    fn of(&mut self, model: u64) {
+        if self.model != model {
+            *self = Self {
+                model,
+                width: self.width,
+                ..Self::default()
+            };
+        }
+    }
+
+    /// Records what now shows. Returns whether that is near enough an edge of what is drawn
+    /// in full to draw again.
+    fn saw(&mut self, shown: Range<usize>) -> bool {
+        let slack = MARGIN / 2;
+        let drawn = self.seen.as_ref().map_or(0..MARGIN, Clone::clone);
+        if shown.start + slack >= drawn.start && shown.end <= drawn.end + slack {
+            return false;
+        }
+        self.seen = Some(shown);
+        true
+    }
+
+    pub fn height(&self, id: u64) -> Option<f32> {
+        self.heights.get(&id).copied()
+    }
+
+    pub fn measured(&mut self, id: u64, height: f32) {
+        self.heights.insert(id, height);
+    }
+
+    pub fn set_spacers(&mut self, spacers: Vec<Vec<(usize, f32)>>) {
+        self.spacers = spacers;
+    }
+
+    /// How far below its laid out position the line holding byte `at` would be, were every
+    /// gap in its own place. Negative, and zero for every line drawn in full.
+    pub fn shift(&self, at: usize) -> f32 {
+        let next = self.spacers.partition_point(|run| run[0].0 < at);
+        let Some(run) = next.checked_sub(1).map(|i| &self.spacers[i]) else {
+            return 0.0;
+        };
+        -run.iter()
+            .filter(|(under, _)| *under >= at)
+            .map(|(_, height)| height)
+            .sum::<f32>()
+    }
+}
+
+/// One for each of the panes a page can hold.
+#[derive(Default)]
+pub struct Viewports([RefCell<Viewport>; 4]);
+
+impl Viewports {
+    pub fn pane(&self, pane: usize) -> &RefCell<Viewport> {
+        &self.0[pane]
+    }
+
+    pub fn get(&self, pane: usize) -> Ref<'_, Viewport> {
+        self.0[pane].borrow()
+    }
+
+    /// What `pane` should draw in full of note `index`.
+    pub fn window(&self, s: &State, pane: usize, index: usize) -> Window {
+        let edit = &s.notes[index].edit;
+        let mut view = self.0[pane].borrow_mut();
+        view.of(edit.model_id());
+        Window::new(
+            edit.text.len(),
+            view.seen.as_ref(),
+            edit.anchor,
+            edit.focus,
+        )
+    }
+}
+
+/// Finds the bytes showing in the field `editor`, which was laid out at `field` inside a column
+/// drawn at `column`, and draws again if they are near the edge of what is drawn in full.
+pub fn track(
+    editor: &'static str,
+    pane: usize,
+    field: [f32; 4],
+    column: [f32; 4],
+    tx: &mut Tx,
+) {
+    tx.live_only();
+    let [x, y, w, h] = field;
+    let top = y.max(column[1]) + 1.0;
+    let bottom = (y + h).min(column[1] + column[3]) - 1.0;
+    if w <= 0.0 || bottom <= top {
+        return;
+    }
+    let middle = x + w / 2.0;
+    tx.text_offset_at(editor, middle, top, move |_: &mut State, first, tx| {
+        let Some(first) = first else {
+            tx.live_only();
+            return;
+        };
+        tx.text_offset_at(editor, middle, bottom, move |s: &mut State, last, tx| {
+            let mut view = s.viewports.pane(pane).borrow_mut();
+            let resized = (view.width - w).abs() > 0.5;
+            if resized {
+                view.width = w;
+                view.heights.clear();
+            }
+            let moved = last.is_some_and(|last| view.saw(first..last.max(first)));
+            if !moved && !resized {
+                tx.live_only();
+            }
+        });
+    });
+}

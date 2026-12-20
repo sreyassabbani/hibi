@@ -153,13 +153,25 @@ median and 120.9 ms p95. Rebuilding the larger sample with no edit took
 66.2 ms in formatted view and 0.35 ms in source view. Compare runs on the
 same fixture when measuring a regression.
 
-Lezer now reuses its last tree instead of parsing the whole note on every key,
-and block gaps go on the field before its spans, because Rune maps every span
-again for each widget added after them. Most of the rest in a long note is
-Rune's per-widget work: `rebuild without an edit` still takes 24 ms at 64 KB.
-The custom viewport in the architecture decisions below would remove it. These samples exclude
-operating-system event delivery, GPU presentation and display latency. To
-reproduce, set `HIBI_NOTE` and run this, or `editing_cost_breakdown` for the parts:
+Lezer now reuses its last tree and reads only changed top-level blocks from
+QuickJS (instead of walking the whole tree on every key), block gaps and
+widgets go on the field before its spans, and notes of 12 KB or more draw full
+decorations only around the viewport, caret and anchor while merging offscreen
+gaps and measured widgets into height-preserving spacers. Measured back to back
+against the pre-branch baseline binary on the same mixed fixtures (release
+mode, 200 alternating inserts and backspaces):
+
+| Note | Baseline CPU/key | After CPU/key | Baseline wall (p50 / p95) | After wall (p50 / p95) |
+| ---: | ---: | ---: | ---: | ---: |
+| 6 KB | 6.50 ms | 5.89 ms | 7.68 ms / 9.20 ms | 16.83 ms / 50.08 ms (load spike) |
+| 66 KB | 81.15 ms | 18.05 ms | 80.25 ms / 95.42 ms | 17.55 ms / 19.96 ms |
+
+On the 66 KB fixture, `parse after typing` is 7.32 ms and
+`rebuild without an edit` is 12.40 ms (down from 66.2 ms). Short notes skip
+viewport tracking entirely. These samples were collected while other builds
+were running (load average ~23) and exclude operating-system event delivery,
+GPU presentation and display latency. To reproduce, set `HIBI_NOTE` and run
+this, or `editing_cost_breakdown` for the parts:
 
 ```nu
 devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release -p hibi-native typing_cpu_sample -- --ignored --nocapture
@@ -175,11 +187,9 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   Virtualizing the formatted viewport is the change most directly supported
   by that profile. Keep shared undo, IME, and accessibility in its acceptance
   tests.
-- **Preview geometry and pointer actions can share parsed data.** The note
-  caches a block tree, while the formatted view reconstructs node ancestry on
-  each build. Pointer hit testing builds a second preview to recover checkbox
-  and link targets. Cache those targets and ancestry by document revision so
-  mouse actions can look up a byte offset directly.
+- **Preview geometry and pointer actions share parsed data.** Node ancestry
+  and click targets (checkboxes and links) are now cached per parse revision so
+  mouse actions look up a byte offset directly without rebuilding the preview.
 - **Edits now have one notification path.** `State::edited` updates parsed
   spans, open views, workspace search, backlinks and autosave after mutating
   the text model. Typing and programmatic actions use the same path, including
