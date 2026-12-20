@@ -220,7 +220,7 @@ fn settings_scene(s: &mut State, mode: Mode, section: settings::Section) {
 }
 
 fn app(state: State) -> App<State> {
-    let menu = commands::menu(&state.ui.keymap, false);
+    let menu = commands::menu(&state.ui.keymap, false, state.ui.prefs.editor.keys);
     let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
         min_size: Some((640.0, 420.0)),

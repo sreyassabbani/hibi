@@ -6,7 +6,8 @@ use rune::{
     Anim, Blend, Color, Curve, Easing, El, Icon, Shadow, TextStyle, Velocity, el, icon, row,
 };
 use rune_kit::{
-    DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette, PopupRowMetrics, StateColors,
+    Button, ButtonVariant, DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette,
+    PopupRowMetrics, StateColors,
 };
 
 use crate::{SANS, UI, color};
@@ -192,6 +193,14 @@ pub fn menu_kit(k: &Kit) -> Kit {
     menu.radius.md = metrics::RADIUS_POPOVER;
     menu.radius.lg = metrics::RADIUS_POPOVER;
     menu
+}
+
+/// Destructive buttons share the theme's danger ink and a tinted hover surface.
+pub fn danger_button(k: &Kit, label: &str) -> Button {
+    let danger = k.c.danger;
+    Button::new(label)
+        .variant(ButtonVariant::Danger)
+        .skin_with(move |skin| skin.hover(danger.bg).pressed(danger.border))
 }
 
 /// Transforms interface copy to lowercase when the **Lowercase interface** setting is on.

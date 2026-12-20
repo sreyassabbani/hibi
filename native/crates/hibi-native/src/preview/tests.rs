@@ -342,14 +342,15 @@ fn fenced_code_is_mono_on_the_code_background_with_colored_tokens() {
         style_at(&p, source.find("// c").unwrap()).color,
         Some(rgb(light().syntax_comment))
     );
-    // Under the caret the fences show, muted, outside the box.
+    // Editing reveals both fences inside the same padded surface.
     let p = preview(source, "let s");
     assert!(!hidden(source, &p).contains(&"```rust\n"));
+    assert_eq!(p.fills[0].start as usize, source.find("```rust").unwrap());
     assert_eq!(
         style_at(&p, source.find("```rust").unwrap()).color,
         Some(rgb(light().muted))
     );
-    assert_eq!(p.fills[0].outset_y, 0.0);
+    assert_eq!(p.fills[0].outset_y, super::CODE_PADDING);
 }
 
 #[test]

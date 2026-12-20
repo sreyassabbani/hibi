@@ -149,32 +149,26 @@ impl Ctx<'_> {
                 }
             }
         }
-        // `padding: var(--space-4)`, drawn outside the text: a text input can't inset a line.
-        let pad = if revealed { 0.0 } else { CODE_PADDING };
+        // The surface includes any visible fence, so revealing syntax keeps the same inset.
+        let start = if revealed {
+            shape.open.map_or(body.start, |fence| fence.start)
+        } else {
+            body.start
+        };
         self.out.fills.push(
-            LineFill::new(body.start, body.end)
+            LineFill::new(start, self.code_end(i))
                 .bg(color(self.theme.code_background))
                 .radius(RADIUS_CONTROL)
-                .outset(CODE_PADDING, pad),
+                .outset(CODE_PADDING, CODE_PADDING),
         );
     }
 
     /// The byte that ends the last line a code block shows.
     pub fn code_end(&self, i: usize) -> usize {
         let shape = self.shape(i);
-        let shown = !self.touched(&self.range(i));
         match (shape.close, shape.body) {
-            (Some(_), Some(body)) if shown => body.end,
+            (Some(_), Some(body)) if !self.touched(&self.range(i)) => body.end,
             _ => self.range(i).end,
-        }
-    }
-
-    /// Space the block's padding takes beside its margins, where no fence line holds it.
-    pub fn code_pad(&self, i: usize) -> f32 {
-        if self.touched(&self.range(i)) {
-            0.0
-        } else {
-            CODE_PADDING
         }
     }
 }

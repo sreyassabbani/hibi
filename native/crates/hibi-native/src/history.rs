@@ -634,8 +634,7 @@ fn confirm_clear(k: &Kit, overlays: &mut Vec<El>) {
                 .key("cancel-clear-undo-history"),
         )
         .child(
-            Button::new("Clear")
-                .variant(ButtonVariant::Danger)
+            crate::ui::danger_button(k, "Clear")
                 .on_press(clear_history)
                 .build(k)
                 .key("confirm-clear-undo-history"),

@@ -293,6 +293,7 @@ impl State {
     /// Whether a dialog or the palette owns the keyboard and pointer.
     pub fn modal(&self) -> bool {
         self.confirm_quit
+            || self.ui.confirm_hotkey_reset
             || self.palette.is_open()
             || self.menus.is_open()
             || self.history.open()

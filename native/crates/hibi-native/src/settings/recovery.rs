@@ -2,9 +2,7 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, row};
-use rune_kit::{
-    Button, ButtonVariant, Dialog, Kit, Select, SelectAppearance, SelectOption, Switch,
-};
+use rune_kit::{Button, Dialog, Kit, Select, SelectAppearance, SelectOption, Switch};
 
 use super::{change, setting};
 use crate::recovery::{DAYS, MEGABYTES, Settings};
@@ -160,8 +158,7 @@ pub fn confirm(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                 .key("cancel-delete-copies"),
         )
         .child(
-            Button::new("Delete")
-                .variant(ButtonVariant::Danger)
+            crate::ui::danger_button(k, "Delete")
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.recovery.confirm = None;
                     apply(s, next, tx);

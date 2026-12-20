@@ -346,7 +346,8 @@ fn work(
     }
 }
 
-type ProgramCache = RefCell<HashMap<(Engine, Option<PathBuf>), Option<Tool>>>;
+type ProgramKey = (Engine, Option<PathBuf>, Option<PathBuf>);
+type ProgramCache = RefCell<HashMap<ProgramKey, Option<Tool>>>;
 
 #[derive(Default)]
 pub struct Typesetter {
@@ -562,11 +563,25 @@ pub fn compiler(s: &State, index: Option<usize>, engine: Engine) -> Option<Tool>
         Some(Origin::File(path)) => (path.parent().map(Path::to_owned), root(s, path)),
         _ => (workspace.clone(), workspace),
     };
-    let key = (engine, folder.clone());
+    compiler_at(s, engine, folder, root)
+}
+
+pub(crate) fn workspace_compiler(s: &State, root: &Path, engine: Engine) -> Option<Tool> {
+    compiler_at(s, engine, Some(root.to_owned()), Some(root.to_owned()))
+}
+
+fn compiler_at(
+    s: &State,
+    engine: Engine,
+    folder: Option<PathBuf>,
+    root: Option<PathBuf>,
+) -> Option<Tool> {
+    let key = (engine, folder, root);
     if let Some(found) = s.typeset.programs.borrow().get(&key) {
         return found.clone();
     }
-    let ws_override = root
+    let ws_override = key
+        .2
         .as_deref()
         .map(|dir| s.ui.prefs.workspace_prefs(dir))
         .and_then(|wp| match engine {
@@ -577,7 +592,7 @@ pub fn compiler(s: &State, index: Option<usize>, engine: Engine) -> Option<Tool>
     let chosen = ws_override
         .as_deref()
         .or_else(|| engine.chosen(&s.ui.prefs));
-    let found = tools::find(engine.command(), chosen, folder.as_deref(), root.as_deref());
+    let found = tools::find(engine.command(), chosen, key.1.as_deref(), key.2.as_deref());
     s.typeset.programs.borrow_mut().insert(key, found.clone());
     found
 }

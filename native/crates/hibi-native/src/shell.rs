@@ -3,7 +3,7 @@
 use hibi_theme::{Colors, metrics, motion, type_scale};
 use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
-    Button, ButtonVariant, Dialog, Kit, glyphs,
+    Button, Dialog, Kit, glyphs,
     shell::{TabGroup, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TabWords},
 };
 
@@ -29,8 +29,7 @@ pub fn confirm_quit(k: &Kit, overlays: &mut Vec<El>) {
                 .key("cancel-quit"),
         )
         .child(
-            Button::new("Discard and quit")
-                .variant(ButtonVariant::Danger)
+            crate::ui::danger_button(k, "Discard and quit")
                 .on_press(|s: &mut State, tx: &mut Tx| {
                     s.recovery.discard_written();
                     s.flush_writes();

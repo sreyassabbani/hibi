@@ -11,8 +11,8 @@ use std::rc::Rc;
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, Icon, Shortcut, ShortcutError, TextStyle, Tx, col, row, text};
 use rune_kit::{
-    Button, IconButton, IconButtonVariant, Kit, ShortcutRecorder, ShortcutRecorderState, TextInput,
-    glyphs, shortcut_error_message,
+    Button, Dialog, IconButton, IconButtonVariant, Kit, ShortcutRecorder, ShortcutRecorderState,
+    TextInput, glyphs, shortcut_error_message,
 };
 
 use super::{change, group};
@@ -86,21 +86,64 @@ fn clear(s: &mut State, command: usize) {
 }
 
 fn reset_all(s: &mut State, _: &mut Tx) {
+    s.ui.confirm_hotkey_reset = false;
     s.ui.recorders.clear();
     rebind(s, BTreeMap::clear);
 }
 
-fn icon_button(k: &Kit, icon: &'static Icon, key: String, label: String, disabled: bool) -> El {
-    IconButton::new(icon)
-        .variant(IconButtonVariant::GhostMuted)
-        .label(label.clone())
-        .disabled(disabled)
-        .build(k)
-        .key(key)
-        .help(label)
+fn confirm_reset(k: &Kit, overlays: &mut Vec<El>) {
+    let cancel = |s: &mut State, _: &mut Tx| s.ui.confirm_hotkey_reset = false;
+    let actions = row()
+        .w_full()
+        .padding(metrics::SPACE_4)
+        .gap(metrics::SPACE_2)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .on_press(cancel)
+                .build(k)
+                .key("hotkey-keep"),
+        )
+        .child(
+            crate::ui::danger_button(k, "Reset all")
+                .on_press(reset_all)
+                .build(k)
+                .key("hotkey-confirm-reset"),
+        );
+    Dialog::alert("reset-hotkeys", "Reset all shortcuts?")
+        .description("Custom shortcuts will be replaced with the defaults.")
+        .open(true)
+        .width(400.0)
+        .fit()
+        .close_button(false)
+        .on_close_tx(cancel)
+        .child(actions)
+        .build(k, overlays);
 }
 
-pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
+fn icon_button(
+    k: &Kit,
+    icon: &'static Icon,
+    key: String,
+    label: String,
+    disabled: bool,
+    variant: IconButtonVariant,
+) -> El {
+    let mut button = IconButton::new(icon)
+        .variant(variant)
+        .label(label.clone())
+        .disabled(disabled);
+    if variant == IconButtonVariant::GhostDanger {
+        let ink = k.c.danger.fg;
+        button = button.skin_with(move |skin| skin.icon(ink));
+    }
+    button.build(k).key(key).help(label)
+}
+
+pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    if s.ui.confirm_hotkey_reset {
+        confirm_reset(k, overlays);
+    }
     let ink = color(theme.ink);
     let muted = color(theme.muted);
     let small = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8);
@@ -117,23 +160,32 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
             .collect(),
     );
 
+    let control_height = k.text_size(32.0);
     let filter = TextInput::new(&s.ui.hotkey_filter)
         .label("Filter hotkeys")
         .placeholder("Filter commands…")
         .width(None)
+        .height(control_height)
         .on_edit(|s: &mut State| &mut s.ui.hotkey_filter)
         .build(k)
         .key("hotkey-filter")
         .grow(1.0);
     let all_default = (0..commands::all().len()).all(|i| s.ui.keymap.is_default(i));
-    let reset_all = Button::new("Reset all")
+    let reset_all = crate::ui::danger_button(k, "Reset all")
         .disabled(capturing || all_default)
-        .on_press(reset_all)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.ui.confirm_hotkey_reset = true;
+            tx.focus_when_shown("hotkey-keep", false);
+        })
         .build(k)
+        .h(control_height)
         .key("hotkey-reset-all");
 
     let mut rows = Vec::new();
     for (i, info) in commands::all().iter().enumerate() {
+        if !info.visible(s.ui.prefs.editor.keys) {
+            continue;
+        }
         let haystack = format!("{} {}", info.category, info.name).to_lowercase();
         if !haystack.contains(query) {
             continue;
@@ -164,28 +216,20 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
                 .map_or_else(|| shortcut_error_message(error, shortcut), str::to_owned),
         })
         .build(k);
-        let copy = col()
+        let copy = text(info.name)
             .grow(1.0)
             .min_w(0.0)
-            .gap(metrics::SPACE_1)
-            .child(
-                text(info.name)
-                    .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
-                    .color(ink),
-            )
-            .child(
-                text(info.category.to_lowercase())
-                    .font(TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0))
-                    .color(muted),
-            );
+            .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
+            .color(ink)
+            .wrap();
         let at_default = s.ui.keymap.is_default(i);
         let unassigned = s.ui.keymap.shortcut(i).is_none();
         rows.push(
             row()
                 .key(format!("hotkey-row-{}", info.id))
                 .w_full()
-                .min_h(60.0)
-                .py(10.0)
+                .min_h(48.0)
+                .py(8.0)
                 .gap(metrics::SPACE_3)
                 .center_y()
                 .child(copy)
@@ -197,6 +241,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
                         format!("hotkey-reset-{}", info.id),
                         format!("Reset shortcut for {}", info.name),
                         capturing || at_default,
+                        IconButtonVariant::GhostMuted,
                     )
                     .on_press(move |s: &mut State, _: &mut Tx| reset(s, i)),
                 )
@@ -207,31 +252,22 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
                         format!("hotkey-clear-{}", info.id),
                         format!("Clear shortcut for {}", info.name),
                         capturing || unassigned,
+                        IconButtonVariant::GhostDanger,
                     )
                     .on_press(move |s: &mut State, _: &mut Tx| clear(s, i)),
                 ),
         );
     }
 
-    let mut page = col()
-        .key("hotkeys")
-        .w_full()
-        .gap(metrics::SPACE_3)
-        .child(
-            text("Select a shortcut and press the keys you want to use. Changes apply on this device.")
-                .font(small)
-                .color(muted)
-                .wrap(),
-        )
-        .child(
-            row()
-                .key("hotkey-filter-bar")
-                .w_full()
-                .gap(metrics::SPACE_2)
-                .center_y()
-                .child(filter)
-                .child(reset_all),
-        );
+    let mut page = col().key("hotkeys").w_full().gap(metrics::SPACE_3).child(
+        row()
+            .key("hotkey-filter-bar")
+            .w_full()
+            .gap(metrics::SPACE_2)
+            .center_y()
+            .child(filter)
+            .child(reset_all),
+    );
     if rows.is_empty() {
         page = page.child(
             text("No matching commands")
@@ -251,10 +287,5 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
                 .wrap(),
         );
     }
-    page.child(
-        text("Standard editing and window shortcuts cannot be changed.")
-            .font(small)
-            .color(muted)
-            .mt(metrics::SPACE_3),
-    )
+    page
 }

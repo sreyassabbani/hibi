@@ -13,7 +13,7 @@ use super::{
     change, code_detail, detail_text, group, setting, setting_with_detail, subheading, toggle_row,
 };
 use crate::justfile::{self, Action};
-use crate::preview::typeset::Engine;
+use crate::preview::typeset::{Engine, workspace_compiler};
 use crate::session::State;
 use crate::workspace::folder_name;
 use crate::{SANS, UI, color, icons, ui};
@@ -55,7 +55,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
             k,
             "reopen-workspace",
             "Reopen last workspace",
-            "Open the workspace you used last when Hibi starts. Turn this off to start empty.",
+            "",
             |p| &mut p.reopen_workspace,
         ),
         toggle_row(
@@ -64,7 +64,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
             k,
             "show-all-files",
             "Show all files in sidebar",
-            "Show files of any type, including hidden files. Pictures open here, and other files that aren’t text open in their own app.",
+            "Includes hidden files.",
             |p| &mut p.all_files,
         ),
     ];
@@ -149,18 +149,27 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
         Engine::Latex => wp.tectonic,
         Engine::Pandoc => None,
     };
-    let status = match &chosen {
-        Some(bin) => code_detail(theme, "Override: ", &bin.to_string_lossy(), ""),
-        None => detail_text(theme, "Using project environment or global setting."),
+    let found = workspace_compiler(s, path, engine);
+    let status = match (&found, &chosen) {
+        (Some(tool), _) => code_detail(
+            theme,
+            if chosen.is_some() { "Override: " } else { "" },
+            &tool.path.to_string_lossy(),
+            "",
+        ),
+        (None, Some(bin)) => code_detail(theme, "No executable at ", &bin.to_string_lossy(), ""),
+        (None, None) => detail_text(theme, format!("Couldn’t find {label}.")),
     };
     let directory = chosen
         .as_deref()
+        .or_else(|| found.as_ref().map(|tool| tool.path.as_path()))
         .and_then(std::path::Path::parent)
         .unwrap_or(path)
         .to_path_buf();
     let (reset_path, pick_path) = (path.to_path_buf(), path.to_path_buf());
     let controls = row()
         .gap(metrics::SPACE_2)
+        .child(super::dependencies::refresh(k, engine))
         .children(chosen.is_some().then(|| {
             Button::new("Use default")
                 .on_press(move |s: &mut State, _: &mut Tx| {
@@ -178,7 +187,7 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
                 .key(format!("ws-{key}-default"))
         }))
         .child(
-            Button::new(if chosen.is_some() {
+            Button::new(if chosen.is_some() || found.is_some() {
                 "Change…"
             } else {
                 "Choose…"

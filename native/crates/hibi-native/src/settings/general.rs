@@ -3,9 +3,7 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{
-    Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch,
-};
+use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
@@ -127,7 +125,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     k,
                     "formatting-toolbar",
                     "Formatting toolbar",
-                    "Show formatting controls above Markdown notes.",
+                    "",
                     |p| &mut p.editor.formatting_toolbar,
                 ),
                 toggle_row(
@@ -192,7 +190,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     k,
                     "sync-preview-scroll",
                     "Sync preview scrolling",
-                    "Keep the source and preview aligned while scrolling in Side-by-side view. Turn off to scroll each pane independently. Typing and clicking in either pane still align the other pane.",
+                    "Scroll the source and preview together in Side-by-side view.",
                     |p| &mut p.editor.sync_scroll,
                 ),
                 setting(
@@ -231,7 +229,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                 "setting-clear-undo",
                 "Clear undo history",
                 "Removes the undo steps of open notes and the ones kept for closed notes.".into(),
-                Button::new("Clear")
+                crate::ui::danger_button(k, "Clear")
                     .on_press(|s: &mut State, _: &mut Tx| s.history.ask_clear())
                     .build(k).key("clear-undo-history"),
             )],
@@ -260,7 +258,7 @@ fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
     .build(k)
     .key("keybindings");
     let description = match chosen {
-        Keybindings::Standard => "The usual keys.",
+        Keybindings::Standard => "",
         Keybindings::Vim => "Vim keys, in source view.",
         Keybindings::Helix => "Helix keys: select with a motion, then act on the selection.",
     };

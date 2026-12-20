@@ -432,7 +432,7 @@ impl Ctx<'_> {
                 height -= heading_size(level) * (LEADING - 1.3) / 2.0;
             }
             if matches!(kind, "FencedCode" | "CodeBlock") {
-                height += self.code_pad(block);
+                height += CODE_PADDING;
             }
         }
         let at = self.last_line(prev);

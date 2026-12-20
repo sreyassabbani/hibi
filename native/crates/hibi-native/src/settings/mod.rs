@@ -30,7 +30,7 @@ use rune_kit::shell::{Sidebar, SidebarRow};
 use rune_kit::{Kit, SelectState, ShortcutRecorderState, Switch};
 
 use crate::commands::{self, Keymap};
-use crate::prefs::Prefs;
+use crate::prefs::{Keybindings, Prefs};
 use crate::session::State;
 use crate::status::Counter;
 use crate::{SANS, color, icons, ui};
@@ -156,12 +156,13 @@ pub struct Ui {
     pub hotkey_filter: TextEdit,
     /// A rebinding the Hotkeys page refused outside a recorder, such as a reset onto a taken key.
     pub hotkey_error: Option<String>,
+    pub confirm_hotkey_reset: bool,
     /// The settings search box and the result the person picked from it.
     pub search: TextEdit,
     pub picked: Option<(Section, String)>,
     /// Lets the settings reach the native menu, which only the running app can replace.
     pub menu_slot: Rc<RefCell<Option<AppHandle<State>>>>,
-    menu_sent: (u64, bool),
+    menu_sent: (u64, bool, Keybindings),
     pub menu_log: MenuLog,
     /// The window appearance last handed to the platform, so it is only set when it changes.
     synced: Option<ColorScheme>,
@@ -172,9 +173,10 @@ impl Ui {
     pub fn new(prefs: Prefs) -> Self {
         let keymap = Keymap::new(&prefs.hotkeys);
         let listed_all = prefs.all_files;
-        let log = menu_log(&commands::menu(&keymap, false));
+        let keys = prefs.editor.keys;
+        let log = menu_log(&commands::menu(&keymap, false, keys));
         Self {
-            menu_sent: (keymap.epoch, false),
+            menu_sent: (keymap.epoch, false, keys),
             menu_log: log,
             keymap,
             prefs,
@@ -197,6 +199,7 @@ impl Ui {
             recorders: HashMap::new(),
             hotkey_filter: TextEdit::new(""),
             hotkey_error: None,
+            confirm_hotkey_reset: false,
             search: TextEdit::new(""),
             picked: None,
             menu_slot: Rc::default(),
@@ -253,9 +256,9 @@ impl Ui {
             self.synced = Some(want);
         }
         // Keep the native menu's key equivalents in step with the keymap.
-        let wanted = (self.keymap.epoch, self.recording());
+        let wanted = (self.keymap.epoch, self.recording(), self.prefs.editor.keys);
         if self.menu_sent != wanted {
-            let items = commands::menu(&self.keymap, wanted.1);
+            let items = commands::menu(&self.keymap, wanted.1, wanted.2);
             self.menu_log = menu_log(&items);
             self.menu_sent = wanted;
             if let Some(handle) = self.menu_slot.borrow().as_ref()
@@ -443,7 +446,7 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
         Section::Dependencies => page.child(dependencies::page(s, theme, k)),
         Section::Appearance => page.child(appearance(s, scheme, k, overlays)),
-        Section::Hotkeys => page.child(hotkeys::page(s, theme, k)),
+        Section::Hotkeys => page.child(hotkeys::page(s, theme, k, overlays)),
         Section::About => page.child(about::about(theme, k)),
         Section::Credits => page.child(about::credits(s, theme, k)),
     };
@@ -484,7 +487,7 @@ fn group(theme: &Colors, key: &str, rows: Vec<El>) -> El {
         .px(metrics::SPACE_4)
         .fill(color(theme.surface))
         .border(1.0, color(theme.border))
-        .radius(metrics::RADIUS_CONTROL);
+        .radius(metrics::RADIUS_POPOVER);
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
             card = card.child(divider(theme, format!("{key}-divider-{i}")));

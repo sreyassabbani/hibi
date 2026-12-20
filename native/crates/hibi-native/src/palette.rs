@@ -215,7 +215,7 @@ pub fn show(s: &mut State, mode: Mode) {
         Mode::Commands => commands::all()
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.id != "palette")
+            .filter(|(_, c)| c.id != "palette" && c.visible(s.ui.prefs.editor.keys))
             .map(|(i, c)| Entry {
                 path: c.name.to_owned(),
                 open: false,

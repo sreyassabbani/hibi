@@ -4,13 +4,24 @@ use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics};
 use hibi_workspace::tools::Origin;
-use rune::{El, FileDialogOptions, Tx, col, row, text};
+use rune::{El, FileDialogOptions, Tx, row};
 use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
 
 use super::{change, code_detail, detail_text, group, setting_with_detail};
+use crate::icons;
 use crate::preview::typeset::{Engine, compiler};
 use crate::session::State;
-use crate::{UI, color, icons};
+
+pub(super) fn refresh(k: &Kit, engine: Engine) -> El {
+    let label = format!("Check for {} again", engine.label());
+    IconButton::new(&icons::RESET)
+        .variant(IconButtonVariant::Outline)
+        .label(label.clone())
+        .on_press(|s: &mut State, _: &mut Tx| s.typeset.look_again())
+        .build(k)
+        .help(label)
+        .key(format!("{}-check", engine.command()))
+}
 
 fn choose(tx: &mut Tx, engine: Engine, directory: Option<PathBuf>) {
     let options = FileDialogOptions {
@@ -69,15 +80,7 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
                 .build(k)
                 .key(format!("{key}-automatic"))
         }))
-        .child(
-            IconButton::new(&icons::RESET)
-                .variant(IconButtonVariant::Outline)
-                .label(format!("Check for {label} again"))
-                .on_press(|s: &mut State, _: &mut Tx| s.typeset.look_again())
-                .build(k)
-                .help(format!("Check for {label} again"))
-                .key(format!("{key}-check")),
-        )
+        .child(refresh(k, engine))
         .child(
             Button::new(if path.is_some() {
                 "Change…"
@@ -98,25 +101,13 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
 }
 
 pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
-    col()
-        .key("dependencies")
-        .w_full()
-        .gap(metrics::SPACE_4)
-        .child(
-            text(
-                "Hibi runs these programs from this computer. A project’s own version comes first.",
-            )
-            .font(UI)
-            .color(color(theme.muted))
-            .wrap(),
-        )
-        .child(group(
-            theme,
-            "dependencies-group",
-            vec![
-                dependency(s, theme, k, Engine::Typst),
-                dependency(s, theme, k, Engine::Latex),
-                dependency(s, theme, k, Engine::Pandoc),
-            ],
-        ))
+    group(
+        theme,
+        "dependencies-group",
+        vec![
+            dependency(s, theme, k, Engine::Typst),
+            dependency(s, theme, k, Engine::Latex),
+            dependency(s, theme, k, Engine::Pandoc),
+        ],
+    )
 }

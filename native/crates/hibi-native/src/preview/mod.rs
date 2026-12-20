@@ -6,6 +6,7 @@
 //! in `live-preview.ts`; `native/PLAN.md` lists what a text input cannot express.
 
 mod blocks;
+pub(crate) use blocks::CODE_PADDING;
 pub mod code;
 mod images;
 mod inline;

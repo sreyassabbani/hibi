@@ -1,17 +1,22 @@
 //! A grip in the formatted editor's gutter. Rune owns pointer capture and the drag preview.
 
 use hibi_theme::Colors;
-use rune::{Cursor, DragPayload, El, PointerEvent, Tx, col, el};
+use rune::{Cursor, DragPayload, El, PointerEvent, Transition, Tx, col, el};
 use rune_kit::Kit;
 
 use crate::blocks::{Direction, Move};
 use crate::panes::Pane;
+use crate::prefs::Keybindings;
 use crate::session::{Note, State};
 use crate::{color, icons, menus, ui};
 
 const GRIP_WIDTH: f32 = 22.0;
 const GRIP_HEIGHT: f32 = 26.0;
-const GUTTER: f32 = GRIP_WIDTH + 4.0;
+const GUTTER: f32 = GRIP_WIDTH + crate::preview::CODE_PADDING + 6.0;
+
+pub fn enabled(keys: Keybindings) -> bool {
+    keys == Keybindings::Standard
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -34,7 +39,8 @@ impl Block {
     }
 
     fn valid(self, s: &State) -> bool {
-        s.formatted_pane(self.pane, self.index)
+        enabled(s.ui.prefs.editor.keys)
+            && s.formatted_pane(self.pane, self.index)
             && s.notes[self.index].edit.model_id() == self.model
             && s.notes[self.index].edit.content_revision() == self.revision
     }
@@ -62,21 +68,27 @@ pub struct Ui {
 
 pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, kit: &Kit) -> El {
     let padding = s.ui.prefs.editor.padding as f32;
-    if !s.formatted_pane(pane, index) {
+    if !enabled(s.ui.prefs.editor.keys) || !s.formatted_pane(pane, index) {
         return col().w_full().px(padding).child(field);
     }
     let padding = padding.max(GUTTER);
-    let field = field.on_pointer_move_local(move |s: &mut State, point, tx| {
-        if s.modal() || point.pressing || s.block_drag.drop.is_some() {
-            tx.live_only();
-            return;
-        }
-        track(pane, index, point, tx);
-    });
     let mut root = col()
         .w_full()
         .px(padding)
         .child(field)
+        .on_pointer_move_local(move |s: &mut State, point, tx| {
+            let on_grip = s.block_drag.hover.is_some_and(|handle| {
+                handle.block.pane == pane
+                    && handle.block.valid(s)
+                    && (padding - GUTTER..padding - GUTTER + GRIP_WIDTH).contains(&point.x)
+                    && (handle.top..handle.top + GRIP_HEIGHT).contains(&point.y)
+            });
+            if s.modal() || point.pressing || s.block_drag.drop.is_some() || on_grip {
+                tx.live_only();
+                return;
+            }
+            track(pane, index, padding, point, tx);
+        })
         .on_hover_change(move |s: &mut State, inside, tx| {
             if !inside && s.block_drag.hover.is_some_and(|h| h.block.pane == pane) {
                 s.block_drag.hover = None;
@@ -111,6 +123,9 @@ pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, ki
                 .pin(Some(padding), Some(drop.y), Some(padding), None)
                 .h(1.0)
                 .fill(color(theme.accent))
+                .animate_layout()
+                .frame_motion(ui::glide())
+                .transition(Transition::opacity())
                 .a11y_hidden(),
         );
     }
@@ -130,10 +145,12 @@ pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, ki
         )
         .size(GRIP_WIDTH, GRIP_HEIGHT)
         .absolute(padding - GUTTER, handle.top)
+        .transition(Transition::opacity())
         .cursor(Cursor::Grab)
         .on_drag_payload(move |s: &State| {
             (block.valid(s) && !s.modal()).then(|| DragPayload::new(block))
         })
+        .drag_preview_label(drag_label(&s.notes[index], block))
         .on_payload_drag_end(|s: &mut State, _, _| {
             s.block_drag.drop = None;
             s.block_drag.hover = None;
@@ -155,8 +172,23 @@ pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, ki
     root
 }
 
-fn track(pane: Pane, index: usize, point: PointerEvent, tx: &mut Tx) {
-    let x = point.window_x;
+fn drag_label(note: &Note, block: Block) -> String {
+    let range = note.blocks().range(block.node);
+    let first_line = note.edit.text[range]
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Block");
+    let mut chars = first_line.chars();
+    let mut label: String = chars.by_ref().take(56).collect();
+    if chars.next().is_some() {
+        label.push('…');
+    }
+    label
+}
+
+fn track(pane: Pane, index: usize, padding: f32, point: PointerEvent, tx: &mut Tx) {
+    let x = point.window_x + (padding + 1.0 - point.x).max(0.0);
     tx.text_offset_at(
         pane.editor(),
         x,
@@ -185,6 +217,8 @@ fn track(pane: Pane, index: usize, point: PointerEvent, tx: &mut Tx) {
                     });
                     if s.block_drag.hover == handle {
                         tx.live_only();
+                    } else if s.block_drag.hover.is_none() || handle.is_none() {
+                        tx.animated();
                     }
                     s.block_drag.hover = handle;
                 },
@@ -245,6 +279,8 @@ fn track_drop(block: Block, padding: f32, point: PointerEvent, commit: bool, tx:
 fn set_drop(s: &mut State, drop: Option<Drop>, tx: &mut Tx) {
     if s.block_drag.drop == drop {
         tx.live_only();
+    } else {
+        tx.animated();
     }
     s.block_drag.drop = drop;
 }
@@ -268,7 +304,7 @@ pub fn step_block(s: &mut State, block: Block, direction: Direction, tx: &mut Tx
 pub fn step(s: &mut State, direction: Direction, tx: &mut Tx) {
     let Some(index) = s.active_note() else { return };
     let pane = s.pane();
-    if s.modal() || !s.formatted_pane(pane, index) {
+    if s.modal() || !enabled(s.ui.prefs.editor.keys) || !s.formatted_pane(pane, index) {
         return;
     }
     let note = &s.notes[index];

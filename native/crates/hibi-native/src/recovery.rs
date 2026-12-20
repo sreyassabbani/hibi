@@ -771,7 +771,7 @@ pub fn overlay(s: &State, theme: &Colors, window: (f32, f32), k: &Kit, overlays:
                             .key(format!("recovery-restore-{i}")),
                     )
                     .child(
-                        Button::new("Discard")
+                        crate::ui::danger_button(k, "Discard")
                             .on_press(move |s: &mut State, tx: &mut Tx| discard(s, i, tx))
                             .build(k)
                             .key(format!("recovery-discard-{i}")),

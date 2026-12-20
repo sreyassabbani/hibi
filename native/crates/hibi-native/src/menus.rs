@@ -65,6 +65,7 @@ struct LinkPrompt {
 pub struct Menus {
     menu: Option<(Target, PointerPress)>,
     prompt: Option<Prompt>,
+    danger_hovered: bool,
 }
 
 impl Menus {
@@ -75,6 +76,7 @@ impl Menus {
 
 pub fn open(s: &mut State, target: Target, at: PointerPress) {
     s.menus.menu = Some((target, at));
+    s.menus.danger_hovered = false;
 }
 
 pub fn format_link(s: &mut State, image: bool, tx: &mut Tx) {
@@ -508,6 +510,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
             .label(ui::case(lower, label))
             .min_width(176.0)
             .max_width(320.0)
+            .selected_fill(k.c.danger.bg)
             .on_close(|s: &mut State| s.menus.menu = None);
         for Item {
             key,
@@ -521,16 +524,20 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
             if separated {
                 menu = menu.separator_keyed(format!("{key}-separator"));
             }
-            menu = menu.item(
-                MenuItem::new(ui::case(lower, label))
-                    .key(format!("menu-{key}"))
-                    .danger(danger)
-                    .aria_disabled(disabled)
-                    .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                        s.menus.menu = None;
-                        run(s, tx);
-                    }),
-            );
+            let mut choice = MenuItem::new(ui::case(lower, label))
+                .key(format!("menu-{key}"))
+                .danger(danger)
+                .aria_disabled(disabled)
+                .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                    s.menus.menu = None;
+                    run(s, tx);
+                });
+            if danger && !disabled {
+                choice = choice
+                    .selected(s.menus.danger_hovered)
+                    .on_hover(|s: &mut State, inside, _| s.menus.danger_hovered = inside);
+            }
+            menu = menu.item(choice);
         }
         let menu_k = ui::menu_kit(k);
         menu.build_overlay(&menu_k, overlays);
@@ -787,8 +794,7 @@ fn trash_dialog(s: &State, paths: &[String], k: &Kit, overlays: &mut Vec<El>) {
         description.push_str(" Unsaved edits stay open in their tabs so you can save them again.");
     }
     let targets = paths.to_vec();
-    let confirm = Button::new("Move to trash")
-        .variant(ButtonVariant::Danger)
+    let confirm = crate::ui::danger_button(k, "Move to trash")
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.menus.prompt = None;
             s.trash_entries(&targets, tx);

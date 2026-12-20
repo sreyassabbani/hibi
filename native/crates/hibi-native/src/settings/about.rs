@@ -62,11 +62,6 @@ pub fn about(theme: &Colors, k: &Kit) -> El {
             text(format!("Native preview {}", env!("CARGO_PKG_VERSION")))
                 .font(small)
                 .color(color(theme.muted)),
-        )
-        .child(
-            text("Write, edit, and organize your documents.")
-                .font(small)
-                .color(color(theme.muted)),
         );
     let links = row()
         .key("about-links")
