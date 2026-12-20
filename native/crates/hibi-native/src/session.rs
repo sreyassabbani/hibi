@@ -173,6 +173,7 @@ pub struct State {
     pub sidebar: bool,
     pub right_sidebar: bool,
     pub right_view: Option<View>,
+    pub sidebar_resize: crate::sidebar::Resize,
     /// What the sidebar shows.
     pub view: View,
     pub panes: crate::panes::Panes,
@@ -199,6 +200,7 @@ pub struct State {
     pub modes: crate::modes::Shared,
     pub backlinks: Backlinks,
     pub menus: Menus,
+    pub explorer: crate::explorer::Explorer,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
     pub trash: fn(&Path) -> std::io::Result<()>,
 }
@@ -220,6 +222,7 @@ impl State {
             sidebar: true,
             right_sidebar: false,
             right_view: None,
+            sidebar_resize: crate::sidebar::Resize::default(),
             view: View::default(),
             panes: Default::default(),
             block_drag: Default::default(),
@@ -242,6 +245,7 @@ impl State {
             modes: Default::default(),
             backlinks: Backlinks::default(),
             menus: Menus::default(),
+            explorer: Default::default(),
             trash: hibi_workspace::ops::trash,
         };
         if let Some(path) = path {

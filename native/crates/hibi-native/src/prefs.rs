@@ -188,6 +188,10 @@ pub struct Prefs {
     pub focus_outlines: bool,
     /// Reopen the most recent workspace at launch.
     pub reopen_workspace: bool,
+    /// Saved width of the left sidebar, or `None` for the default width.
+    pub sidebar_width: Option<u32>,
+    /// Saved width of the right sidebar, or `None` for the default width.
+    pub right_sidebar_width: Option<u32>,
 }
 
 fn default_id(appearance: Appearance) -> &'static str {
@@ -216,6 +220,8 @@ impl Default for Prefs {
             status_bar: true,
             focus_outlines: true,
             reopen_workspace: true,
+            sidebar_width: None,
+            right_sidebar_width: None,
         }
     }
 }
@@ -361,6 +367,17 @@ impl Prefs {
             flag(WINDOW, "statusBar", true),
             flag(WINDOW, "focusOutlines", true),
         );
+        let sidebar_width = |key: &str| {
+            prefs
+                .root
+                .get(WINDOW)
+                .and_then(|t| t.get(key))
+                .and_then(Value::as_u64)
+                .filter(|w| (152..=480).contains(w))
+                .map(|w| w as u32)
+        };
+        prefs.sidebar_width = sidebar_width("sidebarWidth");
+        prefs.right_sidebar_width = sidebar_width("rightSidebarWidth");
         prefs.typst = tool("typst");
         prefs.tectonic = tool("tectonic");
         prefs.pandoc = tool("pandoc");
@@ -467,6 +484,19 @@ impl Prefs {
         let table = object(&mut root, WINDOW);
         table.insert("statusBar".into(), self.status_bar.into());
         table.insert("focusOutlines".into(), self.focus_outlines.into());
+        for (key, value) in [
+            ("sidebarWidth", self.sidebar_width),
+            ("rightSidebarWidth", self.right_sidebar_width),
+        ] {
+            match value {
+                Some(width) => {
+                    table.insert(key.into(), width.into());
+                }
+                None => {
+                    table.remove(key);
+                }
+            }
+        }
         let mut text = serde_json::to_string_pretty(&Value::Object(root))?;
         text.push('\n');
         if let Some(dir) = path.parent() {

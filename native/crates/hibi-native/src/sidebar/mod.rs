@@ -3,6 +3,7 @@
 
 mod backlinks;
 mod outline;
+pub mod resize;
 pub mod search;
 
 use hibi_theme::{Colors, metrics, motion, type_scale};
@@ -21,6 +22,7 @@ use crate::{
 };
 
 pub use backlinks::Backlinks;
+pub use resize::{Resize, Side};
 pub use search::Search;
 
 /// The highlight the sidebar's rows share. See [`ui::selected`].
@@ -169,7 +171,8 @@ pub fn show_right(s: &mut State, view: Option<View>, tx: &mut Tx) {
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let searched = search::poll(s, now, tx);
-    backlinks::poll(s, now, tx) || searched
+    let opened = crate::explorer::poll(s, now, tx);
+    backlinks::poll(s, now, tx) || searched || opened
 }
 
 /// The view buttons over the sidebar, in the title bar.
@@ -197,7 +200,8 @@ pub fn controls(s: &State, k: &Kit) -> El {
         }))
 }
 
-pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
+pub fn sidebar(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
+    let width = resize::width(s, cx, Side::Left);
     let (title, buttons, body) = match s.view {
         View::Workspace => files(s, theme, k),
         View::Workspaces => (
@@ -244,41 +248,34 @@ pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         .body(body)
         .build(k)
         .key("files")
-        .w(metrics::SIDEBAR_WIDTH)
+        .w(width)
         .fill(color(theme.sidebar));
     if !s.sidebar {
         pane = pane.inert().a11y_hidden();
     }
-    row()
+    let target = if s.sidebar { width } else { 0.0 };
+    let slot = row()
         .key("sidebar-slot")
         .h_full()
         .min_w(0.0)
-        .animated_width(
-            if s.sidebar {
-                metrics::SIDEBAR_WIDTH
-            } else {
-                0.0
-            },
-            ui::ease_out(motion::PANE_MS),
-        )
         .justify_end()
         .clip_x()
         .fill(color(theme.sidebar))
-        .child(pane)
-}
-
-fn right_width(s: &State, cx: &Cx<State>) -> f32 {
-    if !s.sidebar {
-        return metrics::SIDEBAR_WIDTH;
+        .child(pane);
+    let slot = if s.sidebar_resize.is_active(Side::Left) && s.sidebar {
+        slot.w(target)
+    } else {
+        slot.animated_width(target, ui::ease_out(motion::PANE_MS))
+    };
+    if s.sidebar {
+        slot.child(resize::handle(s, cx, theme, Side::Left, width))
+    } else {
+        slot
     }
-    cx.layout_with("content", |[_, _, width, _]| {
-        (width - metrics::SIDEBAR_WIDTH - 260.0).clamp(160.0, metrics::SIDEBAR_WIDTH)
-    })
-    .unwrap_or(metrics::SIDEBAR_WIDTH)
 }
 
 pub fn right(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
-    let width = right_width(s, cx);
+    let width = resize::width(s, cx, Side::Right);
     let body = match s.right_view {
         Some(View::Outline) => scroll(outline::view(s, theme, k)).key("right-sidebar-scroll"),
         Some(View::Backlinks) => scroll(backlinks::view(s, k)).key("right-sidebar-scroll"),
@@ -314,17 +311,24 @@ pub fn right(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
     if !s.right_sidebar {
         pane = pane.inert().a11y_hidden();
     }
-    row()
+    let target = if s.right_sidebar { width } else { 0.0 };
+    let slot = row()
         .key("right-sidebar-slot")
         .h_full()
         .min_w(0.0)
-        .animated_width(
-            if s.right_sidebar { width } else { 0.0 },
-            ui::ease_out(motion::PANE_MS),
-        )
         .clip_x()
         .fill(color(theme.sidebar))
-        .child(pane)
+        .child(pane);
+    let slot = if s.sidebar_resize.is_active(Side::Right) && s.right_sidebar {
+        slot.w(target)
+    } else {
+        slot.animated_width(target, ui::ease_out(motion::PANE_MS))
+    };
+    if s.right_sidebar {
+        slot.child(resize::handle(s, cx, theme, Side::Right, width))
+    } else {
+        slot
+    }
 }
 
 fn scroll(body: El) -> El {

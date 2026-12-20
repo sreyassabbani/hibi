@@ -11,11 +11,11 @@ use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeS
 
 use crate::menus::{self, Target};
 use crate::session::{Conflict, Note, Origin, State, Tab};
-use crate::sidebar::{self, Backlinks, View};
+use crate::sidebar::{Backlinks, View};
 use crate::{UI, color, ui};
 
 const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
-const TREE: &str = "workspace-tree";
+pub const TREE: &str = "workspace-tree";
 
 /// The folder whose notes the sidebar lists.
 pub struct Workspace {
@@ -24,6 +24,8 @@ pub struct Workspace {
     entries: Vec<Entry>,
     pub tree: TreeModel<FileNode<()>>,
     watcher: Option<Watcher>,
+    /// The open file the selection last followed.
+    followed: Option<String>,
 }
 
 fn build_tree(entries: &[Entry]) -> TreeModel<FileNode<()>> {
@@ -35,6 +37,7 @@ fn build_tree(entries: &[Entry]) -> TreeModel<FileNode<()>> {
                 .iter()
                 .map(|e| (e.path.as_str(), (!e.dir).then_some(()))),
         )
+        .multi_select(true)
 }
 
 /// What a workspace is called: its folder's name.
@@ -96,6 +99,7 @@ impl State {
             name,
             root,
             watcher,
+            followed: None,
         });
         self.backlinks = Backlinks::default();
         self.backlinks.invalidate_inventory();
@@ -218,12 +222,17 @@ impl State {
         }
     }
 
-    /// Selects the active file's row and scrolls to it.
+    /// Selects the active file's row and scrolls to it. A group picked in the tree stays until
+    /// another file is shown.
     pub fn reveal_active(&mut self, tx: &mut Tx) {
         let rel = self.active_relative();
         let Some(ws) = &mut self.workspace else {
             return;
         };
+        if ws.followed == rel && ws.tree.selected().nth(1).is_some() {
+            return;
+        }
+        ws.followed.clone_from(&rel);
         if !rel.is_some_and(|rel| ws.tree.reveal(&rel, tx)) {
             ws.tree.clear_selection();
         }
@@ -246,6 +255,7 @@ impl State {
     /// Scans again and rebuilds the tree if the folder's contents differ, keeping open folders.
     pub fn rescan(&mut self) -> bool {
         let open = self.expanded_folders();
+        let picked = self.selection();
         let Some(ws) = &mut self.workspace else {
             return false;
         };
@@ -275,8 +285,29 @@ impl State {
         ws.entries = entries;
         self.backlinks.invalidate_inventory();
         self.search.invalidate();
-        self.select_active_in_tree();
+        if picked.iter().any(|id| ws.tree.contains(id)) {
+            self.select(&picked);
+        } else {
+            self.select_active_in_tree();
+        }
         true
+    }
+
+    /// The tree's selected rows, in tree order.
+    pub fn selection(&self) -> Vec<String> {
+        self.workspace.as_ref().map_or_else(Vec::new, |ws| {
+            ws.tree.selected().map(str::to_owned).collect()
+        })
+    }
+
+    /// Selects exactly the rows of `ids` that the tree has.
+    pub fn select(&mut self, ids: &[String]) {
+        if let Some(ws) = &mut self.workspace {
+            ws.tree.clear_selection();
+            for id in ids {
+                ws.tree.set_selected(id, true);
+            }
+        }
     }
 
     pub fn save_active(&mut self, tx: &mut Tx) {
@@ -530,7 +561,7 @@ impl State {
 
     /// Brings a note in line with its file after an outside change. A clean buffer reloads
     /// silently. A buffer with unsaved edits is never touched: the note keeps its text and warns.
-    fn sync_from_disk(&mut self, i: usize) -> bool {
+    pub(crate) fn sync_from_disk(&mut self, i: usize) -> bool {
         let Origin::File(path) = &self.notes[i].origin else {
             return false;
         };
@@ -547,7 +578,12 @@ impl State {
         let parser = &self.parser;
         let note = &mut self.notes[i];
         if disk == note.original {
-            return note.conflict.take() == Some(Conflict::Missing);
+            // A file that came back is no longer missing. An outside edit stays flagged until
+            // Save or Reload answers it, or autosave would replace it after the next event.
+            return note
+                .conflict
+                .take_if(|conflict| *conflict == Conflict::Missing)
+                .is_some();
         }
         if note.changed() {
             note.original = disk;
@@ -603,28 +639,34 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
     // The shared highlight marks the selection instead.
     style.selected = Color::TRANSPARENT;
     let active = color(theme.active);
-    Tree::new(
+    let (kit, colors) = (k.clone(), *theme);
+    let picked = s
+        .workspace
+        .as_ref()
+        .map_or(0, |ws| ws.tree.selected().count());
+    let tree = Tree::new(
         |s: &State| &s.workspace.as_ref().expect("workspace").tree,
         |s: &mut State| &mut s.workspace.as_mut().expect("workspace").tree,
         FileNode::label,
     )
     .row(|node, row| TreeItem::file(node, row))
-    .row_el(move |s: &State, _, row, el| {
+    .row_el(move |s: &State, _, row, mut el| {
         let tree = &s.workspace.as_ref().expect("workspace").tree;
         if tree.is_selected(row.id) {
-            ui::selected(el, sidebar::SELECTION, active, 0.0)
-        } else {
-            el
+            el = crate::explorer::mark(el, picked > 1, active);
         }
+        crate::explorer::row_el(s, row.id, el, picked, &kit, &colors)
     })
+    .on_drag_payload(crate::explorer::drag)
     .style(style)
     .name("Workspace files")
     .open_on_click(true)
-    .on_menu(|s: &mut State, id, at, _| menus::open(s, Target::Entry(id.to_owned()), at))
+    .on_menu(crate::explorer::menu)
     .on_background_menu(|s: &mut State, at, _| menus::open(s, Target::Root, at))
     .on_rename(State::commit_rename)
     .on_open(|s: &mut State, id, tx| s.open_workspace_file(id, tx))
-    .build(s, k)
+    .build(s, k);
+    crate::explorer::background(s, tree, k)
 }
 
 /// The notice above a note whose file changed or went away, as Electron's document notice.

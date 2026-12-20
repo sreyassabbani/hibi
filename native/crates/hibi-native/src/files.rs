@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use hibi_workspace::ops;
 use rune::Tx;
 
+use crate::moves::{Stopped, join, leaf, run_each, selected_roots};
 use crate::session::{Note, Origin, State, Tab};
 
 impl State {
@@ -52,16 +53,43 @@ impl State {
         ws.tree.begin_edit_stem(rel, name);
     }
 
-    pub fn commit_rename(&mut self, rel: &str, name: &str, _: &mut Tx) {
-        let Some(root) = self.root() else { return };
+    pub fn commit_rename(&mut self, rel: &str, name: &str, tx: &mut Tx) {
         let name = name.trim();
-        if name.is_empty() || rel.rsplit('/').next() == Some(name) {
+        if name.is_empty() || leaf(rel) == name {
             return;
         }
-        match ops::rename(&root, rel, name) {
-            Ok(to) => self.moved(&root, rel, &to),
-            Err(err) => self.report(&format!("rename {rel}"), &err),
+        if let Err(stopped) = self.rename_entry(rel, name, tx) {
+            self.error = Some(stopped.message);
         }
+    }
+
+    /// Copies every entry of `paths` into `folder`, stopping at the first failure.
+    pub fn copy_into(&mut self, paths: &[String], folder: &str) -> Result<(), Stopped> {
+        run_each(&selected_roots(paths), "copied", |path| {
+            self.copy_entry(path, &join(folder, leaf(path)))
+        })
+    }
+
+    pub fn duplicate_entries(&mut self, paths: &[String]) {
+        let Some(root) = self.root() else { return };
+        let result = run_each(&selected_roots(paths), "duplicated", |path| {
+            ops::duplicate(&root, path).map(|_| ())
+        });
+        self.rescan();
+        self.error = result.err().map(|stopped| stopped.message);
+    }
+
+    pub fn open_entries(&mut self, paths: &[String], tx: &mut Tx) {
+        for path in paths {
+            self.open_workspace_file(path, tx);
+        }
+    }
+
+    pub fn trash_entries(&mut self, paths: &[String], tx: &mut Tx) {
+        let result = run_each(&selected_roots(paths), "moved to trash", |path| {
+            self.try_trash(path, tx)
+        });
+        self.error = result.err().map(|stopped| stopped.message);
     }
 
     pub fn duplicate_entry(&mut self, rel: &str, _: &mut Tx) {
@@ -75,8 +103,23 @@ impl State {
     }
 
     /// Moves or copies `rel` to `destination`, a path within the workspace with the new name.
-    pub fn place_entry(&mut self, rel: &str, destination: &str, copy: bool) -> io::Result<()> {
-        let Some(root) = self.root() else {
+    pub fn place_entry(
+        &mut self,
+        rel: &str,
+        destination: &str,
+        copy: bool,
+        tx: &mut Tx,
+    ) -> io::Result<()> {
+        if !copy {
+            return self
+                .move_entry(rel, destination, tx)
+                .map_err(|stopped| io::Error::other(stopped.message));
+        }
+        self.copy_entry(rel, destination)
+    }
+
+    fn copy_entry(&mut self, rel: &str, destination: &str) -> io::Result<()> {
+        let Some(root) = self.root().filter(|_| destination != rel) else {
             return Ok(());
         };
         if self.is_open(&root.join(destination)) {
@@ -84,17 +127,12 @@ impl State {
                 "A document is open at that location. Choose another name or location.",
             ));
         }
-        if copy {
-            ops::copy_to(&root, rel, destination)?;
-            self.rescan();
-        } else {
-            let to = ops::move_to(&root, rel, destination)?;
-            self.moved(&root, rel, &to);
-        }
+        ops::copy_to(&root, rel, destination)?;
+        self.rescan();
         Ok(())
     }
 
-    fn is_open(&self, path: &Path) -> bool {
+    pub(crate) fn is_open(&self, path: &Path) -> bool {
         self.notes
             .iter()
             .any(|note| matches!(&note.origin, Origin::File(p) if p == path))
@@ -102,7 +140,7 @@ impl State {
 
     /// Follows an entry that moved from `from` to `to`: open notes keep their text, history and
     /// unsaved edits under the new path, and open folders stay open.
-    fn moved(&mut self, root: &Path, from: &str, to: &str) {
+    pub(crate) fn moved(&mut self, root: &Path, from: &str, to: &str) {
         let (old, new) = (root.join(from), root.join(to));
         self.history.moved(old.clone(), new.clone());
         self.recovery.touch();
@@ -132,7 +170,16 @@ impl State {
             }
         }
         let expanded = self.expanded_folders();
+        let follow = |id: &str| {
+            let below = id
+                .strip_prefix(from)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+            below.map_or_else(|| id.to_owned(), |below| format!("{to}{below}"))
+        };
+        let picked: Vec<String> = self.selection().iter().map(|id| follow(id)).collect();
         self.rescan();
+        self.select(&picked);
+        self.relocate_memory(&old, &new);
         if let Some(ws) = &mut self.workspace {
             for folder in expanded {
                 let below = folder
@@ -153,6 +200,50 @@ impl State {
         } else {
             rel.to_owned()
         });
+    }
+
+    /// Moves what is remembered by path: saved versions and undo, and known workspaces.
+    fn relocate_memory(&mut self, old: &Path, new: &Path) {
+        let mut pending = vec![new.to_owned()];
+        while let Some(path) = pending.pop() {
+            if path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                let children = std::fs::read_dir(&path).into_iter().flatten().flatten();
+                pending.extend(children.map(|child| child.path()));
+                continue;
+            }
+            let Ok(below) = path.strip_prefix(new) else {
+                continue;
+            };
+            let previous = if below.as_os_str().is_empty() {
+                old.to_owned()
+            } else {
+                old.join(below)
+            };
+            if let Err(err) = self.history.relocate(&previous, &path) {
+                eprintln!("Hibi: Couldn’t move history to {}. {err}", path.display());
+            }
+        }
+        if let Some(recents) = &self.recents {
+            if let Err(err) = recents.relocate(old, new) {
+                eprintln!("Hibi: Couldn’t update recent workspaces. {err}");
+            }
+            self.recent = recents.list();
+        }
+    }
+
+    pub fn copy_paths(&mut self, paths: &[String], absolute: bool, tx: &mut Tx) {
+        let Some(root) = self.root() else { return };
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|rel| {
+                if absolute {
+                    root.join(rel).display().to_string()
+                } else {
+                    rel.clone()
+                }
+            })
+            .collect();
+        tx.copy(paths.join("\n"));
     }
 
     pub fn reveal_entry(&mut self, rel: &str, tx: &mut Tx) {
@@ -186,15 +277,12 @@ impl State {
 
     /// Moves an entry to the system trash and closes its notes. A note with unsaved edits stays
     /// open, marked as missing, so its text is never lost.
-    pub fn trash_entry(&mut self, rel: &str, tx: &mut Tx) {
-        let Some(root) = self.root() else { return };
-        let path = match ops::locate(&root, rel) {
-            Ok(path) => path,
-            Err(err) => return self.report(&format!("move {rel} to trash"), &err),
+    fn try_trash(&mut self, rel: &str, tx: &mut Tx) -> io::Result<()> {
+        let Some(root) = self.root() else {
+            return Ok(());
         };
-        if let Err(err) = (self.trash)(&path) {
-            return self.report(&format!("move {rel} to trash"), &err);
-        }
+        let path = ops::locate(&root, rel)?;
+        (self.trash)(&path)?;
         self.history.trashed(path.clone());
         let closing: Vec<Tab> = self
             .notes_under(&path)
@@ -211,5 +299,6 @@ impl State {
         }
         self.rescan();
         self.focus_active(tx);
+        Ok(())
     }
 }

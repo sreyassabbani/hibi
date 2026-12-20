@@ -5,13 +5,16 @@
 mod atomic;
 pub mod ops;
 mod recents;
+pub mod relink;
 mod scan;
 pub mod tools;
+mod vault;
 mod watch;
 
 pub use atomic::{write_atomic, write_atomic_bytes, write_atomic_if_unchanged};
 pub use recents::{MAX_SHOWN, Recents};
 pub use scan::{Entry, is_document_name, markup_reader, scan};
+pub use vault::{Vault, vault, vault_files};
 pub use watch::{Changes, Watcher};
 
 #[cfg(test)]

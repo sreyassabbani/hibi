@@ -1,8 +1,11 @@
 //! Workspace interactions, driven through `Runtime` over temporary folders.
 
+mod explorer;
 mod files;
 mod history;
+mod links;
 mod navigation;
+mod resize;
 
 use super::*;
 use crate::session::Conflict;
@@ -672,4 +675,24 @@ fn wikilinks_open_workspace_notes_by_name_or_folder_path() {
         "gamma",
         "an explicit extension opens that file"
     );
+}
+
+#[test]
+fn an_outside_edit_stays_flagged_and_is_never_autosaved_over() {
+    let dir = fixture();
+    let mut rt = open(&dir, true);
+    rt.click("Alpha.md");
+    type_text(&mut rt, "Mine ");
+    dir.file("workspace/Alpha.md", "Theirs\n");
+    wait_for(&mut rt, "the conflict", |rt| {
+        rt.state.notes[0].conflict == Some(Conflict::Changed)
+    });
+    // The file is reported again without having changed, as a touch or a sync client does.
+    dir.file("workspace/Alpha.md", "Theirs\n");
+    std::thread::sleep(Duration::from_millis(600));
+    for _ in 0..400 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.notes[0].conflict, Some(Conflict::Changed));
+    assert_eq!(dir.read("workspace/Alpha.md"), "Theirs\n");
 }

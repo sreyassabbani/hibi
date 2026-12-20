@@ -6,6 +6,7 @@ mod disk;
 mod control_tab;
 mod editing;
 mod editor_find;
+mod explorer;
 mod export;
 mod files;
 mod formatting;
@@ -15,9 +16,11 @@ mod helix;
 mod history;
 mod history_points;
 mod icons;
+mod link_updates;
 mod links;
 mod menus;
 mod modes;
+mod moves;
 mod note_index;
 mod other_file;
 mod palette;
@@ -107,7 +110,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .children((!s.zen).then(|| sidebar::sidebar(s, theme, &kit)))
+                .children((!s.zen).then(|| sidebar::sidebar(s, cx, theme, &kit)))
                 // The bar belongs to the page, so the sidebar runs the window's full height.
                 .child(
                     col()
