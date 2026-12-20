@@ -644,6 +644,11 @@ impl Keymap {
         self.shortcut(command) == Self::default_shortcut(command).as_ref()
     }
 
+    /// Whether a command has the chord `event` pressed.
+    pub fn bound(&self, event: &KeyEvent, tx: &Tx) -> bool {
+        self.find(event, tx).is_some()
+    }
+
     fn find(&self, event: &KeyEvent, tx: &Tx) -> Option<usize> {
         self.slots.iter().position(|slot| {
             slot.chord
@@ -782,7 +787,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if crate::editor_find::on_key(s, event, tx)
-        || crate::vim::key(s, event, tx)
+        || crate::modes::key(s, event, tx)
         || crate::slash::on_key(s, event, tx)
     {
         return true;

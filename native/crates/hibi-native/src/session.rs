@@ -40,6 +40,7 @@ pub struct Note {
     pub original: String,
     pub edit: TextEdit,
     pub vim: crate::vim::Buffer,
+    pub helix: crate::helix::Buffer,
     pub nodes: Vec<Node>,
     block_tree: OnceCell<crate::blocks::BlockTree>,
     /// Read from `nodes` when the outline first needs them.
@@ -60,6 +61,7 @@ impl Note {
             original: source,
             edit,
             vim: Default::default(),
+            helix: Default::default(),
             nodes: Vec::new(),
             block_tree: OnceCell::new(),
             headings: OnceCell::new(),
@@ -189,7 +191,8 @@ pub struct State {
     pub export: crate::export::Export,
     pub history: crate::history::History,
     pub properties: Option<crate::frontmatter_panel::Panel>,
-    pub vim: crate::vim::Vim,
+    /// Registers, prompts and macros of the modal keybindings.
+    pub modes: crate::modes::Shared,
     pub backlinks: Backlinks,
     pub menus: Menus,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
@@ -231,7 +234,7 @@ impl State {
             export: Default::default(),
             history: Default::default(),
             properties: None,
-            vim: Default::default(),
+            modes: Default::default(),
             backlinks: Backlinks::default(),
             menus: Menus::default(),
             trash: hibi_workspace::ops::trash,
@@ -256,7 +259,7 @@ impl State {
             || self.menus.is_open()
             || self.history.open()
             || self.properties.is_some()
-            || self.vim.command_open()
+            || self.modes.command_open()
     }
 
     pub fn toggle_zen(&mut self, tx: &mut Tx) {

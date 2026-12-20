@@ -73,6 +73,40 @@ impl Indent {
     }
 }
 
+/// Which keys edit a note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Keybindings {
+    #[default]
+    Standard,
+    Vim,
+    Helix,
+}
+
+impl Keybindings {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Vim, Self::Helix];
+
+    /// The name kept in preferences.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Vim => "vim",
+            Self::Helix => "helix",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|keys| keys.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Vim => "Vim",
+            Self::Helix => "Helix",
+        }
+    }
+}
+
 /// How notes look and behave while editing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Editor {
@@ -81,9 +115,11 @@ pub struct Editor {
     pub markers: bool,
     pub formatting_toolbar: bool,
     pub slash_commands: bool,
-    pub vim: bool,
-    pub vim_insert: bool,
-    pub vim_status: bool,
+    pub keys: Keybindings,
+    /// Vim and Helix: start new buffers in insert mode.
+    pub start_in_insert: bool,
+    /// Vim and Helix: show the mode in the status bar.
+    pub mode_status: bool,
     pub keep_undo: bool,
     /// How notes open.
     pub view: View,
@@ -111,9 +147,9 @@ impl Default for Editor {
             markers: true,
             formatting_toolbar: true,
             slash_commands: true,
-            vim: false,
-            vim_insert: false,
-            vim_status: true,
+            keys: Keybindings::Standard,
+            start_in_insert: false,
+            mode_status: true,
             keep_undo: true,
             view: View::Normal,
             sync_scroll: true,
@@ -270,9 +306,17 @@ impl Prefs {
             markers: flag(EDITOR, "markdownMarkers", defaults.markers),
             formatting_toolbar: flag(EDITOR, "formattingToolbar", defaults.formatting_toolbar),
             slash_commands: flag(EDITOR, "slashCommands", defaults.slash_commands),
-            vim: flag(EDITOR, "vim", defaults.vim),
-            vim_insert: flag(EDITOR, "vimStartInInsert", defaults.vim_insert),
-            vim_status: flag(EDITOR, "vimStatus", defaults.vim_status),
+            keys: prefs
+                .root
+                .get(EDITOR)
+                .and_then(|t| t.get("keybindings"))
+                .and_then(Value::as_str)
+                .and_then(Keybindings::from_id)
+                // How it was kept when Vim was the only choice.
+                .or(flag(EDITOR, "vim", false).then_some(Keybindings::Vim))
+                .unwrap_or_default(),
+            start_in_insert: flag(EDITOR, "vimStartInInsert", defaults.start_in_insert),
+            mode_status: flag(EDITOR, "vimStatus", defaults.mode_status),
             keep_undo: flag(EDITOR, "keepUndoHistory", defaults.keep_undo),
             view: prefs
                 .root
@@ -385,9 +429,13 @@ impl Prefs {
             self.editor.formatting_toolbar.into(),
         );
         table.insert("slashCommands".into(), self.editor.slash_commands.into());
-        table.insert("vim".into(), self.editor.vim.into());
-        table.insert("vimStartInInsert".into(), self.editor.vim_insert.into());
-        table.insert("vimStatus".into(), self.editor.vim_status.into());
+        table.remove("vim");
+        table.insert("keybindings".into(), self.editor.keys.id().into());
+        table.insert(
+            "vimStartInInsert".into(),
+            self.editor.start_in_insert.into(),
+        );
+        table.insert("vimStatus".into(), self.editor.mode_status.into());
         table.insert("keepUndoHistory".into(), self.editor.keep_undo.into());
         table.remove("sourceView");
         table.insert("defaultView".into(), self.editor.view.id().into());

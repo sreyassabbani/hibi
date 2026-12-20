@@ -10,10 +10,12 @@ mod files;
 mod formatting;
 mod frontmatter;
 mod frontmatter_panel;
+mod helix;
 mod history;
 mod icons;
 mod links;
 mod menus;
+mod modes;
 mod note_index;
 mod other_file;
 mod palette;
@@ -120,9 +122,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         history::overlay(s, &kit, &mut overlays);
     } else if s.properties.is_some() {
         frontmatter_panel::overlay(s, &kit, &mut overlays);
-    } else if s.vim.command_open() {
-        vim::overlay(s, &kit, &mut overlays);
+    } else if s.modes.command_open() {
+        modes::overlay(s, &kit, &mut overlays);
     } else {
+        helix::overlay(s, theme, &kit, &mut overlays);
         slash::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
