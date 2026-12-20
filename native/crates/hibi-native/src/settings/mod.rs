@@ -13,6 +13,9 @@ mod general;
 mod hotkeys;
 mod recovery;
 mod search;
+mod workspaces;
+
+pub use workspaces::open as open_workspace;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -139,6 +142,11 @@ pub struct Ui {
     pub credit: Option<&'static str>,
     pub view_select: SelectState,
     pub indent_select: SelectState,
+    /// The workspace whose overrides pane is open under Settings → Workspace settings.
+    pub selected_workspace: Option<std::path::PathBuf>,
+    pub build_recipe_select: SelectState,
+    pub export_recipe_select: SelectState,
+    pub clean_recipe_select: SelectState,
     /// Why the last change could not be saved.
     pub error: Option<String>,
     /// The shortcut each command answers to now. Rebuilt from preferences on every change.
@@ -181,6 +189,10 @@ impl Ui {
             credit: None,
             view_select: SelectState::new(),
             indent_select: SelectState::new(),
+            selected_workspace: None,
+            build_recipe_select: SelectState::new(),
+            export_recipe_select: SelectState::new(),
+            clean_recipe_select: SelectState::new(),
             error: None,
             recorders: HashMap::new(),
             hotkey_filter: TextEdit::new(""),
@@ -420,7 +432,7 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
                 .mb(metrics::SPACE_4)
         }));
     let page = match s.ui.section {
-        Section::Workspace => page.child(general::workspace(s, theme, k)),
+        Section::Workspace => page.child(workspaces::page(s, theme, k, overlays)),
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
         Section::Dependencies => page.child(dependencies::page(s, theme, k)),
         Section::Appearance => page.child(appearance(s, scheme, k, overlays)),

@@ -376,6 +376,16 @@ fn typst_fences_and_documents_are_typeset_and_errors_say_why() {
     rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("#nope()"));
     arrives(&mut rt, "typst-error");
     assert!(has_element(&rt, "typst-page-1"));
+    rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("= Recovered"));
+    arrives(&mut rt, "typst-page-0");
+    for _ in 0..250 {
+        if !has_element(&rt, "typst-page-1") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    assert!(!has_element(&rt, "typst-page-1"));
     rt.click("source-toggle");
     rt.frame(DT);
     assert!(has_element(&rt, "note-editor"));

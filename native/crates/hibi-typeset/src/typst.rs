@@ -13,7 +13,7 @@ use crate::{Drawing, SCALE, straight};
 use crate::external::{MAX_PAGES, MAX_SOURCE, Project, Scratch, run, stage};
 
 /// The compiler's errors from `--diagnostic-format short`, without paths into the stage.
-fn errors(stderr: &str, skipped_lines: usize) -> String {
+pub(crate) fn errors(stderr: &str, skipped_lines: usize) -> String {
     let mut out = Vec::new();
     for line in stderr.lines() {
         let Some((place, message)) = line.split_once("error: ") else {

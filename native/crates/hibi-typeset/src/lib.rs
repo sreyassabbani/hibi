@@ -6,11 +6,13 @@ mod math;
 mod pandoc;
 pub use pandoc::pandoc_markdown;
 mod typst;
+mod typst_watch;
 
 pub use external::{MAX_PAGES, Project};
 pub use latex::latex_pdf;
 pub use math::{FormulaSvg, Style, formula, formula_svg};
 pub use typst::{typst, typst_pdf};
+pub use typst_watch::TypstWatch;
 
 /// An opaque sRGB color.
 pub type Rgb = [u8; 3];

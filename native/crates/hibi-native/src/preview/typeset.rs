@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use hibi_theme::{Rgba8, metrics, type_scale};
@@ -96,6 +96,10 @@ fn latex_pages(
 ) -> Result<Vec<Drawing>, String> {
     let bytes =
         hibi_typeset::latex_pdf(program, source, project, PdfPreview::MAX_INPUT_BYTES, moot)?;
+    pdf_pages(bytes, moot)
+}
+
+fn pdf_pages(bytes: Vec<u8>, moot: &dyn Fn() -> bool) -> Result<Vec<Drawing>, String> {
     let document = PdfPreview::open(bytes.into()).map_err(|err| err.to_string())?;
     let count = document.page_count();
     if count > hibi_typeset::MAX_PAGES {
@@ -147,7 +151,11 @@ pub enum Job {
 }
 
 impl Job {
-    fn run(&self, moot: &dyn Fn() -> bool) -> Result<Rendered, String> {
+    fn run(
+        &self,
+        watcher: &mut Option<hibi_typeset::TypstWatch>,
+        moot: &dyn Fn() -> bool,
+    ) -> Result<Rendered, String> {
         let drawings = match self {
             Self::Math {
                 latex,
@@ -161,8 +169,36 @@ impl Job {
                 block,
                 project,
                 program,
-                ..
+                revision,
             } => match engine {
+                Engine::Typst if !block => {
+                    let reusable = watcher
+                        .as_ref()
+                        .is_some_and(|w| w.alive() && w.matches(program, project, *revision));
+                    if !reusable {
+                        *watcher =
+                            hibi_typeset::TypstWatch::start(program, source, project, *revision)
+                                .ok();
+                    }
+                    let result = watcher
+                        .as_mut()
+                        .map(|watcher| watcher.compile(source, PdfPreview::MAX_INPUT_BYTES, moot));
+                    match result {
+                        Some(Ok(pdf)) => pdf_pages(pdf, moot),
+                        Some(Err(err))
+                            if !matches!(
+                                err.as_str(),
+                                "Typst watcher exited." | "Typst watcher timed out."
+                            ) =>
+                        {
+                            Err(err)
+                        }
+                        _ => {
+                            *watcher = None;
+                            hibi_typeset::typst(program, source, false, project, moot)
+                        }
+                    }
+                }
                 Engine::Typst => hibi_typeset::typst(program, source, *block, project, moot),
                 Engine::Latex => latex_pages(program, source, project, moot),
                 Engine::Pandoc => {
@@ -264,17 +300,44 @@ impl Request {
 }
 
 struct Worker {
-    math: Sender<Request>,
+    math: Sender<Option<Request>>,
     /// External compilers can download packages while math jobs continue.
-    external: Sender<Request>,
+    external: Sender<Option<Request>>,
     results: Receiver<(Job, Output)>,
+    stopping: Arc<AtomicBool>,
+    external_thread: Option<std::thread::JoinHandle<()>>,
 }
 
-fn work(queue: &Receiver<Request>, send: &Sender<(Job, Output)>, wake: &Waker) {
-    while let Ok(request) = queue.recv() {
-        let moot = || request.obsolete();
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        let _ = self.math.send(None);
+        let _ = self.external.send(None);
+        if let Some(thread) = self.external_thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn work(
+    queue: &Receiver<Option<Request>>,
+    send: &Sender<(Job, Output)>,
+    wake: &Waker,
+    stopping: &AtomicBool,
+) {
+    let mut watcher: Option<hibi_typeset::TypstWatch> = None;
+    while !stopping.load(Ordering::Relaxed) {
+        let request = match queue.recv_timeout(std::time::Duration::from_secs(30)) {
+            Ok(Some(request)) => request,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                watcher = None;
+                continue;
+            }
+            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        let moot = || stopping.load(Ordering::Relaxed) || request.obsolete();
         let output = (!moot())
-            .then(|| request.job.run(&moot))
+            .then(|| request.job.run(&mut watcher, &moot))
             .filter(|_| !moot());
         if send.send((request.job, output)).is_err() {
             return;
@@ -302,17 +365,26 @@ pub struct Typesetter {
 impl Typesetter {
     pub fn attach_waker(&mut self, wake: Waker) {
         let (send, results) = mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
         let spawn = || {
-            let (jobs, queue) = mpsc::channel::<Request>();
-            let (send, wake) = (send.clone(), wake.clone());
-            std::thread::spawn(move || work(&queue, &send, &wake));
-            jobs
+            let (jobs, queue) = mpsc::channel();
+            let (send, wake, stopping) = (send.clone(), wake.clone(), Arc::clone(&stopping));
+            let thread = std::thread::spawn(move || work(&queue, &send, &wake, &stopping));
+            (jobs, thread)
         };
+        let (math, _) = spawn();
+        let (external, thread) = spawn();
         self.worker = Some(Worker {
-            math: spawn(),
-            external: spawn(),
+            math,
+            external,
             results,
+            stopping,
+            external_thread: Some(thread),
         });
+    }
+
+    pub fn stop(&mut self) {
+        self.worker = None;
     }
 
     /// A file that a Typst document might import changed, so documents compile again.
@@ -422,7 +494,7 @@ impl Typesetter {
             Job::External { .. } => &worker.external,
         };
         let status = before.unwrap_or(Status::Pending);
-        if queue.send(self.request(job.clone())).is_ok() {
+        if queue.send(Some(self.request(job.clone()))).is_ok() {
             entries.insert(job, (status.clone(), self.turn.get()));
         }
         status
@@ -494,12 +566,18 @@ pub fn compiler(s: &State, index: Option<usize>, engine: Engine) -> Option<Tool>
     if let Some(found) = s.typeset.programs.borrow().get(&key) {
         return found.clone();
     }
-    let found = tools::find(
-        engine.command(),
-        engine.chosen(&s.ui.prefs),
-        folder.as_deref(),
-        root.as_deref(),
-    );
+    let ws_override = root
+        .as_deref()
+        .map(|dir| s.ui.prefs.workspace_prefs(dir))
+        .and_then(|wp| match engine {
+            Engine::Typst => wp.typst,
+            Engine::Latex => wp.tectonic,
+            Engine::Pandoc => None,
+        });
+    let chosen = ws_override
+        .as_deref()
+        .or_else(|| engine.chosen(&s.ui.prefs));
+    let found = tools::find(engine.command(), chosen, folder.as_deref(), root.as_deref());
     s.typeset.programs.borrow_mut().insert(key, found.clone());
     found
 }

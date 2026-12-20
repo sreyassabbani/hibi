@@ -473,13 +473,19 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
         Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
         Target::Note(index) => ("Note actions".into(), note_items(s, *index)),
         Target::Workspace(path) => {
-            let (opened, shown, forgotten) = (path.clone(), path.clone(), path.clone());
+            let (opened, settings_path, shown, forgotten) =
+                (path.clone(), path.clone(), path.clone(), path.clone());
             (
                 format!("Actions for {}", path.display()),
                 vec![
                     item("open", "Open workspace", move |s, tx| {
                         s.switch_workspace(&opened, tx)
                     }),
+                    item(
+                        "workspace-settings",
+                        "Workspace settings…",
+                        move |s, tx| crate::settings::open_workspace(s, settings_path.clone(), tx),
+                    ),
                     item("reveal", "Show in Finder", move |s, tx| {
                         s.reveal(&shown, tx)
                     }),

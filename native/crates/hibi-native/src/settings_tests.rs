@@ -351,3 +351,44 @@ fn the_settings_sidebar_ends_with_the_versions() {
     assert!(shown(&format!("Rune {}", &revision[..7])));
     cleanup(&path);
 }
+
+#[test]
+fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("math-test");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        ws.join("justfile"),
+        "build:\n\techo ok\nclean:\n\techo clean\n",
+    )
+    .unwrap();
+    let prefs_path = dir.path().join("preferences.json");
+    let mut rt = with_prefs(&prefs_path);
+    rt.update(|s: &mut State, tx| {
+        s.switch_workspace(&ws, tx);
+    });
+    rt.frame(DT);
+
+    // Open Settings -> Workspace settings -> click the workspace row.
+    command(&mut rt, ',');
+    rt.click("settings-workspace");
+    rt.frame(DT);
+    assert!(rt.find("workspaces-list").is_some());
+    rt.click("workspace-item-0");
+    rt.frame(DT);
+    assert!(rt.find("workspace-detail").is_some());
+    assert!(rt.find("ws-compilers-group").is_some());
+    assert!(rt.find("ws-justfile-group").is_some());
+
+    // Pick a Build recipe and verify it persists in preferences.json without touching the repo.
+    rt.click("ws-build-recipe-trigger");
+    rt.frame(DT);
+    rt.click("ws-build-recipe-option-build");
+    rt.frame(DT);
+    let saved = prefs::Prefs::load(Some(prefs_path.clone()));
+    assert_eq!(
+        saved.workspace_prefs(&ws).build_recipe.as_deref(),
+        Some("build")
+    );
+    assert!(!ws.join(".hibi").exists());
+}

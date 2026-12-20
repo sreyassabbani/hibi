@@ -183,6 +183,7 @@ pub struct State {
     pub parser: Parser,
     pub images: crate::preview::Images,
     pub typeset: crate::preview::typeset::Typesetter,
+    pub just: crate::justfile::Runner,
     pub viewports: crate::preview::Viewports,
     // Append only. Sidebar order and editor identities are independent of tab order.
     pub notes: Vec<Note>,
@@ -237,6 +238,7 @@ impl State {
             parser: Parser::new()?,
             images: crate::preview::Images::default(),
             typeset: Default::default(),
+            just: Default::default(),
             viewports: Default::default(),
             notes: Vec::new(),
             others: Vec::new(),

@@ -177,6 +177,20 @@ this, or `editing_cost_breakdown` for the parts:
 devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release -p hibi-native typing_cpu_sample -- --ignored --nocapture
 ```
 
+### Workspace tools
+
+Open **Settings → Workspace settings** and choose a workspace, or right-click
+a workspace in the sidebar and choose **Workspace settings…**. Compiler
+overrides and Build, Export PDF, and Clean recipe selections are saved on this
+Mac. With `just` installed, run configured recipes from the workspace settings
+or the command palette. Recipes read the files on disk. A recipe that takes
+an argument receives the active note’s folder relative to the workspace.
+
+Standalone Typst previews use installed `typst watch`. Hibi stages unsaved
+edits in a temporary project, retains the last good pages during a compile
+error and releases the watch process after the preview worker is idle. Typst
+fences and PDF export still compile on demand.
+
 ### Architecture audit
 
 - **The formatted viewport is the performance bottleneck.** Both panes share

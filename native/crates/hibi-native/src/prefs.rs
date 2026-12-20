@@ -23,6 +23,7 @@ const RECOVERY: &str = "recovery";
 const EDITOR: &str = "editor";
 const WINDOW: &str = "window";
 const WORKSPACE: &str = "workspace";
+const WORKSPACES: &str = "workspaces";
 const TOOLS: &str = "tools";
 const ELECTRON: &str = "importedElectronHotkeys";
 
@@ -165,6 +166,45 @@ impl Default for Editor {
     }
 }
 
+/// Per-workspace optional overrides, stored in `preferences.json` keyed by canonical path so
+/// repositories stay free of dotfiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspacePrefs {
+    pub typst: Option<PathBuf>,
+    pub tectonic: Option<PathBuf>,
+    /// Auto-detect and offer `justfile` recipes for this workspace.
+    pub justfile_enabled: bool,
+    pub build_recipe: Option<String>,
+    pub export_recipe: Option<String>,
+    pub clean_recipe: Option<String>,
+}
+
+impl Default for WorkspacePrefs {
+    fn default() -> Self {
+        Self {
+            typst: None,
+            tectonic: None,
+            justfile_enabled: true,
+            build_recipe: None,
+            export_recipe: None,
+            clean_recipe: None,
+        }
+    }
+}
+
+impl WorkspacePrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+pub fn workspace_key(path: &Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     path: Option<PathBuf>,
@@ -201,6 +241,8 @@ pub struct Prefs {
     pub sidebar_width: Option<u32>,
     /// Saved width of the right sidebar, or `None` for the default width.
     pub right_sidebar_width: Option<u32>,
+    /// Per-workspace overrides keyed by canonical workspace path.
+    pub workspaces: BTreeMap<String, WorkspacePrefs>,
 }
 
 fn default_id(appearance: Appearance) -> &'static str {
@@ -234,6 +276,7 @@ impl Default for Prefs {
             reopen_workspace: true,
             sidebar_width: None,
             right_sidebar_width: None,
+            workspaces: BTreeMap::new(),
         }
     }
 }
@@ -405,6 +448,33 @@ impl Prefs {
         prefs.lowercase_ui = lowercase_ui;
         prefs.hide_md_extensions = hide_md_extensions;
         prefs.hide_md_icons = hide_md_icons;
+        if let Some(map) = prefs.root.get(WORKSPACES).and_then(Value::as_object) {
+            for (key, value) in map {
+                let Some(obj) = value.as_object() else {
+                    continue;
+                };
+                let str_opt = |k: &str| {
+                    obj.get(k)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                };
+                let entry = WorkspacePrefs {
+                    typst: str_opt("typst").map(PathBuf::from),
+                    tectonic: str_opt("tectonic").map(PathBuf::from),
+                    justfile_enabled: obj
+                        .get("justfileEnabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
+                    build_recipe: str_opt("buildRecipe"),
+                    export_recipe: str_opt("exportRecipe"),
+                    clean_recipe: str_opt("cleanRecipe"),
+                };
+                if !entry.is_default() {
+                    prefs.workspaces.insert(key.clone(), entry);
+                }
+            }
+        }
         prefs
     }
 
@@ -520,12 +590,63 @@ impl Prefs {
                 }
             }
         }
+        let mut ws_map = Map::new();
+        for (key, ws) in &self.workspaces {
+            if ws.is_default() {
+                continue;
+            }
+            let mut obj = Map::new();
+            if let Some(p) = &ws.typst {
+                obj.insert("typst".into(), p.to_string_lossy().into());
+            }
+            if let Some(p) = &ws.tectonic {
+                obj.insert("tectonic".into(), p.to_string_lossy().into());
+            }
+            if !ws.justfile_enabled {
+                obj.insert("justfileEnabled".into(), false.into());
+            }
+            if let Some(r) = &ws.build_recipe {
+                obj.insert("buildRecipe".into(), r.clone().into());
+            }
+            if let Some(r) = &ws.export_recipe {
+                obj.insert("exportRecipe".into(), r.clone().into());
+            }
+            if let Some(r) = &ws.clean_recipe {
+                obj.insert("cleanRecipe".into(), r.clone().into());
+            }
+            ws_map.insert(key.clone(), Value::Object(obj));
+        }
+        if ws_map.is_empty() {
+            root.remove(WORKSPACES);
+        } else {
+            root.insert(WORKSPACES.into(), Value::Object(ws_map));
+        }
         let mut text = serde_json::to_string_pretty(&Value::Object(root))?;
         text.push('\n');
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
         hibi_workspace::write_atomic(path, &text)
+    }
+
+    /// Returns the per-workspace override for `path`, or defaults if none are saved.
+    pub fn workspace_prefs(&self, path: &Path) -> WorkspacePrefs {
+        self.workspaces
+            .get(&workspace_key(path))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Updates the per-workspace override for `path`, removing the entry when back to defaults.
+    pub fn edit_workspace(&mut self, path: &Path, f: impl FnOnce(&mut WorkspacePrefs)) {
+        let key = workspace_key(path);
+        let mut entry = self.workspaces.get(&key).cloned().unwrap_or_default();
+        f(&mut entry);
+        if entry.is_default() {
+            self.workspaces.remove(&key);
+        } else {
+            self.workspaces.insert(key, entry);
+        }
     }
 
     /// The colorscheme chosen for `appearance`, or the default when the saved id is unknown.

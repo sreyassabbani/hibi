@@ -412,7 +412,18 @@ pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
 /// shows even when the bar is turned off. Unsaved changes are the dot on the note's tab.
 pub fn footer(s: &State, theme: &Colors) -> Option<El> {
     let counted = s.active_note().filter(|_| s.ui.prefs.status_bar && !s.zen);
-    if counted.is_none() && s.error.is_none() {
+    let just_status = s
+        .just
+        .running
+        .as_ref()
+        .map(|name| format!("Running just {name}…"))
+        .or_else(|| {
+            s.just
+                .last
+                .as_ref()
+                .and_then(|(name, res)| res.is_ok().then(|| format!("Finished just {name}.")))
+        });
+    if counted.is_none() && s.error.is_none() && just_status.is_none() {
         return None;
     }
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(15.4);
@@ -467,6 +478,12 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             .children(count)
             .children(mode)
             .child(spacer())
+            .children(just_status.map(|label| {
+                text(label)
+                    .role("status")
+                    .font(small)
+                    .color(color(theme.muted))
+            }))
             .children(error),
     )
 }

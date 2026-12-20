@@ -16,6 +16,7 @@ mod helix;
 mod history;
 mod history_points;
 mod icons;
+mod justfile;
 mod link_updates;
 mod links;
 mod menus;
@@ -229,6 +230,7 @@ fn app(state: State) -> App<State> {
         setup: Some(|s, waker| {
             s.images.attach_waker(waker.clone());
             s.typeset.attach_waker(waker.clone());
+            s.just.attach_waker(waker.clone());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
@@ -238,7 +240,17 @@ fn app(state: State) -> App<State> {
             let workspace = s.poll(now, tx);
             let exported = export::poll(s, now, tx);
             let recovered = recovery::poll(s, now);
-            sidebar::poll(s, now, tx) || workspace || synced || images || exported || recovered
+            let just = s.just.poll();
+            if just && let Some((_, Err(err))) = &s.just.last {
+                s.error = Some(err.clone());
+            }
+            sidebar::poll(s, now, tx)
+                || workspace
+                || synced
+                || images
+                || exported
+                || recovered
+                || just
         }),
         scenes: &[
             ("samples", State::samples),
@@ -368,6 +380,7 @@ fn app(state: State) -> App<State> {
                 QuitResponse::Quit
             }
         })
+        .on_quit(|s, _| s.typeset.stop())
         .font_smoothing(FontSmoothing::WindfoilChromium);
     for item in menu {
         app = app.menu_item(item);

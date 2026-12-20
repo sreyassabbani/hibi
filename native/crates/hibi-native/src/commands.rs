@@ -153,6 +153,42 @@ static COMMANDS: &[Command] = &{
             guarded!(open_workspace),
         ),
         command(
+            "workspace-build",
+            "File",
+            "Build Workspace",
+            "file",
+            "Build workspace with justfile",
+            "",
+            guarded!(|s: &mut State, _: &mut Tx| crate::justfile::run(
+                s,
+                crate::justfile::Action::Build
+            )),
+        ),
+        command(
+            "workspace-export-just",
+            "File",
+            "Export with justfile",
+            "file",
+            "Export workspace with justfile",
+            "",
+            guarded!(|s: &mut State, _: &mut Tx| crate::justfile::run(
+                s,
+                crate::justfile::Action::Export
+            )),
+        ),
+        command(
+            "workspace-clean",
+            "File",
+            "Clean Workspace",
+            "file",
+            "Clean workspace with justfile",
+            "",
+            guarded!(|s: &mut State, _: &mut Tx| crate::justfile::run(
+                s,
+                crate::justfile::Action::Clean
+            )),
+        ),
+        command(
             "export-pdf",
             "File",
             "Export as PDF…",
