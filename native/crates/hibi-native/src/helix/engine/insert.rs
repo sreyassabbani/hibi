@@ -17,6 +17,7 @@ enum Kind {
 /// The document as insert mode found it.
 pub struct Entry {
     text: String,
+    selection: Selection,
     history: usize,
 }
 
@@ -36,6 +37,7 @@ impl Engine<'_> {
     fn entry(&mut self) -> Entry {
         self.edit.break_history_group();
         Entry {
+            selection: self.selection(),
             text: self.edit.text.clone(),
             history: self.edit.history_len().0,
         }
@@ -285,12 +287,11 @@ impl Engine<'_> {
         self.set(after);
     }
 
-    /// Makes everything since `entry` one undo step.
+    /// Makes everything since `entry` one undo step, which gives back the selection too.
     fn as_one_step(&mut self, entry: Entry) {
         let edit = &mut *self.edit;
         edit.break_history_group();
-        let steps = edit.history_len().0.saturating_sub(entry.history);
-        if edit.text == entry.text || steps == 1 {
+        if edit.text == entry.text {
             return;
         }
         let typed = edit.text.clone();
@@ -306,6 +307,7 @@ impl Engine<'_> {
             (0..undone).for_each(|_| edit.redo());
             return;
         }
+        entry.selection.write(edit);
         let change = change::difference(&entry.text, &typed);
         let after = Selection::single(Range::point(change.span.start + change.text.len()));
         change::apply(edit, &[change], &after);
