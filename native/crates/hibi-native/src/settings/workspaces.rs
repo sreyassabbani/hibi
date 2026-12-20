@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 
 use hibi_theme::{Colors, metrics, type_scale};
-use rune::{El, FileDialogOptions, TextStyle, Tx, col, icon, row, spacer, text};
-use rune_kit::{Button, Kit, ListRow, Select, SelectAppearance, SelectOption, Switch};
+use rune::{Current, El, FileDialogOptions, TextStyle, Tx, col, icon, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, ListRow, Select, SelectAppearance, SelectOption,
+    Switch,
+};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::justfile::{self, Action};
@@ -21,6 +24,7 @@ pub fn open(s: &mut State, path: PathBuf, tx: &mut Tx) {
     s.ui.section = super::Section::Workspace;
     s.ui.selected_workspace = Some(path);
     s.ui.search.clear();
+    tx.scroll_to("settings-content", 0.0, 0.0);
     tx.focus("ws-settings-back", false);
 }
 
@@ -256,6 +260,62 @@ fn recipe_row(
     )
 }
 
+pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: &Kit) -> El {
+    let section = ui::case(s.ui.prefs.lowercase_ui, super::Section::Workspace.label());
+    let parent = Button::new(section)
+        .variant(ButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            if let Some(path) = s.ui.selected_workspace.take()
+                && let Some(index) = known_workspaces(s)
+                    .iter()
+                    .position(|(root, _)| *root == path)
+            {
+                let key = format!("workspace-item-{index}");
+                tx.scroll_into_view_in("settings-content", &key);
+                tx.focus(key, false);
+            }
+        })
+        .build(k)
+        .key("ws-settings-back")
+        .pl(metrics::SPACE_1);
+
+    col()
+        .w_full()
+        .gap(metrics::SPACE_1)
+        .mb(metrics::SPACE_5)
+        .child(
+            row()
+                .key("workspace-settings-breadcrumbs")
+                .role("navigation")
+                .label("Breadcrumb")
+                .center_y()
+                .gap(metrics::SPACE_1)
+                .child(parent)
+                .child(
+                    icon(&icons::CHEVRON_RIGHT, 12.0)
+                        .color(color(theme.muted))
+                        .mirror_in_rtl()
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(folder_name(path))
+                        .current(Current::Page)
+                        .font(TextStyle::new(type_scale::HEADING, 600.0).family(SANS))
+                        .color(color(theme.ink))
+                        .min_w(0.0)
+                        .shrink()
+                        .truncate(),
+                ),
+        )
+        .child(
+            text(path.display().to_string())
+                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
+                .color(color(theme.muted))
+                .wrap(),
+        )
+}
+
 fn detail(
     s: &State,
     path: &std::path::Path,
@@ -265,41 +325,6 @@ fn detail(
 ) -> El {
     let lower = s.ui.prefs.lowercase_ui;
     let wp = s.ui.prefs.workspace_prefs(path);
-    let back = row()
-        .key("ws-settings-back")
-        .role("button")
-        .label("All workspace settings")
-        .focusable(true)
-        .gap(metrics::SPACE_1)
-        .center_y()
-        .h(28.0)
-        .px(metrics::SPACE_2)
-        .mb(metrics::SPACE_3)
-        .radius(metrics::RADIUS_CONTROL)
-        .hover(k.c.hover)
-        .press_fill(k.c.pressed)
-        .on_press(|s: &mut State, _: &mut Tx| s.ui.selected_workspace = None)
-        .child(icon(&icons::ARROW_LEFT, 14.0).color(color(theme.muted)))
-        .child(
-            text(ui::case(lower, "All workspace settings"))
-                .font(UI)
-                .color(color(theme.muted)),
-        )
-        .child(spacer());
-    let header = col()
-        .w_full()
-        .mb(metrics::SPACE_5)
-        .gap(2.0)
-        .child(
-            text(folder_name(path))
-                .font(TextStyle::new(type_scale::HEADING, 600.0).family(SANS))
-                .color(color(theme.ink)),
-        )
-        .child(
-            text(path.display().to_string())
-                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
-                .color(color(theme.muted)),
-        );
     let found_just = justfile::find(path);
     let toggle_path = path.to_path_buf();
     let just_switch = Switch::new(wp.justfile_enabled)
@@ -353,8 +378,6 @@ fn detail(
     let mut out = col()
         .key("workspace-detail")
         .w_full()
-        .child(back)
-        .child(header)
         .child(subheading(theme, &ui::case(lower, "Compilers")))
         .child(
             group(

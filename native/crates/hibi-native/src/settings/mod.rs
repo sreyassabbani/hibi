@@ -413,24 +413,31 @@ fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
 fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &scheme.colors;
     let lower = s.ui.prefs.lowercase_ui;
-    let page = col()
-        .key("settings-page")
-        .w_full()
-        .child(
-            text(ui::case(lower, s.ui.section.label()))
-                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
-                .color(color(theme.ink))
-                .mb(metrics::SPACE_4),
-        )
-        .children(s.ui.error.as_ref().map(|error| {
-            text(error.clone())
-                .key("settings-error")
-                .role("alert")
-                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
-                .color(color(theme.status_danger))
-                .wrap()
-                .mb(metrics::SPACE_4)
-        }));
+    let workspace =
+        s.ui.selected_workspace
+            .as_deref()
+            .filter(|_| s.ui.section == Section::Workspace);
+    let heading = match workspace {
+        Some(path) => workspaces::breadcrumbs(s, path, theme, k),
+        None => text(ui::case(lower, s.ui.section.label()))
+            .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
+            .color(color(theme.ink))
+            .mb(metrics::SPACE_4),
+    };
+    let page =
+        col()
+            .key("settings-page")
+            .w_full()
+            .child(heading)
+            .children(s.ui.error.as_ref().map(|error| {
+                text(error.clone())
+                    .key("settings-error")
+                    .role("alert")
+                    .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
+                    .color(color(theme.status_danger))
+                    .wrap()
+                    .mb(metrics::SPACE_4)
+            }));
     let page = match s.ui.section {
         Section::Workspace => page.child(workspaces::page(s, theme, k, overlays)),
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
