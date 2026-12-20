@@ -181,7 +181,7 @@ impl Site {
             let body = format!(
                 r#"<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' file:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>{}</title><link rel="stylesheet" href="{css}">
 {nav}<main><article>{}</article></main></html>"#,
                 escape(title),

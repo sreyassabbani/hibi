@@ -1,5 +1,6 @@
 // Bundle with esbuild --bundle --minify --legal-comments=inline.
 import { Marked, Renderer } from 'marked'
+import { mathTokens } from '../../../src/addons/math/syntax.ts'
 import { readFrontmatter } from '../../../src/shared/frontmatter.ts'
 import { BlockTokenizer } from '../../../src/shared/marked-blocks.ts'
 import {
@@ -7,7 +8,7 @@ import {
   wikiToken,
 } from '../../../src/shared/marked-obsidian.ts'
 
-const escape = (text) =>
+const escapeHtml = (text) =>
   text.replace(
     /[&<>"']/g,
     (c) =>
@@ -19,12 +20,12 @@ const escape = (text) =>
 globalThis.exportMarkdown = (source, resolve) => {
   const renderer = new Renderer()
   const anchor = (href, contents) =>
-    href ? `<a href="${escape(href)}">${contents}</a>` : contents
+    href ? `<a href="${escapeHtml(href)}">${contents}</a>` : contents
   const image = (href, label) => {
-    const alt = escape(label)
-    return href ? `<img src="${escape(href)}" alt="${alt}">` : alt
+    const alt = escapeHtml(label)
+    return href ? `<img src="${escapeHtml(href)}" alt="${alt}">` : alt
   }
-  renderer.html = ({ text }) => escape(text)
+  renderer.html = ({ text }) => escapeHtml(text)
   renderer.link = function ({ href, tokens }) {
     return anchor(resolve('link', href), this.parser.parseInline(tokens))
   }
@@ -33,6 +34,18 @@ globalThis.exportMarkdown = (source, resolve) => {
     renderer,
     tokenizer: new BlockTokenizer(),
     extensions: [
+      ...(mathTokens.extensions ?? []).map((extension) => {
+        const { name } = extension
+        if (name !== 'inlineMath' && name !== 'blockMath') return extension
+        return {
+          ...extension,
+          renderer: ({ latex, raw }) =>
+            resolve(name, latex) ||
+            (name === 'blockMath'
+              ? `<pre>${escapeHtml(raw)}</pre>`
+              : escapeHtml(raw)),
+        }
+      }),
       {
         name: 'obsidianWikiLink',
         level: 'inline',
@@ -41,7 +54,7 @@ globalThis.exportMarkdown = (source, resolve) => {
           return wikiToken(text, false, tokens)
         },
         renderer: ({ target, text }) =>
-          anchor(resolve('wiki', target), escape(text)),
+          anchor(resolve('wiki', target), escapeHtml(text)),
       },
       {
         name: 'obsidianEmbed',
@@ -58,7 +71,7 @@ globalThis.exportMarkdown = (source, resolve) => {
         level: 'inline',
         start: (text) => text.indexOf('=='),
         tokenizer: highlightToken,
-        renderer: ({ text }) => `<mark>${escape(text)}</mark>`,
+        renderer: ({ text }) => `<mark>${escapeHtml(text)}</mark>`,
       },
     ],
   })

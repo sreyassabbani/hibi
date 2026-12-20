@@ -23,8 +23,17 @@ pub enum Style {
     Display,
 }
 
-/// Typesets `latex` beside text of `size` points. An error says what KaTeX's grammar refused.
-pub fn formula(latex: &str, style: Style, size: f32, ink: Rgb) -> Result<Drawing, String> {
+/// A scalable formula with its dimensions in points.
+pub struct FormulaSvg {
+    pub svg: String,
+    pub width: f64,
+    pub height: f64,
+    pub ascent: f64,
+    pub descent: f64,
+}
+
+/// Typesets a formula without rasterizing it, for document export.
+pub fn formula_svg(latex: &str, style: Style, size: f32, ink: Rgb) -> Result<FormulaSvg, String> {
     if latex.len() > LIMIT {
         return Err("This expression is too long to typeset.".into());
     }
@@ -41,6 +50,10 @@ pub fn formula(latex: &str, style: Style, size: f32, ink: Rgb) -> Result<Drawing
         };
         let list = to_display_list(&layout(&nodes, &options));
         let em = f64::from(size) * KATEX_SIZE;
+        let width = list.width * em + 2.0 * PADDING;
+        let ascent = list.height * em + PADDING;
+        let descent = list.depth * em + PADDING;
+        let height = ascent + descent;
         let svg = render_to_svg_with_color_syntax(
             &list,
             &SvgOptions {
@@ -52,24 +65,38 @@ pub fn formula(latex: &str, style: Style, size: f32, ink: Rgb) -> Result<Drawing
             },
             SvgColorSyntax::Rgb,
         );
-        let tree = Tree::from_str(&svg, &Options::default()).map_err(|err| err.to_string())?;
+        Ok(FormulaSvg {
+            svg,
+            width,
+            height,
+            ascent,
+            descent,
+        })
+    })
+}
+
+/// Typesets `latex` beside text of `size` points. An error says what KaTeX's grammar refused.
+pub fn formula(latex: &str, style: Style, size: f32, ink: Rgb) -> Result<Drawing, String> {
+    let drawing = formula_svg(latex, style, size, ink)?;
+    guard(|| {
+        let tree =
+            Tree::from_str(&drawing.svg, &Options::default()).map_err(|err| err.to_string())?;
         let size = tree.size();
-        // The SVG gives its size in `pt`, which reads as 4/3 of the pixels it was drawn in.
-        let [width, height] = [list.width, list.height + list.depth]
-            .map(|side| ((side * em + 2.0 * PADDING) * SCALE).ceil().max(1.0) as u32);
+        // SVG dimensions are points. Map the viewbox over the actual Retina pixel bounds.
+        let [width, height] =
+            [drawing.width, drawing.height].map(|side| (side * SCALE).ceil().max(1.0) as u32);
         let mut pixels = Pixmap::new(width, height).ok_or("This formula is too large.")?;
         let fit = Transform::from_scale(
-            ((list.width * em + 2.0 * PADDING) * SCALE) as f32 / size.width(),
-            (((list.height + list.depth) * em + 2.0 * PADDING) * SCALE) as f32 / size.height(),
+            (drawing.width * SCALE) as f32 / size.width(),
+            (drawing.height * SCALE) as f32 / size.height(),
         );
         resvg::render(&tree, fit, &mut pixels.as_mut());
-        let points = |side: f64| side as f32;
         Ok(Drawing {
             rgba: straight(&pixels),
             pixels: [width, height],
             width: width as f32 / SCALE as f32,
-            ascent: points(list.height * em + PADDING),
-            descent: height as f32 / SCALE as f32 - points(list.height * em + PADDING),
+            ascent: drawing.ascent as f32,
+            descent: height as f32 / SCALE as f32 - drawing.ascent as f32,
         })
     })
 }

@@ -7,7 +7,7 @@ mod typst;
 
 pub use external::{MAX_PAGES, Project};
 pub use latex::latex_pdf;
-pub use math::{Style, formula};
+pub use math::{FormulaSvg, Style, formula, formula_svg};
 pub use typst::{typst, typst_pdf};
 
 /// An opaque sRGB color.

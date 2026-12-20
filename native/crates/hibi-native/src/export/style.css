@@ -16,3 +16,5 @@ td, th { border: 1px solid #dedbe9; padding: .3rem .55rem; text-align: left; }
 th { background: #f4f3f8; }
 @media (max-width: 640px) { body { display: block; } nav { width: 100%; min-height: 0; border-right: none; border-bottom: 1px solid #dddbe6; } }
 @media print { body { display: block; } main { padding: 0; max-width: none; } }
+
+.math-block { margin: 1em 0; text-align: center; }

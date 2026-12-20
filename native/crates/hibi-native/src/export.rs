@@ -278,6 +278,9 @@ struct Links {
 
 impl Links {
     fn resolve(&self, kind: &str, value: &str) -> Option<String> {
+        if matches!(kind, "inlineMath" | "blockMath") {
+            return export_math(kind == "blockMath", value);
+        }
         if kind == "image" {
             let path = links::local_path(&self.from, value)?;
             let mime = match extension(&path).as_str() {
@@ -316,6 +319,28 @@ impl Links {
             Some(format!("#page={}", nav.pages.get(target)?))
         }
     }
+}
+
+fn export_math(block: bool, latex: &str) -> Option<String> {
+    use hibi_typeset::{Style, formula_svg};
+    let style = if block { Style::Display } else { Style::Inline };
+    let svg = formula_svg(latex, style, 14.67, [38, 38, 48]).ok()?;
+    if svg.svg.len() > MAX_IMAGE || !svg.width.is_finite() || !svg.height.is_finite() {
+        return None;
+    }
+    let data = STANDARD.encode(svg.svg);
+    let alt = escape(latex);
+    let width = svg.width.ceil();
+    let height = svg.height.ceil();
+    let offset = svg.descent;
+    let image = format!(
+        r#"<img src="data:image/svg+xml;base64,{data}" width="{width}" height="{height}" alt="{alt}" style="vertical-align:-{offset:.2}px">"#
+    );
+    Some(if block {
+        format!("<div class=\"math-block\">{image}</div>")
+    } else {
+        image
+    })
 }
 
 fn escape(source: &str) -> String {
@@ -366,6 +391,25 @@ fn document(title: &str, body: &str, site: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn math_in_exports_uses_the_native_typesetter() {
+        let renderer = MarkdownHtml::new().unwrap();
+        let body = render(
+            &renderer,
+            "Inline $x^2$.\n\n$$\ny^2\n$$\n",
+            false,
+            Links {
+                root: None,
+                from: "Math.md".into(),
+                nav: None,
+            },
+        )
+        .unwrap();
+        assert!(body.contains("alt=\"x^2\""));
+        assert!(body.contains("<div class=\"math-block\">"));
+        assert!(body.matches("data:image/svg+xml;base64,").count() >= 2);
+    }
 
     #[test]
     fn workspace_export_uses_drafts_embeds_images_and_rewrites_links() {

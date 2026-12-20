@@ -166,6 +166,7 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   text notes with internal links and local raster images into one file.
   **Export workspace to static folder** writes individual HTML pages with
   relative links and a shared CSS file into a fresh directory.
+  Markdown exports render inline and display math as vector images.
   **File → History** opens saved snapshots and can move through the active
   Rune undo and redo stack. Restoring a saved snapshot is an undoable buffer
   edit. Saved files keep a bounded undo stack across restarts unless that is
