@@ -205,10 +205,9 @@ pub fn export(s: &mut State, tx: &mut Tx) {
         }
     };
     if options.single_file {
-        let name = dialog
-            .root
-            .file_name()
-            .map_or("Workspace".into(), |name| name.to_string_lossy().into_owned());
+        let name = dialog.root.file_name().map_or("Workspace".into(), |name| {
+            name.to_string_lossy().into_owned()
+        });
         let picker = FileDialogOptions {
             title: "Export as HTML".into(),
             file_name: Some(format!("{name}.html")),
@@ -292,7 +291,10 @@ fn choose_image(s: &mut State, tx: &mut Tx, key: &'static str) {
         title: "Choose site image".into(),
         ..Default::default()
     }
-    .filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"]);
+    .filter(
+        "Images",
+        &["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"],
+    );
     if s.export.dialog.is_none() {
         return;
     }
@@ -342,7 +344,21 @@ fn data_url(path: &Path) -> Option<String> {
         [0x89, b'P', b'N', b'G', ..] => "png",
         [0xff, 0xd8, 0xff, ..] => "jpeg",
         [b'G', b'I', b'F', b'8', ..] => "gif",
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => "webp",
         [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', ..] => "avif",
         _ => {
             let text = std::str::from_utf8(&bytes).ok()?;
@@ -350,7 +366,10 @@ fn data_url(path: &Path) -> Option<String> {
             (text.starts_with('<') && text.contains("<svg")).then_some("svg+xml")?
         }
     };
-    Some(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
+    Some(format!(
+        "data:image/{kind};base64,{}",
+        STANDARD.encode(bytes)
+    ))
 }
 
 struct View<'a> {
@@ -629,9 +648,11 @@ impl View<'_> {
             col()
                 .w_full()
                 .gap(metrics::SPACE_3)
-                .child(self.input("export-title", "Site title", "", &form.title, |f| {
-                    &mut f.title
-                }))
+                .child(
+                    self.input("export-title", "Site title", "", &form.title, |f| {
+                        &mut f.title
+                    }),
+                )
                 .child(self.input(
                     "export-description",
                     "Description",
@@ -863,17 +884,14 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         menus: Vec::new(),
     };
     let body = view.body();
-    let footer = row()
-        .w_full()
-        .justify_end()
-        .child(
-            Button::new(if form.busy { "Exporting…" } else { "Export" })
-                .variant(ButtonVariant::Submit)
-                .disabled(form.busy)
-                .on_press(export)
-                .build(k)
-                .key("export-run"),
-        );
+    let footer = row().w_full().justify_end().child(
+        Button::new(if form.busy { "Exporting…" } else { "Export" })
+            .variant(ButtonVariant::Submit)
+            .disabled(form.busy)
+            .on_press(export)
+            .build(k)
+            .key("export-run"),
+    );
     Dialog::new("export-options", "Export workspace")
         .open(true)
         .width(600.0)

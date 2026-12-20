@@ -270,9 +270,9 @@ pub fn data_image(value: &str) -> bool {
         return false;
     };
     let kind = kind.to_ascii_lowercase();
-    kind.strip_suffix(";base64").is_some_and(|kind| {
-        ["png", "jpeg", "gif", "webp", "avif", "svg+xml"].contains(&kind)
-    }) && !data.is_empty()
+    kind.strip_suffix(";base64")
+        .is_some_and(|kind| ["png", "jpeg", "gif", "webp", "avif", "svg+xml"].contains(&kind))
+        && !data.is_empty()
         && data
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
@@ -304,8 +304,7 @@ impl WebUrl {
             Some((host, port)) if !port.contains(']') => (host, Some(port)),
             _ => (authority, None),
         };
-        let bad =
-            |c: char| c <= ' ' || c == '\u{7f}' || "\"#%/<>?\\^`{|}".contains(c);
+        let bad = |c: char| c <= ' ' || c == '\u{7f}' || "\"#%/<>?\\^`{|}".contains(c);
         if host.is_empty() || host.contains(bad) {
             return Err(complete());
         }
@@ -409,9 +408,7 @@ impl Store {
         let apps = ["hibi", "hibi-dev"];
         let app = apps
             .iter()
-            .filter_map(|app| {
-                Some((fs::symlink_metadata(file(app)).ok()?.modified().ok()?, app))
-            })
+            .filter_map(|app| Some((fs::symlink_metadata(file(app)).ok()?.modified().ok()?, app)))
             .max()
             .map(|(_, app)| *app)
             .or_else(|| apps.into_iter().find(|app| support.join(app).is_dir()))
@@ -599,7 +596,10 @@ mod tests {
         assert!(options.single_file && options.auto_seo && options.indexing && options.graph);
         assert!(options.outline && options.pagination);
         assert!(!options.lock_theme && !options.password_protected && !options.wide);
-        assert_eq!((options.title.as_str(), options.language.as_str()), ("Notes", "en"));
+        assert_eq!(
+            (options.title.as_str(), options.language.as_str()),
+            ("Notes", "en")
+        );
         let checked = |edit: fn(&mut ExportOptions)| {
             let mut options = defaults();
             edit(&mut options);
@@ -615,7 +615,9 @@ mod tests {
             "https://example.com/docs/"
         );
         assert_eq!(
-            checked(|o| o.url = "http://example.com".into()).unwrap().url,
+            checked(|o| o.url = "http://example.com".into())
+                .unwrap()
+                .url,
             "http://example.com/"
         );
         for url in [
@@ -677,7 +679,10 @@ mod tests {
         let entry = &saved["entries"]["export-options"];
         assert_eq!(saved["kept"], true);
         assert_eq!(saved["entries"]["other"]["value"], 3);
-        assert_eq!((&entry["revision"], &entry["note"]), (&json!(5), &json!("x")));
+        assert_eq!(
+            (&entry["revision"], &entry["note"]),
+            (&json!(5), &json!("x"))
+        );
         assert_eq!(entry["value"]["title"], "Ours");
         assert_eq!(entry["value"]["future"]["deep"][1], 2);
         assert_eq!(entry["value"]["theme"]["extra"], 1);
@@ -723,7 +728,11 @@ mod tests {
         let store = Store::locate(support.path(), Path::new("/tmp/garden")).unwrap();
         assert!(store.file.starts_with(support.path().join("hibi-dev")));
         assert_eq!(store.graph_enabled(), None);
-        fs::write(support.path().join("hibi-dev/addons.json"), r#"{"graph":true}"#).unwrap();
+        fs::write(
+            support.path().join("hibi-dev/addons.json"),
+            r#"{"graph":true}"#,
+        )
+        .unwrap();
         assert_eq!(store.graph_enabled(), Some(true));
     }
 }

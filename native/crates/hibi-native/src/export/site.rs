@@ -257,7 +257,11 @@ fn check_paths(files: &[String], single_file: bool) -> Result<(), String> {
             continue;
         }
         let unusable = |part: &str| {
-            let device = part.split('.').next().unwrap_or_default().to_ascii_lowercase();
+            let device = part
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
             part.contains(['<', '>', '"', '|', '?', '*'])
                 || part.ends_with(['.', ' '])
                 || part.chars().any(|c| c < ' ')
@@ -305,13 +309,10 @@ fn tree(pages: &[Page], home: usize) -> Vec<Item> {
                 let overview = named("README.md").or_else(|| named("index.md"));
                 let inside = format!("{folder}/");
                 items.push(Item::Folder {
-                    label: overview.map_or_else(
-                        || parts[depth - 1].to_owned(),
-                        |i| pages[i].title.clone(),
-                    ),
-                    target: overview.or_else(|| {
-                        pages.iter().position(|page| page.path.starts_with(&inside))
-                    }),
+                    label: overview
+                        .map_or_else(|| parts[depth - 1].to_owned(), |i| pages[i].title.clone()),
+                    target: overview
+                        .or_else(|| pages.iter().position(|page| page.path.starts_with(&inside))),
                     path: folder.clone(),
                     children: Vec::new(),
                 });
@@ -326,9 +327,9 @@ fn tree(pages: &[Page], home: usize) -> Vec<Item> {
     }
     // The home page and folder overviews lead their level.
     fn arrange(items: &mut [Item], pages: &[Page], home: usize) {
-        items.sort_by_key(|item| {
-            !matches!(item, Item::Page(i) if *i == home || overview(&pages[*i].path))
-        });
+        items.sort_by_key(
+            |item| !matches!(item, Item::Page(i) if *i == home || overview(&pages[*i].path)),
+        );
         for item in items {
             if let Item::Folder { children, .. } = item {
                 arrange(children, pages, home);
@@ -410,9 +411,8 @@ pub(super) fn text_of(html: &str) -> String {
 
 /// The first paragraph that isn't inside a quote, list or table.
 fn first_paragraph(body: &str) -> Option<String> {
-    static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new("</?(blockquote|ul|ol|table|p)[ >]").expect("block pattern")
-    });
+    static BLOCK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("</?(blockquote|ul|ol|table|p)[ >]").expect("block pattern"));
     let mut depth = 0usize;
     for found in BLOCK.find_iter(body) {
         let tag = found.as_str();
@@ -519,10 +519,7 @@ fn anchored(body: &str, hashed: bool) -> (String, Vec<Heading>) {
     let mut headings = Vec::with_capacity(found.len());
     for ((start, end, depth, label), (anchor, legacy)) in found.iter().zip(anchors) {
         out.push_str(&body[copied..*start]);
-        out.push_str(&format!(
-            "<h{depth} {attribute}=\"{}\">",
-            escape(&anchor)
-        ));
+        out.push_str(&format!("<h{depth} {attribute}=\"{}\">", escape(&anchor)));
         if let Some(legacy) = legacy.filter(|legacy| *legacy != anchor) {
             out.push_str(&format!(
                 "<span {attribute}=\"{}\" aria-hidden=\"true\"></span>",
@@ -605,13 +602,18 @@ mod tests {
         let mut order = Vec::new();
         flatten(&tree, &mut order);
         assert_eq!(order, [3, 1, 0, 2]);
-        assert!(matches!(&tree[1], Item::Folder { label, target: Some(1), .. } if label == "README"));
+        assert!(
+            matches!(&tree[1], Item::Folder { label, target: Some(1), .. } if label == "README")
+        );
     }
 
     #[test]
     fn paths_a_static_folder_cannot_hold_are_refused() {
         let check = |files: &[&str], single| {
-            check_paths(&files.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>(), single)
+            check_paths(
+                &files.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>(),
+                single,
+            )
         };
         assert!(check(&["a:b.md"], true).is_err());
         assert!(check(&["what?.md"], true).is_ok());

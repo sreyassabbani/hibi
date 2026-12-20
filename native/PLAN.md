@@ -168,11 +168,16 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   discovery fails. Workspace HTML includes these documents when Pandoc is
   available. All seven readers were verified with Pandoc 3.15.
 - **Export and history.** **File → Export as PDF** exports the current
-  Markdown, text, Typst or LaTeX buffer. Workspace HTML packages Markdown and
-  text notes with internal links and local raster images into one file.
-  **Export workspace to static folder** writes individual HTML pages with
-  relative links and a shared CSS file into a fresh directory.
-  Markdown exports render inline and display math as vector images.
+  Markdown, text, Typst or LaTeX buffer. Website exports open an options dialog
+  matching Electron’s documentation add-on: single HTML file or static folder,
+  title, description, author, language, home page, theme and mode, wide layout,
+  outline, pagination, footer, custom CSS, logo/favicon/social image, canonical
+  URL with meta tags, `robots.txt` and `sitemap.xml`, navigation and search,
+  optional site graph, and PBKDF2-HMAC-SHA-256 / AES-256-GCM password
+  protection (never saving the password). Options are saved per workspace in
+  Electron’s shared addon storage format while preserving unknown keys. Large
+  static folders share one sidebar via `hibi-assets/nav.js`, and math renders
+  as vector images that invert on dark themes.
   **File → History** opens saved snapshots and can move through the active
   Rune undo and redo stack, with a preview of changes from the current text.
   Restoring a saved snapshot is an undoable buffer edit. Saved files keep a
@@ -338,8 +343,7 @@ offers these behaviors that the native port lacks:
   at a time.
 - Branched undo history and automatic points from unsaved edits.
 - Vim config imports, macros, and blockwise selections.
-- Export customization, including canonical URLs, site graph, and password
-  protection. Alternate markup exports use Pandoc’s Markdown conversion.
+- Alternate markup exports use Pandoc’s Markdown conversion.
 - Component-based formats such as MDX and MDsveX, and the Electron addon catalog.
 
 ## Architecture

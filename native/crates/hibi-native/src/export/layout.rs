@@ -81,7 +81,8 @@ impl Site {
         ];
         let csp = "default-src 'none'; img-src data: 'self' file:; font-src data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:; base-uri 'none'; form-action 'none'";
         let shell = |page: Option<&Page>, canonical: &str, prefix: &str, body: &str, data: &str| {
-            let mut styles = format!("<link rel=\"stylesheet\" href=\"{prefix}{assets}/site.css\">");
+            let mut styles =
+                format!("<link rel=\"stylesheet\" href=\"{prefix}{assets}/site.css\">");
             if !locked {
                 let _ = write!(
                     styles,
@@ -89,7 +90,9 @@ impl Site {
                 );
             }
             let scripts = format!("{data}<script src=\"{prefix}{assets}/site.js\" defer></script>");
-            self.document(page, canonical, locked, prefix, csp, &styles, body, &scripts)
+            self.document(
+                page, canonical, locked, prefix, csp, &styles, body, &scripts,
+            )
         };
         if locked {
             let record = super::protect::encrypt(&self.payload().to_string(), password)?;
@@ -177,13 +180,7 @@ impl Site {
             let prefix = "../".repeat(page.path.split('/').count());
             // The home page always lists everything, so it can be read without scripts.
             let body = self.body(&[index], &prefix, !shared || index == self.home);
-            let html = shell(
-                Some(page),
-                &canonical(index),
-                &prefix,
-                &body,
-                &data(index),
-            );
+            let html = shell(Some(page), &canonical(index), &prefix, &body, &data(index));
             bytes += html.len();
             if bytes > MAX_SITE {
                 return Err("Workspace export exceeds 64 MiB.".into());
@@ -425,7 +422,11 @@ impl Site {
         let mut head = format!("<title>{}</title>", escape(&title));
         let mut meta = |kind: &str, name: &str, value: &str| {
             if !value.is_empty() {
-                let _ = write!(head, "<meta {kind}=\"{name}\" content=\"{}\">", escape(value));
+                let _ = write!(
+                    head,
+                    "<meta {kind}=\"{name}\" content=\"{}\">",
+                    escape(value)
+                );
             }
         };
         meta("name", "description", &description);
@@ -450,10 +451,18 @@ impl Site {
         meta("name", "twitter:description", &description);
         meta("name", "twitter:image", &image);
         if !canonical.is_empty() {
-            let _ = write!(head, "<link rel=\"canonical\" href=\"{}\">", escape(&canonical));
+            let _ = write!(
+                head,
+                "<link rel=\"canonical\" href=\"{}\">",
+                escape(&canonical)
+            );
         }
         if !locked && !options.favicon.is_empty() {
-            let _ = write!(head, "<link rel=\"icon\" href=\"{}\">", escape(&options.favicon));
+            let _ = write!(
+                head,
+                "<link rel=\"icon\" href=\"{}\">",
+                escape(&options.favicon)
+            );
         }
         if !locked && options.auto_seo && !canonical.is_empty() {
             let _ = write!(
@@ -582,8 +591,13 @@ impl Site {
 
     /// The address of a page, and of a heading in it, from a file at `prefix`.
     fn href(&self, page: usize, anchor: &str, prefix: &str) -> String {
-        super::page_href(&self.pages[page].path, page == self.home, anchor, self.hashed)
-            .replace(ROOT, prefix)
+        super::page_href(
+            &self.pages[page].path,
+            page == self.home,
+            anchor,
+            self.hashed,
+        )
+        .replace(ROOT, prefix)
     }
 
     fn breadcrumbs(&self, page: usize, prefix: &str) -> String {
@@ -660,7 +674,11 @@ impl Site {
                 Item::Folder {
                     label, children, ..
                 } => {
-                    let _ = write!(out, "<li><details open><summary>{}</summary>", escape(label));
+                    let _ = write!(
+                        out,
+                        "<li><details open><summary>{}</summary>",
+                        escape(label)
+                    );
                     self.navigation(children, current, prefix, out);
                     out.push_str("</details></li>");
                 }
@@ -908,7 +926,8 @@ macro_rules! lucide {
 
 const PANEL_ICON: &str =
     lucide!("<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/>");
-const SEARCH_ICON: &str = lucide!("<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>");
+const SEARCH_ICON: &str =
+    lucide!("<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>");
 const FOLDER_ICON: &str = lucide!(
     "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>"
 );

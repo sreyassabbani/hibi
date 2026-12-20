@@ -1,8 +1,8 @@
 //! Export snapshots of the active buffer or workspace without saving the source notes.
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -35,9 +35,14 @@ const STYLE: &str = include_str!("export/style.css");
 
 enum Done {
     Written,
-    Pdf { path: PathBuf, html: String },
+    Pdf {
+        path: PathBuf,
+        html: String,
+    },
     /// A website from the export dialog, with what to say if its options weren't kept.
-    Site { unsaved: Option<String> },
+    Site {
+        unsaved: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -354,7 +359,12 @@ impl Links {
         };
         let to = *nav.pages.get(target)?;
         nav.links.borrow_mut().insert((from, to));
-        Some(page_href(&nav.names[to], to == nav.home, &anchor, nav.hashed))
+        Some(page_href(
+            &nav.names[to],
+            to == nav.home,
+            &anchor,
+            nav.hashed,
+        ))
     }
 }
 

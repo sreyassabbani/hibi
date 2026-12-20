@@ -55,7 +55,9 @@ fn workspace_export_uses_drafts_embeds_images_and_rewrites_links() {
         )]),
         pandoc: None,
     };
-    let site = workspace.build(options("Workspace & notes"), false).unwrap();
+    let site = workspace
+        .build(options("Workspace & notes"), false)
+        .unwrap();
     let result = site.single("").unwrap();
     assert!(result.contains("<h1 data-anchor=\"unsaved\">Unsaved</h1>"));
     assert!(result.contains("<a href=\"#page=notes%2FTwo.md\">Two</a>"));
@@ -103,7 +105,9 @@ fn static_site_uses_separate_pages_and_relative_links_without_overwriting() {
     let read = |path: &str| std::fs::read_to_string(export.join(path)).unwrap();
     let home = read("index.html");
     let other = read("notes/Other & café.md/index.html");
-    assert!(home.contains("<a href=\"./notes/Other%20%26%20caf%C3%A9.md/\">Other &amp; café.md</a>"));
+    assert!(
+        home.contains("<a href=\"./notes/Other%20%26%20caf%C3%A9.md/\">Other &amp; café.md</a>")
+    );
     assert!(other.contains("<a href=\"../../\">README</a>"));
     assert!(other.contains("<a href=\"../../\">top</a>"));
     assert!(other.contains("<a href=\"../../#home\">README#Home</a>"));
@@ -163,8 +167,14 @@ impl Garden {
             "---\ntitle: Zinnia register\ndescription: Marigold ledger\n---\n\n## Quillwort\n\nPeriwinkle paragraph with [[Sorrel]] and ![Bloom](bloom.png) and [bad](javascript:alert(1)).\n",
         );
         garden.file("Plants/bloom.png", "Snapdragon bytes");
-        garden.file("Sorrel.md", "# Tarragon\n\nChicory <img src=x onerror=alert(1)> text.\n");
-        garden.file("README.md", "# Foxglove\n\nHellebore intro.\n\n[[Sorrel]]\n");
+        garden.file(
+            "Sorrel.md",
+            "# Tarragon\n\nChicory <img src=x onerror=alert(1)> text.\n",
+        );
+        garden.file(
+            "README.md",
+            "# Foxglove\n\nHellebore intro.\n\n[[Sorrel]]\n",
+        );
         garden.file(".hidden.md", "# Nightshade\n");
         std::fs::create_dir(garden.path().join("support")).unwrap();
         std::fs::create_dir(garden.path().join("out")).unwrap();
@@ -270,7 +280,13 @@ fn form(rt: &Runtime<State>) -> &dialog::Form {
 /// Waits for the worker: PBKDF2 alone takes a while in a test build.
 fn finish(rt: &mut Runtime<State>) {
     for _ in 0..1200 {
-        if rt.state.export.dialog.as_ref().is_none_or(|form| !form.busy) {
+        if rt
+            .state
+            .export
+            .dialog
+            .as_ref()
+            .is_none_or(|form| !form.busy)
+        {
             settle(rt);
             return;
         }
@@ -336,13 +352,26 @@ fn the_dialog_writes_a_static_site_and_keeps_its_options_for_electron() {
     click(&mut rt, "export-section-search");
     fill(&mut rt, "export-url", "javascript:alert(1)");
     click(&mut rt, "export-run");
-    assert!(rt.file_dialog().is_none(), "a bad URL stops before the picker");
-    assert!(form(&rt).error.as_deref().unwrap().contains("HTTP or HTTPS"));
+    assert!(
+        rt.file_dialog().is_none(),
+        "a bad URL stops before the picker"
+    );
+    assert!(
+        form(&rt)
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("HTTP or HTTPS")
+    );
     assert!(rt.find("export-error").is_some());
     fill(&mut rt, "export-url", "https://example.com/docs");
     fill(&mut rt, "export-author", "A. Grower");
     click(&mut rt, "export-section-css");
-    fill(&mut rt, "export-css", ".site-footer { letter-spacing: 1px }");
+    fill(
+        &mut rt,
+        "export-css",
+        ".site-footer { letter-spacing: 1px }",
+    );
 
     // Cancelling the picker keeps the dialog and its choices.
     click(&mut rt, "export-run");
@@ -380,7 +409,10 @@ fn the_dialog_writes_a_static_site_and_keeps_its_options_for_electron() {
     );
     let home = read("index.html");
     let title = "Tarragon · Lupin &lt;Lab&gt; &amp; &quot;Co&quot;";
-    assert!(home.contains(&format!("<title>{title}</title>")), "Sorrel is home");
+    assert!(
+        home.contains(&format!("<title>{title}</title>")),
+        "Sorrel is home"
+    );
     assert!(home.contains("<link rel=\"canonical\" href=\"https://example.com/docs/\">"));
     assert!(home.contains("<meta property=\"og:url\" content=\"https://example.com/docs/\">"));
     assert!(home.contains("<meta name=\"author\" content=\"A. Grower\">"));
@@ -391,11 +423,16 @@ fn the_dialog_writes_a_static_site_and_keeps_its_options_for_electron() {
     // The note's HTML stays text.
     assert!(home.contains("&lt;img src=x onerror=alert(1)&gt;") && !home.contains("<img src=x"));
     let plants = read("Plants/README.md/index.html");
-    assert!(plants.contains("<title>Zinnia register · Lupin"), "the property titles it");
+    assert!(
+        plants.contains("<title>Zinnia register · Lupin"),
+        "the property titles it"
+    );
     assert!(plants.contains("<meta name=\"description\" content=\"Marigold ledger\">"));
-    assert!(plants.contains(
-        "<link rel=\"canonical\" href=\"https://example.com/docs/Plants/README.md/\">"
-    ));
+    assert!(
+        plants.contains(
+            "<link rel=\"canonical\" href=\"https://example.com/docs/Plants/README.md/\">"
+        )
+    );
     assert!(plants.contains("class=\"site-outline\""));
     assert!(!plants.contains("javascript:"));
     assert!(read("README.md/index.html").contains("Hellebore intro, unsaved."));
@@ -415,12 +452,16 @@ fn the_dialog_writes_a_static_site_and_keeps_its_options_for_electron() {
     assert!(data.contains("Periwinkle") && data.contains("quillwort"));
     // Hidden files stay out, as in Electron.
     assert!(files(&out).iter().all(|path| {
-        !std::fs::read_to_string(path).unwrap().contains("Nightshade")
+        !std::fs::read_to_string(path)
+            .unwrap()
+            .contains("Nightshade")
     }));
     // The note on disk was never saved by exporting.
-    assert!(!std::fs::read_to_string(garden.root().join("README.md"))
-        .unwrap()
-        .contains("unsaved"));
+    assert!(
+        !std::fs::read_to_string(garden.root().join("README.md"))
+            .unwrap()
+            .contains("unsaved")
+    );
 
     let value = garden.saved();
     assert_eq!(value["title"], "Lupin <Lab> & \"Co\"");
@@ -548,10 +589,11 @@ fn a_protected_export_shows_nothing_until_its_own_script_opens_it() {
     );
     secret(&mut rt, "export-password", PASSWORD);
     // The field hides what was typed.
-    assert!(rt
-        .elements()
-        .iter()
-        .all(|e| e.text.as_deref().is_none_or(|t| !t.contains(PASSWORD))));
+    assert!(
+        rt.elements()
+            .iter()
+            .all(|e| e.text.as_deref().is_none_or(|t| !t.contains(PASSWORD)))
+    );
     let single = garden.path().join("out/site.html");
     export_to(&mut rt, single.clone());
     assert_eq!(rt.state.error, None);
@@ -626,8 +668,16 @@ fn a_protected_export_shows_nothing_until_its_own_script_opens_it() {
         }
         assert!(html.contains(&STANDARD.encode("Snapdragon bytes")));
         assert!(html.contains("#page=Sorrel.md"));
-        assert!(!html.contains("site-theme"), "no picker on a protected site");
-        assert!(opened["css"].as_str().unwrap().contains("letter-spacing: 3px"));
+        assert!(
+            !html.contains("site-theme"),
+            "no picker on a protected site"
+        );
+        assert!(
+            opened["css"]
+                .as_str()
+                .unwrap()
+                .contains("letter-spacing: 3px")
+        );
     }
 }
 
@@ -666,8 +716,7 @@ fn the_graph_links_notes_and_the_picker_follows_lock_theme() {
 #[test]
 fn a_copy_the_other_app_wrote_badly_is_left_alone_and_the_export_still_happens() {
     let garden = Garden::new();
-    let store =
-        options::Store::locate(&garden.path().join("support"), &garden.root()).unwrap();
+    let store = options::Store::locate(&garden.path().join("support"), &garden.root()).unwrap();
     std::fs::create_dir_all(store.file.parent().unwrap()).unwrap();
     std::fs::write(&store.file, "{broken").unwrap();
     let mut rt = garden.open(1600.0);
@@ -676,12 +725,13 @@ fn a_copy_the_other_app_wrote_badly_is_left_alone_and_the_export_still_happens()
     assert!(rt.find("export-warning").is_some());
     export_to(&mut rt, garden.path().join("out/site.html"));
     assert!(garden.path().join("out/site.html").exists());
-    assert!(rt
-        .state
-        .error
-        .as_deref()
-        .unwrap()
-        .contains("Export options were not saved."));
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Export options were not saved.")
+    );
     assert_eq!(std::fs::read_to_string(&store.file).unwrap(), "{broken");
 
     // A home page that has gone is named, and refused.

@@ -46,7 +46,10 @@ pub fn decrypt(record: &Value, password: &str) -> Option<String> {
         u32::try_from(record["iterations"].as_u64()?).ok()?,
     );
     let plain = Aes256Gcm::new(&key.into())
-        .decrypt(Nonce::from_slice(&bytes("iv")?), bytes("ciphertext")?.as_slice())
+        .decrypt(
+            Nonce::from_slice(&bytes("iv")?),
+            bytes("ciphertext")?.as_slice(),
+        )
         .ok()?;
     String::from_utf8(plain).ok()
 }
