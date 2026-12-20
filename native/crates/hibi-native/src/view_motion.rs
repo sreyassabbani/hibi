@@ -86,14 +86,11 @@ impl ViewMotion {
     pub fn page(&self, side: Side, panes: El) -> El {
         let page = &self.pages[side as usize];
         let fade = |ms: f32| Curve::tween(ms / 1000.0, Easing::LINEAR);
-        panes
-            .drawn_rect_into(&page.rect)
-            .clip_x()
-            .live_opacity(
-                page.opacity
-                    .smooth_with(fade(HIDDEN_AT))
-                    .rest_with(fade(motion::FEEDBACK_MS - SHOWN_AT)),
-            )
+        panes.drawn_rect_into(&page.rect).clip_x().live_opacity(
+            page.opacity
+                .smooth_with(fade(HIDDEN_AT))
+                .rest_with(fade(motion::FEEDBACK_MS - SHOWN_AT)),
+        )
     }
 
     /// A pane's column.

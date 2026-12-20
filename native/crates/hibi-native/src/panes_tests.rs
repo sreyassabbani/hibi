@@ -307,7 +307,11 @@ fn a_tab_dragged_to_the_right_half_opens_beside_the_one_on_screen() {
     drag_tab(&mut rt, "t-note-1", right);
     assert!(rt.find("split-drop").is_some(), "the preview shows");
     assert!(rt.find("split-drop-label").is_some());
-    assert_eq!(rt.state.active, Some(Tab::Note(0)), "a drag selects nothing");
+    assert_eq!(
+        rt.state.active,
+        Some(Tab::Note(0)),
+        "a drag selects nothing"
+    );
 
     // It goes away over the left half, and comes back.
     let left = on_page(&rt, 0.25);
@@ -512,7 +516,10 @@ fn panes_slide_between_views_without_overshoot() {
         assert!(end.abs() < 1.0, "{button}: ends at {end}");
         let started = path[0] - page;
         if from == 0.0 {
-            assert!(path.iter().all(|x| (x - page).abs() < 1.0), "{button}: {path:?}");
+            assert!(
+                path.iter().all(|x| (x - page).abs() < 1.0),
+                "{button}: {path:?}"
+            );
             continue;
         }
         assert!(
@@ -521,7 +528,8 @@ fn panes_slide_between_views_without_overshoot() {
         );
         // Straight home, and there in about the pane's time.
         assert!(
-            path.windows(2).all(|w| (w[1] - page).abs() <= (w[0] - page).abs() + 0.01),
+            path.windows(2)
+                .all(|w| (w[1] - page).abs() <= (w[0] - page).abs() + 0.01),
             "{button}: {path:?}"
         );
         assert!((path[18] - page).abs() < 1.0, "{button}: {path:?}");
@@ -539,7 +547,10 @@ fn reduced_motion_changes_views_at_once() {
         rt.frame(DT);
     }
     let [page, ..] = rt.state.panes.drag.page.get();
-    for (button, pane) in [("beside-toggle", "document-source"), ("preview-toggle", "document")] {
+    for (button, pane) in [
+        ("beside-toggle", "document-source"),
+        ("preview-toggle", "document"),
+    ] {
         rt.click(button);
         let path = lefts(&mut rt, pane, 3);
         assert!(path.iter().all(|x| (x - page).abs() < 1.0), "{path:?}");
@@ -576,4 +587,74 @@ fn changing_the_view_keeps_the_reading_place() {
         rt.frame(DT);
     }
     assert!(offset(&rt, "document") > 1000.0);
+}
+
+/// The box of the element keyed `key`, or whose key path ends with it.
+fn boxes(rt: &mut Runtime<State>, key: &str) -> Vec<[f32; 4]> {
+    let path = format!("/{key}");
+    let found = rt.elements().into_iter();
+    found
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k == key || k.ends_with(&path))
+        })
+        .map(|e| e.rect)
+        .collect()
+}
+
+#[test]
+fn a_press_on_a_sides_heading_or_margin_gives_it_the_keyboard() {
+    let notes = [("a.md", "# A"), ("b.md", "# B")];
+    let mut rt = runtime(&notes, View::Normal);
+    rt.click("t-note-0");
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let headings = boxes(&mut rt, "split-heading");
+    let left = boxes(&mut rt, "document")[0];
+    let margin = (left[0] + 20.0, left[1] + left[3] - 30.0);
+    let heading = |i: usize| (headings[i][0] + headings[i][2] / 2.0, headings[i][1] + 16.0);
+    for (at, side, note) in [
+        (margin, Side::Left, 0),
+        (heading(1), Side::Right, 1),
+        (heading(1), Side::Right, 1),
+        (heading(0), Side::Left, 0),
+    ] {
+        rt.pointer_down(at.0, at.1);
+        rt.frame(DT);
+        rt.pointer_up(at.0, at.1);
+        for _ in 0..3 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.state.side(), side);
+        let before = rt.state.notes[note].edit.text.len();
+        rt.ime(Ime::Commit("!".into()));
+        rt.frame(DT);
+        assert_eq!(rt.state.notes[note].edit.text.len(), before + 1, "{at:?}");
+    }
+}
+
+#[test]
+fn a_narrow_window_shows_only_the_side_in_use() {
+    let notes = [("a.md", "# A"), ("b.md", "# B")];
+    let mut state = State::load(None).unwrap();
+    for (title, text) in notes {
+        state.add(title.into(), Origin::Draft, text.into());
+    }
+    let mut rt = app(state).headless_runtime((680.0, 600.0), Env::new(true, 2.0));
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    rt.update(|s: &mut State, tx| s.select_tab("note-0", tx));
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    assert!(rt.find("note-editor-right").is_some() && rt.find("note-editor").is_none());
+    assert!(rt.find("close-split").is_some());
+    rt.click("t-note-0");
+    rt.frame(DT);
+    assert!(rt.find("note-editor").is_some() && rt.find("note-editor-right").is_none());
 }

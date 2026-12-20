@@ -5,16 +5,16 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use hibi_theme::{Colors, metrics};
+use hibi_theme::{Colors, metrics, type_scale};
 use rune::{
     CaretStyle, Cx, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
-    TextHighlight, Tx, col, el, row, text, text_input,
+    TextHighlight, TextStyle, Tx, col, el, row, text, text_input,
 };
 use rune_kit::Kit;
 
 use crate::preview::{self, Preview};
 use crate::session::{State, Tab};
-use crate::{BODY, UI, color, commands, editor_find, other_file, shell, ui, workspace};
+use crate::{BODY, SANS, color, commands, editor_find, other_file, shell, ui, workspace};
 
 /// How a note shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -245,6 +245,14 @@ impl State {
             split.side = pane.side;
             self.active = Some(split.tabs[side]);
             self.side_changed(tx);
+        }
+    }
+
+    /// Gives the keyboard to the editor of the side in use, without scrolling to its caret.
+    fn focus_side(&mut self, tx: &mut Tx) {
+        if self.active_note().is_some() {
+            self.panes.keeps_place.set(true);
+            tx.focus(self.editor(), false);
         }
     }
 
@@ -501,10 +509,14 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     s.typeset.begin();
     let mut images = s.images.begin();
     let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);
-    let sides: &[Side] = if s.panes.split.is_some() {
-        &[Side::Left, Side::Right]
-    } else {
-        &[Side::Left]
+    let sides: &[Side] = match s.panes.split {
+        // A narrow window has room for one side, as in Electron.
+        Some(split) if cx.window_size().0 <= NARROW => match split.side {
+            Side::Left => &[Side::Left],
+            Side::Right => &[Side::Right],
+        },
+        Some(_) => &[Side::Left, Side::Right],
+        None => &[Side::Left],
     };
     for &side in sides {
         let page = match s.tab_of(side) {
@@ -519,7 +531,7 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
             .min_w(0.0)
             .h_full();
         if s.panes.split.is_some() {
-            if side == Side::Right {
+            if side == Side::Right && sides.len() > 1 {
                 shown = shown.child(el().w(1.0).h_full().fill(color(theme.border)));
             }
             column = column
@@ -527,6 +539,8 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
                     if inside(&point) && s.side() != side && !s.modal() {
                         let part = s.panes.parts[side as usize];
                         s.activate(Pane { side, part }, tx);
+                        // A press on text gives it the keyboard itself. This one missed.
+                        s.focus_side(tx);
                     }
                 })
                 .child(heading(s, side, theme, kit));
@@ -535,6 +549,9 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     }
     shown
 }
+
+/// The window width at which a split shows only the side in use (`max-width: 700px`).
+const NARROW: f32 = 700.0;
 
 fn inside(point: &PointerEvent) -> bool {
     (0.0..=point.w).contains(&point.x) && (0.0..=point.h).contains(&point.y)
@@ -552,6 +569,11 @@ fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
     };
     row()
         .key("split-heading")
+        .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
+            if inside(&point) && s.side() == side && !s.modal() {
+                s.focus_side(tx);
+            }
+        })
         .w_full()
         .min_h(32.0)
         .px(metrics::SPACE_3)
@@ -560,7 +582,7 @@ fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], color(theme.border))
         .child(
             text(if changed { format!("{name} •") } else { name })
-                .font(UI)
+                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
                 .color(color(ink))
                 .truncate()
                 .grow(1.0)
