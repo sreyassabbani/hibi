@@ -314,3 +314,66 @@ fn typing_cpu_sample() {
         timings[timings.len() * 95 / 100]
     );
 }
+
+#[test]
+#[ignore = "manual timing breakdown, run in release mode with --nocapture"]
+fn editing_cost_breakdown() {
+    let path = std::env::var_os("HIBI_NOTE");
+    let mut state = State::load(path.as_deref().map(Path::new)).unwrap();
+    state.samples();
+    let text = state.notes[0].edit.text.clone();
+    let time = |name: &str, run: &mut dyn FnMut()| {
+        let started = Instant::now();
+        for _ in 0..10 {
+            run();
+        }
+        println!("{name}: {:.2?}", started.elapsed() / 10);
+    };
+    let scheme = hibi_theme::colorscheme(DEFAULT_THEME).unwrap();
+    time("parse", &mut || drop(state.parser.parse(&text)));
+    let mut edited = text.clone();
+    let middle = (0..=text.len() / 2)
+        .rev()
+        .find(|&i| text.is_char_boundary(i));
+    time("parse after typing", &mut || {
+        edited.insert(middle.unwrap(), 'a');
+        drop(state.parser.edit(&edited));
+    });
+    time("preview", &mut || {
+        drop(Preview::document(&state, 0, &scheme.colors))
+    });
+    let mut counter = status::Counter::default();
+    time("count", &mut || {
+        counter = status::Counter::default();
+        counter.count(0, &text);
+    });
+    let mut rt = runtime(state);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let mut turn = 0;
+    time("rebuild without an edit", &mut || {
+        turn += 1;
+        rt.update(|s: &mut State, _| s.error = Some(turn.to_string()));
+        rt.frame(DT);
+    });
+    let mut variant = |name: &str, change: fn(&mut State)| {
+        rt.update(|s: &mut State, _| change(s));
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        time(name, &mut || {
+            turn += 1;
+            rt.update(|s: &mut State, _| s.error = Some(turn.to_string()));
+            rt.frame(DT);
+        });
+    };
+    variant("  source view", |s| s.source = true);
+    variant("  no spell check", |s| {
+        s.source = false;
+        s.ui.prefs.editor.spell_check = false;
+    });
+    variant("  plain text", |s| {
+        s.notes[0].nodes.clear();
+    });
+}

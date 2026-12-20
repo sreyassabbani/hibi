@@ -59,7 +59,7 @@ fn visible_text(source: &str, node: &Span, nodes: &[Span], label: &mut String) {
     let mut from = node.from;
     for (child, nested) in children(nodes) {
         label.push_str(&source[from..child.from]);
-        match child.kind.as_str() {
+        match child.kind {
             "HeaderMark" | "EmphasisMark" | "StrikethroughMark" | "CodeMark" | "QuoteMark"
             | "HTMLTag" | "Comment" => {}
             "Escape" => label.push_str(&source[child.from + 1..child.to]),
@@ -74,7 +74,7 @@ fn visible_text(source: &str, node: &Span, nodes: &[Span], label: &mut String) {
                 if let (Some((open, _)), Some((close, _))) = (marks.next(), marks.next()) {
                     // Render the first pair of brackets' contents, including nested formatting.
                     let content = Span {
-                        kind: String::new(),
+                        kind: "",
                         from: open.to,
                         to: close.from,
                     };
@@ -119,7 +119,7 @@ pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
         .iter()
         .enumerate()
         .filter(|(_, span)| span.from >= body)
-        .filter_map(|(index, span)| match span.kind.as_str() {
+        .filter_map(|(index, span)| match span.kind {
             "WikiLink" | "WikiEmbed" => {
                 let target = find(descendants(nodes, index), "WikiTarget")?;
                 Some(Reference::Wiki(source[target.from..target.to].to_owned()))

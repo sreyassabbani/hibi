@@ -65,7 +65,6 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .caret_color(color(theme.caret))
         .selection_color(color(theme.selection))
         .return_inserts_newline(true)
-        .text_highlights(editor_find::highlights(s, index, kit))
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
             s.notes[index].reparse(&s.parser);
@@ -75,7 +74,9 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .on_any_press(move |_: &mut State, button, point, tx: &mut Tx| {
             preview::press(index, button, point, tx);
         });
-    let editor = preview.decorate(editor, theme);
+    let editor = preview
+        .decorate(editor, theme)
+        .text_highlights(editor_find::highlights(s, index, kit));
 
     let document = col()
         .key("document")
@@ -277,6 +278,12 @@ fn app(state: State) -> App<State> {
             }),
             ("settings-workspace-dark", |s| {
                 settings_scene(s, Mode::Dark, settings::Section::Workspace)
+            }),
+            ("settings-about", |s| {
+                settings_scene(s, Mode::Light, settings::Section::About)
+            }),
+            ("settings-credits", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Credits)
             }),
             ("settings-search-light", |s| {
                 settings_scene(s, Mode::Light, settings::Section::Hotkeys);

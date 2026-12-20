@@ -70,7 +70,7 @@ impl Note {
 
     pub fn reparse(&mut self, parser: &Parser) {
         self.headings.take();
-        self.nodes = parser.parse(&self.edit.text).unwrap_or_else(|err| {
+        self.nodes = parser.edit(&self.edit.text).unwrap_or_else(|err| {
             eprintln!("Hibi preview: {err}");
             Vec::new()
         });

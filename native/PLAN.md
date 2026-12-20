@@ -46,8 +46,8 @@ reads both as Markdown source, because Rune presents a text field as text only.
 HTML,
 footnotes and frontmatter show as source. What a Rune text input can't express,
 and so differs from Electron:
-list and quote text can't hang in an indent, so bullets are inline and nesting
-follows the source's spaces; a code block's padding is drawn outside its text
+bullets are inline and nesting follows the source's spaces, though Rune's
+`line_layouts` could hang list and quote text in an indent; a code block's padding is drawn outside its text
 (the box hangs 16px past the column); heading line boxes use 1.75, not 1.3
 (gaps are trimmed so the text sits where Electron puts it); a quote draws one
 bar however deep it nests; code blocks don't scroll sideways.
@@ -81,12 +81,21 @@ oracle tests. The prototype still uses Rune's text model. The semantics crate
 ports outline label formatting and text counting over parsed input. Extracting
 headings and rendered text and connecting them to the editor are still pending.
 
-A release-mode timing sample on a 5,930-byte copied note ran 200 alternating
-inserts and backspaces. Headless input dispatch and CPU frame work took
-13.88 ms median and 14.90 ms at p95 in the first run. A second run during
-repository validation took 15.41 ms median and 73.00 ms at p95. These samples
-exclude operating-system event delivery, GPU presentation, and display latency. To reproduce, set `HIBI_NOTE`
-and run:
+Typing cost, measured on 2026-12-19 in release mode as headless input dispatch
+plus CPU frame work over 200 alternating inserts and backspaces:
+
+| Note | Before | After |
+| ---: | ---: | ---: |
+| 6 KB | 17.4 ms median, 19.5 ms p95 | 3.4 ms median, 3.7 ms p95 |
+| 64 KB | 320 ms median, 326 ms p95 | 39 ms median, 42 ms p95 |
+
+Lezer now reuses its last tree instead of parsing the whole note on every key,
+and block gaps go on the field before its spans, because Rune maps every span
+again for each widget added after them. Most of the rest in a long note is
+Rune's per-widget work: `rebuild without an edit` still takes 24 ms at 64 KB.
+The custom viewport in the architecture decisions below would remove it. These samples exclude
+operating-system event delivery, GPU presentation and display latency. To
+reproduce, set `HIBI_NOTE` and run this, or `editing_cost_breakdown` for the parts:
 
 ```nu
 devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release -p hibi-native typing_cpu_sample -- --ignored --nocapture

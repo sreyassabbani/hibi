@@ -123,7 +123,7 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn kind(&self, i: usize) -> &str {
-        &self.nodes[i].kind
+        self.nodes[i].kind
     }
 
     pub fn range(&self, i: usize) -> Range<usize> {
@@ -269,14 +269,10 @@ impl Preview {
         cx.out
     }
 
-    pub fn decorate(self, editor: El, theme: &Colors) -> El {
-        let mut editor = editor
-            .conceal(self.concealed)
-            .replace_ranges(self.replacements)
-            .spans(self.styles)
-            .span_styles(self.spacing)
-            .strikes(self.strikes)
-            .line_fills(self.fills);
+    /// Puts the preview on the editor.
+    pub fn decorate(self, mut editor: El, theme: &Colors) -> El {
+        // Widgets go on first. Each one makes Rune map every span and concealed range already on
+        // the field again, so hundreds of block gaps added last take 100 ms in a long note.
         for widget in self.widgets {
             editor = editor.line_widget_auto(widget.at, widget.child);
         }
@@ -284,6 +280,12 @@ impl Preview {
             editor = editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme));
         }
         editor
+            .conceal(self.concealed)
+            .replace_ranges(self.replacements)
+            .spans(self.styles)
+            .span_styles(self.spacing)
+            .strikes(self.strikes)
+            .line_fills(self.fills)
     }
 }
 
