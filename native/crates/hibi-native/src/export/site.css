@@ -69,6 +69,7 @@ svg { width: 16px; height: 16px; flex-shrink: 0; }
 .math-block { margin: 1em 0; text-align: center; }
 .site-footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .site-pagination + .site-footer { margin-top: 16px; padding-top: 0; border-top: 0; }
+.site-article img.math { filter: var(--math-filter, none); }
 .site-missing { padding: 48px; }
 
 .site-outline { position: sticky; top: 32px; max-height: calc(100dvh - 112px); overflow: auto; font-size: 12px; }

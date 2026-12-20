@@ -91,14 +91,23 @@
       if (hashed) location.hash = destination(path, anchor);
       else location.href = destination(path, anchor);
     };
+    // A large folder's pages share their sidebar, with addresses from the site's folder.
+    const list = $(".site-sidebar");
+    if (!list.firstChild && window.__HIBI_NAV__) {
+      list.innerHTML = window.__HIBI_NAV__;
+      for (const link of $$("a[href]", list)) {
+        link.setAttribute("href", new URL(link.getAttribute("href"), root).href);
+        if (link.dataset.nav === current) link.setAttribute("aria-current", "page");
+      }
+    }
     // A folder opened from disk has no server to turn a folder into its page.
     if (local && !hashed)
       for (const link of $$("a[href]")) {
-        const href = link.getAttribute("href");
-        if (/^[a-z][a-z0-9+.-]*:|^#/i.test(href)) continue;
-        const [path, hash] = href.split("#");
-        if (path.endsWith("/"))
-          link.setAttribute("href", `${path}index.html${hash === undefined ? "" : "#" + hash}`);
+        if (link.getAttribute("href").startsWith("#")) continue;
+        const url = new URL(link.getAttribute("href"), location.href);
+        if (url.protocol !== "file:" || !url.pathname.endsWith("/")) continue;
+        url.pathname += "index.html";
+        link.setAttribute("href", url.href);
       }
 
     function show() {

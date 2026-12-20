@@ -15,6 +15,8 @@ use super::*;
 const BASE_CSS: &str = include_str!("site.css");
 const SCRIPT: &str = include_str!("site.js");
 const ASSETS: &str = "hibi-assets";
+/// Past this much repeated sidebar, a folder's pages share one through `nav.js`.
+const SHARED_NAVIGATION: usize = 4 * 1024 * 1024;
 
 /// One file of a website, at a path below its folder.
 pub(super) type Output = (String, String);
@@ -43,7 +45,7 @@ impl Site {
             )
         } else {
             let pages: Vec<usize> = (0..self.pages.len()).collect();
-            (self.body(&pages, "./"), self.config(None, false))
+            (self.body(&pages, "./", true), self.config(None, false))
         };
         let hash = base64_sha256(SCRIPT);
         let scripts = format!(
@@ -129,11 +131,29 @@ impl Site {
                 site_json(&json!({ "search": search, "graph": self.graph() }))
             ),
         ));
+        // Addresses in a shared sidebar start at the site's folder.
+        let mut navigation = String::new();
+        self.navigation(&self.tree, usize::MAX, "./", &mut navigation);
+        let shared = navigation.len().saturating_mul(self.pages.len()) > SHARED_NAVIGATION;
+        if shared {
+            files.push((
+                format!("{assets}/nav.js"),
+                format!("window.__HIBI_NAV__={};", site_json(&navigation.into())),
+            ));
+        }
         let data = |page: usize| {
-            format!(
+            let mut data = format!(
                 "<script id=\"workspace-data\" type=\"application/json\">{}</script>",
                 site_json(&self.config(Some(page), true))
-            )
+            );
+            if shared && page != self.home {
+                let prefix = "../".repeat(self.pages[page].path.split('/').count());
+                let _ = write!(
+                    data,
+                    "<script src=\"{prefix}{assets}/nav.js\" defer></script>"
+                );
+            }
+            data
         };
         let base = &self.options.url;
         let canonical = |index: usize| match base.is_empty() {
@@ -141,7 +161,7 @@ impl Site {
             false if index == self.home => base.clone(),
             false => format!("{base}{}", page_route(&self.pages[index].path)),
         };
-        let home = self.body(&[self.home], "./");
+        let home = self.body(&[self.home], "./", true);
         files.push((
             "index.html".into(),
             shell(
@@ -155,7 +175,8 @@ impl Site {
         let mut bytes = 0;
         for (index, page) in self.pages.iter().enumerate() {
             let prefix = "../".repeat(page.path.split('/').count());
-            let body = self.body(&[index], &prefix);
+            // The home page always lists everything, so it can be read without scripts.
+            let body = self.body(&[index], &prefix, !shared || index == self.home);
             let html = shell(
                 Some(page),
                 &canonical(index),
@@ -345,7 +366,7 @@ impl Site {
             "language": self.options.language,
             "favicon": self.options.favicon,
             "css": self.custom_css(),
-            "html": self.body(&pages, "./"),
+            "html": self.body(&pages, "./", true),
             "config": self.config(None, false),
         })
     }
@@ -508,7 +529,7 @@ impl Site {
 
     /// The page: header, sidebar and the documents in `shown`, linked from a file whose way
     /// to the site's folder is `prefix`.
-    fn body(&self, shown: &[usize], prefix: &str) -> String {
+    fn body(&self, shown: &[usize], prefix: &str, listed: bool) -> String {
         let options = &self.options;
         let first = if shown.contains(&self.home) {
             self.home
@@ -545,7 +566,9 @@ impl Site {
             out.push_str(&button("site-theme", "Color scheme", PALETTE_ICON, ""));
         }
         out.push_str("</header><div class=\"site-layout\"><button type=\"button\" class=\"site-nav-scrim\" aria-label=\"Close navigation\" tabindex=\"-1\"></button><nav class=\"site-sidebar\" aria-label=\"Documentation navigation\">");
-        self.navigation(&self.tree, first, prefix, &mut out);
+        if listed {
+            self.navigation(&self.tree, first, prefix, &mut out);
+        }
         out.push_str("</nav><main class=\"site-content\" aria-label=\"Documentation\">");
         for &i in shown {
             self.page(i, i == first, prefix, &mut out);
@@ -809,7 +832,12 @@ fn variables(scheme: &Colorscheme) -> String {
         Appearance::Light => "light",
         Appearance::Dark => "dark",
     };
-    let mut out = format!("color-scheme:{mode}");
+    // Formulas are drawn once, in dark ink, as pictures.
+    let math = match scheme.appearance {
+        Appearance::Light => "none",
+        Appearance::Dark => "invert(1) hue-rotate(180deg)",
+    };
+    let mut out = format!("color-scheme:{mode};--math-filter:{math}");
     for (name, color) in [
         ("background", c.background),
         ("surface", c.surface),

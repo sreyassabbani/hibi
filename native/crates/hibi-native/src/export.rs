@@ -392,7 +392,7 @@ fn export_math(block: bool, latex: &str) -> Option<String> {
     let height = svg.height.ceil();
     let offset = svg.descent;
     let image = format!(
-        r#"<img src="data:image/svg+xml;base64,{data}" width="{width}" height="{height}" alt="{alt}" style="vertical-align:-{offset:.2}px">"#
+        r#"<img class="math" src="data:image/svg+xml;base64,{data}" width="{width}" height="{height}" alt="{alt}" style="vertical-align:-{offset:.2}px">"#
     );
     Some(if block {
         format!("<div class=\"math-block\">{image}</div>")

@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::io::Read;
 
 use hibi_theme::{Appearance, Mode, metrics, type_scale};
-use rune::{El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use rune::{El, TextEdit, TextStyle, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Kit, Select, SelectAppearance, SelectOption, SelectState,
     Switch, TextArea, TextInput,
@@ -138,7 +138,7 @@ pub fn scene(s: &mut State, protected: bool) {
     if protected {
         dialog.options.password_protected = true;
         dialog.password.replace_text("correct horse");
-        dialog.open = HashSet::from([Section::Password, Section::Search]);
+        dialog.open = HashSet::from([Section::Password]);
     }
 }
 
@@ -866,7 +866,6 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
     let footer = row()
         .w_full()
         .justify_end()
-        .child(el().grow(1.0))
         .child(
             Button::new(if form.busy { "Exporting…" } else { "Export" })
                 .variant(ButtonVariant::Submit)
@@ -883,7 +882,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         .body_scrollable(true)
         .click_outside(false)
         .close_disabled(form.busy)
-        .footer(col().w_full().px(metrics::SPACE_3).py(metrics::SPACE_3).child(footer))
+        .footer(footer)
         .on_close_tx(close)
         .child(body)
         .build(k, overlays);

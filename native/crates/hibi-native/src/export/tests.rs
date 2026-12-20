@@ -118,6 +118,37 @@ fn static_site_uses_separate_pages_and_relative_links_without_overwriting() {
     assert_ne!(export, render());
 }
 
+#[test]
+fn a_large_folder_keeps_one_copy_of_its_sidebar() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let files: Vec<String> = (0..300).map(|i| format!("Note number {i:03}.md")).collect();
+    for file in &files {
+        std::fs::write(root.join(file), "Text").unwrap();
+    }
+    let mut options = options("Many");
+    options.single_file = false;
+    let output = Workspace {
+        root,
+        title: "Many".into(),
+        files,
+        drafts: HashMap::new(),
+        pandoc: None,
+    }
+    .build(options, false)
+    .unwrap()
+    .folder("")
+    .unwrap();
+    let file = |name: &str| &output.iter().find(|(path, _)| path == name).unwrap().1;
+    assert!(file("hibi-assets/nav.js").contains("Note%20number%20299.md/"));
+    assert!(file("index.html").contains("data-nav=\"Note number 299.md\""));
+    let other = file("Note number 007.md/index.html");
+    assert!(!other.contains("data-nav="));
+    assert!(other.contains("<script src=\"../hibi-assets/nav.js\" defer></script>"));
+    assert!(other.contains("class=\"site-pagination\""));
+    assert!(other.len() < 8 * 1024, "{}", other.len());
+}
+
 /// A workspace in a temporary folder, with a folder standing in for Application Support.
 struct Garden {
     dir: tempfile::TempDir,
