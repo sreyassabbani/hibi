@@ -62,6 +62,15 @@ impl Engine {
         }
     }
 
+    /// The built-in syntax highlighter language for the document's source pane.
+    pub fn syntax_lang(self) -> Option<&'static str> {
+        match self {
+            Self::Typst => Some("typst"),
+            Self::Latex => Some("latex"),
+            Self::Pandoc => None,
+        }
+    }
+
     pub fn pref(self, prefs: &mut crate::prefs::Prefs) -> &mut Option<PathBuf> {
         match self {
             Self::Typst => &mut prefs.typst,

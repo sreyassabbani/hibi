@@ -1,10 +1,12 @@
 //! Code blocks: monospace lines on the code background, fences hidden, tokens colored.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use hibi_theme::{Colors, Rgba8};
-use rune::{LineFill, Span};
-use rune_kit::syntax::{Highlighter, Paint, Syntax};
+use rune::{ColorSpan, LineFill, Span};
+use rune_kit::Kit;
+use rune_kit::syntax::{Highlighter, Paint, Syntax, SyntaxTheme};
 
 use super::{Ctx, EM};
 use crate::color;
@@ -36,6 +38,31 @@ fn token(theme: &Colors, kind: Syntax) -> Option<Rgba8> {
         Syntax::Operator | Syntax::Punctuation => theme.syntax_operator,
         _ => return None,
     })
+}
+
+/// Cached syntax-highlighting spans for a standalone source file in `lang`.
+pub fn source_spans(lang: &str, src: &str, theme: &Colors, kit: &Kit) -> Option<Rc<[ColorSpan]>> {
+    let mut syntax = SyntaxTheme::from_kit(kit);
+    for kind in [
+        Syntax::Keyword,
+        Syntax::String,
+        Syntax::Regex,
+        Syntax::Number,
+        Syntax::Comment,
+        Syntax::Type,
+        Syntax::Function,
+        Syntax::Property,
+        Syntax::Variable,
+        Syntax::Attribute,
+        Syntax::Parameter,
+        Syntax::Operator,
+        Syntax::Punctuation,
+    ] {
+        if let Some(rgba) = token(theme, kind) {
+            syntax = syntax.with(kind, color(rgba));
+        }
+    }
+    Highlighter::builtin().shared_color_spans(Some(lang), src, &syntax, 0)
 }
 
 impl Ctx<'_> {

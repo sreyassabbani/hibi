@@ -6,7 +6,7 @@
 //! in `live-preview.ts`; `native/PLAN.md` lists what a text input cannot express.
 
 mod blocks;
-mod code;
+pub mod code;
 mod images;
 mod inline;
 #[cfg(test)]

@@ -496,3 +496,38 @@ fn clicking_a_revealed_wikilink_or_heading_keeps_the_caret_collapsed() {
         &source[a.min(f)..a.max(f)]
     );
 }
+
+#[test]
+fn typst_and_latex_source_panes_get_syntax_highlighting_spans() {
+    use crate::preview::{code, typeset::Engine};
+    let scheme = crate::prefs::Prefs::default().scheme(true);
+    let theme = &scheme.colors;
+    let kit = crate::ui::kit(scheme);
+
+    assert_eq!(
+        Engine::for_title("hw.typ").unwrap().syntax_lang(),
+        Some("typst")
+    );
+    assert_eq!(
+        Engine::for_title("paper.tex").unwrap().syntax_lang(),
+        Some("latex")
+    );
+    assert_eq!(Engine::for_title("notes.org").unwrap().syntax_lang(), None);
+
+    let typ_src = "// A comment\n#let greeting = \"hi\"\n= Heading\n";
+    let typ_spans = code::source_spans("typst", typ_src, theme, &kit).expect("typst spans");
+    assert!(!typ_spans.is_empty(), "expected Typst highlight spans");
+    let comment_color = crate::color(theme.syntax_comment);
+    assert!(
+        typ_spans.iter().any(|s| s.color == comment_color),
+        "expected Typst comment color in spans"
+    );
+
+    let tex_src = "% A comment\n\\documentclass{article}\n\\section{Intro}\n";
+    let tex_spans = code::source_spans("latex", tex_src, theme, &kit).expect("latex spans");
+    assert!(!tex_spans.is_empty(), "expected LaTeX highlight spans");
+    assert!(
+        tex_spans.iter().any(|s| s.color == comment_color),
+        "expected LaTeX comment color in spans"
+    );
+}

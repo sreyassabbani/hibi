@@ -772,8 +772,18 @@ fn editor(
                 s.notes[index].frozen_reveal = None;
             }
         });
-    let view = formatted.then(|| (pane.index(), s.viewports.pane(pane.index())));
-    let mut field = preview.decorate_in(field, theme, view);
+    let mut field = if formatted {
+        let view = Some((pane.index(), s.viewports.pane(pane.index())));
+        preview.decorate_in(field, theme, view)
+    } else if let Some(spans) = note
+        .engine()
+        .and_then(preview::typeset::Engine::syntax_lang)
+        .and_then(|lang| preview::code::source_spans(lang, &note.edit.text, theme, kit))
+    {
+        field.color_spans_shared(spans)
+    } else {
+        preview.decorate_in(field, theme, None)
+    };
     if formatted && preview::long(note.edit.text.len()) {
         // What shows decides how much of a long note is drawn in full.
         let column = s.panes.places[pane.index()].rect.clone();
