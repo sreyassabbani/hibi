@@ -46,6 +46,7 @@ mod undo_tree;
 mod view_motion;
 mod vim;
 mod workspace;
+mod workspace_prefs;
 
 use std::path::Path;
 use std::process::ExitCode;

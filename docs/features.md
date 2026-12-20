@@ -150,9 +150,13 @@ window commands.
 ## Workspace tools
 
 Open **Settings → Workspace settings** and choose a workspace, or right-click
-a workspace in the sidebar and choose **Workspace settings…**. Compiler
-overrides and Build, Export PDF, and Clean recipe selections are saved on this
-Mac. With `just` installed, run configured recipes from the workspace settings
+a workspace in the sidebar and choose **Workspace settings…**. Keybindings,
+Typst display math, and the justfile choices are saved in the folder, in
+`.hibi/workspace.json`, so they travel with it. Compiler overrides stay on this
+Mac: a folder never chooses which program runs. Settings saved by earlier
+versions move into the folder the first time they are read. The file is read
+when the workspace opens and when its settings page shows, not while it is
+open. With `just` installed, run configured recipes from the workspace settings
 or the command palette. Recipes read the files on disk. A recipe that takes
 an argument receives the active note’s folder relative to the workspace.
 

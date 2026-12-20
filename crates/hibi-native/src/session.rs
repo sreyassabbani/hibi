@@ -490,6 +490,7 @@ impl State {
     pub fn use_prefs(&mut self, prefs: Prefs) {
         self.set_views(prefs.editor.view);
         self.ui = Ui::new(prefs);
+        self.read_known_workspace_prefs();
     }
 
     /// Opens the note a `[[wikilink]]` in the active note names. The workspace comes first, by

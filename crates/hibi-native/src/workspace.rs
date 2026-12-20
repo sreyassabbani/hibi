@@ -58,6 +58,7 @@ impl State {
     pub fn use_recents(&mut self, recents: Recents) {
         self.recent = recents.list();
         self.recents = Some(recents);
+        self.read_known_workspace_prefs();
     }
 
     /// Reopens the newest remembered workspace that still exists.
@@ -93,6 +94,7 @@ impl State {
             }
             self.recent = recents.list();
         }
+        let unreadable = self.read_workspace_prefs(&root);
         self.workspace = Some(Workspace {
             tree: build_tree(&entries),
             entries,
@@ -106,7 +108,8 @@ impl State {
         self.search.workspace_changed();
         self.typeset.look_again();
         self.sidebar = true;
-        self.error = None;
+        self.keep_error = unreadable.is_some();
+        self.error = unreadable;
         self.select_active_in_tree();
         Ok(())
     }
