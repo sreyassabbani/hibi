@@ -170,10 +170,9 @@ pub fn track(editor: &'static str, pane: usize, field: [f32; 4], column: [f32; 4
     }
     let middle = x + w / 2.0;
     tx.text_offset_at(editor, middle, top, move |_: &mut State, first, tx| {
-        let Some(first) = first else {
-            tx.live_only();
-            return;
-        };
+        // Asking changes nothing. Without this, every keystroke draws the note a second time.
+        tx.live_only();
+        let Some(first) = first else { return };
         tx.text_offset_at(editor, middle, bottom, move |s: &mut State, last, tx| {
             let mut view = s.viewports.pane(pane).borrow_mut();
             let resized = (view.width - w).abs() > 0.5;

@@ -416,6 +416,9 @@ fn typing_cpu_sample() {
     note.edit.set_caret(middle);
     note.edit.focused = true;
 
+    if std::env::var_os("HIBI_BESIDE").is_some() {
+        state.set_views(View::Beside);
+    }
     let mut rt = runtime(state);
     rt.frame(0.0);
     let mut timings = Vec::new();

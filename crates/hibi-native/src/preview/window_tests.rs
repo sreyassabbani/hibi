@@ -282,3 +282,22 @@ fn long_note_click_toggles_checkbox() {
         "clicking checkbox in a long note should toggle it"
     );
 }
+
+/// Finding what shows asks Rune where text is after each layout. Asking must not draw again.
+#[test]
+fn a_keystroke_draws_a_long_note_once() {
+    let source = long_note();
+    let mut rt = runtime(&source);
+    focus_editor(&mut rt);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    for _ in 0..3 {
+        let before = rt.present_view_commits();
+        rt.ime(Ime::Commit("a".into()));
+        for _ in 0..4 {
+            rt.frame(DT);
+        }
+        assert_eq!(rt.present_view_commits() - before, 1);
+    }
+}

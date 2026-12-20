@@ -488,7 +488,7 @@ impl Preview {
     ) -> El {
         /// Limits on one spacer, which bound how far a line outside the window can be from its
         /// true place.
-        const ITEMS: usize = 48;
+        const ITEMS: usize = 96;
         const HEIGHT: f32 = 1600.0;
         enum Piece {
             Widget(Widget),
