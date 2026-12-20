@@ -9,6 +9,7 @@ mod export;
 mod files;
 mod formatting;
 mod frontmatter;
+mod frontmatter_panel;
 mod history;
 mod icons;
 mod links;
@@ -30,6 +31,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod vim;
 mod workspace;
 
 use std::path::Path;
@@ -114,6 +116,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         shell::confirm_quit(&kit, &mut overlays);
     } else if s.history.open() {
         history::overlay(s, &kit, &mut overlays);
+    } else if s.properties.is_some() {
+        frontmatter_panel::overlay(s, &kit, &mut overlays);
+    } else if s.vim.command_open() {
+        vim::overlay(s, &kit, &mut overlays);
     } else {
         slash::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);

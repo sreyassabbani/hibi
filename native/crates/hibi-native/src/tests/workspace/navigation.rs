@@ -335,3 +335,27 @@ fn tag_search_uses_markdown_syntax_and_tracks_unsaved_notes() {
             && rt.find("workspace-tag:ideas/native").is_none()
     });
 }
+
+#[test]
+fn tags_include_yaml_metadata_and_ignore_non_markdown_files() {
+    let dir = fixture();
+    dir.file(
+        "workspace/Alpha.md",
+        "---\r\ntags:\r\n  - Garden\r\n  - '#research/notes'\r\n---\r\n\r\nA note.\r\n",
+    );
+    dir.file("workspace/notes/deep/Gamma.txt", "#text-only");
+    let mut rt = open(&dir, false);
+    rt.click("view-search");
+    settle(&mut rt);
+    rt.click("view-tags");
+    settle(&mut rt);
+    wait_for(&mut rt, "frontmatter tags", |rt| {
+        rt.find("workspace-tag:garden").is_some()
+            && rt.find("workspace-tag:research/notes").is_some()
+    });
+    assert!(rt.find("workspace-tag:text-only").is_none());
+    rt.click("workspace-tag:research/notes");
+    wait_for(&mut rt, "frontmatter tag line", |rt| {
+        rt.find("workspace-hit:Alpha.md:4").is_some()
+    });
+}

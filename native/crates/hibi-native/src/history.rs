@@ -220,7 +220,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
     let Some(panel) = &s.history.panel else {
         return;
     };
-    let mut list = col().w(172.0).h(340.0).scroll(ScrollSpec::default());
+    let mut list = col().w(172.0).h(306.0).scroll(ScrollSpec::default());
     for (i, version) in panel.versions.iter().enumerate() {
         list = list.child(
             SidebarRow::new(age(version.time))
@@ -257,7 +257,8 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .h(340.0)
+                    .h(306.0)
+                    .clip_rounded(0.0)
                     .scroll(ScrollSpec::default())
                     .child(
                         text(preview.to_owned())
@@ -285,6 +286,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
     Dialog::new("note-history", "History")
         .open(true)
         .width(674.0)
+        .fit()
         .on_close_tx(close)
         .child(body)
         .build(k, overlays);

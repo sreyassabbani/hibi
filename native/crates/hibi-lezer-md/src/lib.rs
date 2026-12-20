@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 
 use rquickjs::{Context, Function, Result, Runtime};
 
+mod properties;
+
 pub struct MarkdownHtml(Context);
 
 impl MarkdownHtml {

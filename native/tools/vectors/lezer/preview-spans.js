@@ -1,5 +1,6 @@
 // From the repository root, regenerate with
 // node_modules/.bin/esbuild native/tools/vectors/lezer/preview-spans.js --bundle --minify --outfile=native/crates/hibi-lezer-md/src/preview.js
+import './properties.js'
 import { TreeFragment } from '@lezer/common'
 import { GFM, parser } from '@lezer/markdown'
 import { obsidianSyntax } from '../../../../src/addons/markdown/formatted-syntax'

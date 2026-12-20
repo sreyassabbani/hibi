@@ -81,6 +81,9 @@ pub struct Editor {
     pub markers: bool,
     pub formatting_toolbar: bool,
     pub slash_commands: bool,
+    pub vim: bool,
+    pub vim_insert: bool,
+    pub vim_status: bool,
     /// How notes open.
     pub view: View,
     /// The panes of Side-by-side view scroll together.
@@ -107,6 +110,9 @@ impl Default for Editor {
             markers: true,
             formatting_toolbar: true,
             slash_commands: true,
+            vim: false,
+            vim_insert: false,
+            vim_status: true,
             view: View::Normal,
             sync_scroll: true,
             smooth_cursor: false,
@@ -260,6 +266,9 @@ impl Prefs {
             markers: flag(EDITOR, "markdownMarkers", defaults.markers),
             formatting_toolbar: flag(EDITOR, "formattingToolbar", defaults.formatting_toolbar),
             slash_commands: flag(EDITOR, "slashCommands", defaults.slash_commands),
+            vim: flag(EDITOR, "vim", defaults.vim),
+            vim_insert: flag(EDITOR, "vimStartInInsert", defaults.vim_insert),
+            vim_status: flag(EDITOR, "vimStatus", defaults.vim_status),
             view: prefs
                 .root
                 .get(EDITOR)
@@ -370,6 +379,9 @@ impl Prefs {
             self.editor.formatting_toolbar.into(),
         );
         table.insert("slashCommands".into(), self.editor.slash_commands.into());
+        table.insert("vim".into(), self.editor.vim.into());
+        table.insert("vimStartInInsert".into(), self.editor.vim_insert.into());
+        table.insert("vimStatus".into(), self.editor.vim_status.into());
         table.remove("sourceView");
         table.insert("defaultView".into(), self.editor.view.id().into());
         table.insert(

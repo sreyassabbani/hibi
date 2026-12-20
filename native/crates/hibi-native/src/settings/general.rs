@@ -189,6 +189,16 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                 ),
             ],
         ))
+        .child(section(
+            theme,
+            "Vim",
+            "vim-settings",
+            vec![
+                toggle_row(s, theme, k, "vim-enabled", "Vim mode", "Use Vim keys in source view.", |p| &mut p.editor.vim),
+                toggle_row(s, theme, k, "vim-insert", "Start in Insert mode", "Start new source buffers ready to type.", |p| &mut p.editor.vim_insert),
+                toggle_row(s, theme, k, "vim-status", "Show Vim mode", "Show the mode and pending command in the status bar.", |p| &mut p.editor.vim_status),
+            ],
+        ))
 }
 
 fn padding(points: u64, theme: &Colors, k: &Kit) -> El {

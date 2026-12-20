@@ -70,11 +70,11 @@ its PDF pages with Core Graphics. Both compilers run on a worker and use
 staged copies of project files, so the preview includes unsaved text and
 build output stays out of the original project. **Settings → Dependencies**
 shows the compiler paths and lets you choose them.
-In formatted Markdown, **Properties** reveals the note's YAML frontmatter for
-editing. **Add frontmatter** and `/frontmatter` insert a mapping as one undo
-step. The typed property fields from Electron are still pending. Shift-click
-an inline hashtag or choose **View → Tags** to browse the workspace's tags and
-find notes with an exact tag, including unsaved edits. HTML and
+In formatted Markdown, **Properties** edits text, number and Boolean values,
+adds those properties or empty lists and objects, and offers a YAML editor for
+nested data. **Add frontmatter** and `/frontmatter` insert a mapping as one undo
+step. Shift-click an inline hashtag or choose **View → Tags** to browse tags
+from Markdown and YAML metadata, including unsaved edits. HTML and
 footnotes show as source. What a Rune text input can't express,
 and so differs from Electron:
 list text hangs in its indent but quote text can't; a code block's padding is drawn outside its text
@@ -166,8 +166,12 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   text notes with internal links and local raster images into one file.
   **File → History** opens saved snapshots from local app storage. Restoring a
   snapshot is an undoable buffer edit. The Electron history versions can
-  include unsaved edits and branches from its undo tree. Vim and typed
-  frontmatter fields are still open.
+  include unsaved edits and branches from its undo tree.
+- **Vim.** **Settings → Editor → Vim** enables normal, insert, character
+  visual and line visual modes in source panes. Common motions, edit
+  operators, the unnamed register and basic file commands use the same
+  buffer as formatted view. The Electron integration also supports Vim
+  configuration imports, blockwise selections, macros and Ex substitutions.
 
 ## Decisions (2026-12-19)
 

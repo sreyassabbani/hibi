@@ -334,6 +334,14 @@ fn find(
         if cancelled.load(Relaxed) {
             break;
         }
+        if matches!(query, Query::Tag(_))
+            && !Path::new(&path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+        {
+            continue;
+        }
         let limit = MAX_HITS - results.count;
         let matches = checked_file(root, &path).and_then(|full| {
             let draft = drafts.remove(&full);
@@ -395,20 +403,43 @@ fn tag_lines(
     inventory: &mut BTreeMap<String, usize>,
 ) -> io::Result<(Vec<Hit>, bool)> {
     let mut hits = Vec::new();
-    if !text.contains('#') {
+    if !text.contains('#') && !text.starts_with("---") && !text.starts_with("\u{feff}---") {
         return Ok((hits, false));
     }
+    let nodes = parser.parse(text).map_err(io::Error::other)?;
+    let end = crate::frontmatter::end(&nodes);
+    let mut tags = Vec::new();
+    if let Some(yaml) = crate::frontmatter_panel::yaml_range(text, end) {
+        let raw = &text[yaml.clone()];
+        let mut starts = vec![0];
+        starts.extend(raw.match_indices('\n').map(|(at, _)| at + 1));
+        for (tag, row) in parser.property_tags(raw).map_err(io::Error::other)? {
+            if let Some(&start) = starts.get(row) {
+                let end = starts.get(row + 1).map_or(raw.len(), |&next| next - 1);
+                let line = raw[start..end].trim_end_matches('\r');
+                let mark = line
+                    .find(&tag)
+                    .map_or(0..line.len(), |at| at..at + tag.len());
+                tags.push((
+                    tag_key(&tag),
+                    (yaml.start + start + mark.start)..(yaml.start + start + mark.end),
+                ));
+            }
+        }
+    }
+    tags.extend(
+        nodes
+            .into_iter()
+            .filter(|node| node.kind == "Hashtag")
+            .map(|node| (tag_key(&text[node.from..node.to]), node.from..node.to)),
+    );
+    tags.sort_by_key(|(_, range)| range.start);
+
     let mut starts = text.match_indices('\n').map(|(at, _)| at + 1).peekable();
     let (mut line, mut start) = (1, 0);
     let mut seen = HashSet::new();
     let mut more = false;
-    for node in parser
-        .parse(text)
-        .map_err(io::Error::other)?
-        .into_iter()
-        .filter(|node| node.kind == "Hashtag")
-    {
-        let key = tag_key(&text[node.from..node.to]);
+    for (key, range) in tags {
         if seen.insert(key.clone()) {
             if let Some(count) = inventory.get_mut(&key) {
                 *count += 1;
@@ -421,7 +452,7 @@ fn tag_lines(
         if key != tag {
             continue;
         }
-        while starts.peek().is_some_and(|&next| next <= node.from) {
+        while starts.peek().is_some_and(|&next| next <= range.start) {
             start = starts.next().unwrap();
             line += 1;
         }
@@ -434,7 +465,7 @@ fn tag_lines(
         }
         let end = starts.peek().map_or(text.len(), |&next| next - 1);
         let raw = text[start..end].trim_end_matches('\r');
-        hits.push(snippet(raw, node.from - start..node.to - start, line));
+        hits.push(snippet(raw, range.start - start..range.end - start, line));
     }
     Ok((hits, more))
 }

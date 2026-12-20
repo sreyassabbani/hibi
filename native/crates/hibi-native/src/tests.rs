@@ -695,6 +695,9 @@ fn frontmatter_inserts_above_existing_text_and_keeps_yaml_editable() {
     assert!(rt.find("frontmatter-properties").is_some());
     rt.click("frontmatter-properties");
     settle(&mut rt);
+    assert!(rt.find("property-0").is_some());
+    rt.click("properties-source");
+    settle(&mut rt);
     assert!(rt.find("frontmatter-properties").is_none());
     assert_eq!(rt.state.notes[0].edit.focus, 4);
     assert_eq!(rt.state.notes[0].edit.text, source);
@@ -705,4 +708,75 @@ fn frontmatter_inserts_above_existing_text_and_keeps_yaml_editable() {
         rt.state.notes[0].edit.text,
         "Body with an emoji 🌿\n\n/frontmatter"
     );
+}
+
+#[test]
+fn vim_changes_words_and_uses_the_shared_undo_stack_only_in_source() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("hello world".into()));
+    rt.update(|s: &mut State, tx| {
+        s.ui.prefs.editor.vim = true;
+        s.show_view(crate::panes::View::Source, tx);
+        s.notes[0].edit.set_caret(0);
+        s.focus_active(tx);
+    });
+    settle(&mut rt);
+    let press = |rt: &mut Runtime<State>, c: &str| {
+        rt.key(KeyEvent::from(Key::Text(c.into())));
+        settle(rt);
+    };
+    assert!(rt.find("vim-mode").is_some());
+    for c in ["g", "g", "0", "c", "i", "w"] {
+        press(&mut rt, c);
+    }
+    rt.ime(Ime::Commit("goodbye".into()));
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "goodbye world");
+    press(&mut rt, "u");
+    assert_eq!(rt.state.notes[0].edit.text, " world");
+    press(&mut rt, "u");
+    assert_eq!(rt.state.notes[0].edit.text, "hello world");
+    press(&mut rt, ":");
+    assert!(rt.find("vim-command").is_some());
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert!(!rt.state.modal());
+    rt.update(|s: &mut State, tx| {
+        s.show_view(crate::panes::View::Normal, tx);
+        s.focus_active(tx);
+    });
+    settle(&mut rt);
+    assert!(rt.find("vim-mode").is_none());
+    press(&mut rt, "i");
+    assert_eq!(rt.state.notes[0].edit.text.matches('i').count(), 1);
+}
+
+#[test]
+fn typed_properties_preserve_yaml_comments_and_the_document_body() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    let source = "---\r\ncount: 3 # keep\r\ntags: [garden]\r\n---\r\n\r\nContent 🌿";
+    rt.ime(Ime::Commit(source.into()));
+    settle(&mut rt);
+    let source = rt.state.notes[0].edit.text.clone();
+    rt.click("frontmatter-properties");
+    settle(&mut rt);
+    assert!(rt.find("property-0").is_some());
+    rt.click("property-0");
+    settle(&mut rt);
+    rt.click("properties-value");
+    command(&mut rt, 'a');
+    rt.ime(Ime::Commit("7".into()));
+    settle(&mut rt);
+    rt.click("properties-apply");
+    settle(&mut rt);
+    assert!(rt.state.properties.is_none());
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        source.replace("count: 3", "count: 7")
+    );
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, source);
 }

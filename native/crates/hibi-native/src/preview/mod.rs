@@ -352,7 +352,6 @@ impl Ctx<'_> {
 
         let range = self.range(node);
         let note = &s.notes[index];
-        let at = crate::frontmatter::yaml_start(&note.edit.text);
         if caret && note.edit.focused && note.edit.anchor.min(note.edit.focus) <= range.end {
             return;
         }
@@ -368,7 +367,9 @@ impl Ctx<'_> {
             .px(metrics::SPACE_2)
             .radius(metrics::RADIUS_CONTROL)
             .hover(color(self.theme.hover))
-            .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                crate::frontmatter_panel::open(s, index, tx)
+            })
             .child(
                 icon(&icons::SLIDERS, metrics::ICON_SIZE)
                     .color(color(self.theme.muted))

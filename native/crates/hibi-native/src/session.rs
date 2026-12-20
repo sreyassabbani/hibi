@@ -39,6 +39,7 @@ pub struct Note {
     /// The text last read from or written to the file (or the initial text of a draft).
     pub original: String,
     pub edit: TextEdit,
+    pub vim: crate::vim::Buffer,
     pub nodes: Vec<Node>,
     block_tree: OnceCell<crate::blocks::BlockTree>,
     /// Read from `nodes` when the outline first needs them.
@@ -58,6 +59,7 @@ impl Note {
             origin,
             original: source,
             edit,
+            vim: Default::default(),
             nodes: Vec::new(),
             block_tree: OnceCell::new(),
             headings: OnceCell::new(),
@@ -184,6 +186,8 @@ pub struct State {
     pub search: Search,
     pub export: crate::export::Export,
     pub history: crate::history::History,
+    pub properties: Option<crate::frontmatter_panel::Panel>,
+    pub vim: crate::vim::Vim,
     pub backlinks: Backlinks,
     pub menus: Menus,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
@@ -222,6 +226,8 @@ impl State {
             search: Search::default(),
             export: Default::default(),
             history: Default::default(),
+            properties: None,
+            vim: Default::default(),
             backlinks: Backlinks::default(),
             menus: Menus::default(),
             trash: hibi_workspace::ops::trash,
@@ -241,7 +247,12 @@ impl State {
 
     /// Whether a dialog or the palette owns the keyboard and pointer.
     pub fn modal(&self) -> bool {
-        self.confirm_quit || self.palette.is_open() || self.menus.is_open() || self.history.open()
+        self.confirm_quit
+            || self.palette.is_open()
+            || self.menus.is_open()
+            || self.history.open()
+            || self.properties.is_some()
+            || self.vim.command_open()
     }
 
     pub fn toggle_zen(&mut self, tx: &mut Tx) {
