@@ -174,9 +174,10 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   abandoned undo branches and named points from unsaved editing.
 - **Vim.** **Settings → Editor → Vim** enables normal, insert, character
   visual and line visual modes in source panes. Common motions, edit
-  operators, the unnamed register and basic file commands use the same
-  buffer as formatted view. The Electron integration also supports Vim
-  configuration imports, blockwise selections, macros and Ex substitutions.
+  operators, the unnamed register, basic file commands and ranged Ex
+  substitutions use the same buffer as formatted view. The Electron
+  integration also supports Vim configuration imports, blockwise selections,
+  and macros.
 
 ## Decisions (2026-12-19)
 

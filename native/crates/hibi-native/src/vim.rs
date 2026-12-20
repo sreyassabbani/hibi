@@ -1,4 +1,6 @@
 //! Source-view Vim commands over the same text buffer and undo stack used by Hibi.
+mod substitute;
+
 use std::ops::Range;
 use std::path::{Component, Path};
 
@@ -473,7 +475,11 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             '/' | '?' => editor_find::open(s, tx),
             ':' => {
-                s.vim.command = Some(TextEdit::default());
+                let mut input = TextEdit::default();
+                if matches!(mode, Mode::Visual { .. }) {
+                    input.insert("'<,'>");
+                }
+                s.vim.command = Some(input);
                 tx.focus_when_shown("vim-command", false);
             }
             _ => {}
@@ -541,6 +547,22 @@ fn submit(s: &mut State, tx: &mut Tx) {
             }
         }
         "" => {}
+        ex if substitute::recognizes(ex) => {
+            if let Some(i) = s.active_note().filter(|&i| s.in_source(i)) {
+                let note = &mut s.notes[i];
+                let visual = matches!(note.vim.mode(false), Mode::Visual { .. });
+                let revision = note.edit.content_revision();
+                match substitute::apply(&mut note.edit, ex, visual) {
+                    Ok(()) => {
+                        note.vim.mode = Some(Mode::Normal);
+                        if note.edit.content_revision() != revision {
+                            s.edited(i, tx);
+                        }
+                    }
+                    Err(err) => s.error = Some(err),
+                }
+            }
+        }
         _ => s.error = Some(format!("Unknown Vim command: {command}")),
     }
 }

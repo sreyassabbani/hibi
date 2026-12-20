@@ -6,12 +6,12 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hibi_theme::metrics;
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
+use hibi_theme::{Colors, metrics};
+use rune::{El, ScrollSpec, Span, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, shell::SidebarRow};
 use sha2::{Digest, Sha256};
 
-use crate::{State, UI, editing, session::Origin};
+use crate::{State, UI, color, editing, session::Origin};
 
 const LIMIT: usize = 100;
 const MAX_TOTAL: u64 = 64 * 1024 * 1024;
@@ -327,6 +327,55 @@ fn age(time: u128) -> String {
     }
 }
 
+/// Shows the changed text with surrounding line context. Keep the
+/// preview bounded even when undo replaces an entire document.
+fn changes(current: &str, target: &str, theme: &Colors) -> El {
+    if current == target {
+        return text("The text is the same as now.").font(UI).wrap();
+    }
+    let start: usize = current
+        .chars()
+        .zip(target.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum();
+    let suffix: usize = current[start..]
+        .chars()
+        .rev()
+        .zip(target[start..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum();
+    let old_end = current.len() - suffix;
+    let new_end = target.len() - suffix;
+    let before = &current[..start];
+    let after = &current[old_end..];
+    let before_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let after_end = after.find('\n').unwrap_or(after.len());
+    let before = &before[before_start..];
+    let after = &after[..after_end];
+    let removed = &current[start..old_end];
+    let added = &target[start..new_end];
+    const MAX_PREVIEW: usize = 16 * 1024;
+    if before.len() + after.len() + removed.len() + added.len() > MAX_PREVIEW {
+        return text("This change is too large to preview. You can still restore it.")
+            .font(UI)
+            .wrap();
+    }
+    let summary = format!("{before}{removed}{added}{after}");
+    let old_start = before.len();
+    let new_start = old_start + removed.len();
+    let deleted = color(theme.status_danger);
+    let inserted = color(theme.status_success);
+    let mut addition = Span::new(new_start, new_start + added.len()).color(inserted);
+    addition.underline = Some(inserted);
+    text(summary)
+        .font(UI)
+        .wrap()
+        .spans([Span::new(old_start, new_start).color(deleted), addition])
+        .strike(old_start, new_start, Some(deleted))
+}
+
 pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
     let Some(panel) = &s.history.panel else {
         return;
@@ -336,6 +385,8 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         .h(280.0)
         .clip_rounded(0.0)
         .scroll(ScrollSpec::default());
+    let current = &s.notes[panel.note].edit.text;
+    let theme = &s.ui.scheme(true).colors;
     let (preview, action) = if let Some(steps) = &panel.steps {
         for step in -(steps.undo as isize)..=steps.redo as isize {
             let name = if step == 0 {
@@ -354,8 +405,8 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         let preview = steps
             .chosen
             .as_ref()
-            .map(|(_, text)| text.as_str())
-            .unwrap_or("Choose a step to preview it.");
+            .map(|(_, source)| changes(current, source, theme))
+            .unwrap_or_else(|| text("Choose a step to preview it.").font(UI).wrap());
         let action = Button::new("Go to step")
             .variant(ButtonVariant::Submit)
             .disabled(!steps.chosen.as_ref().is_some_and(|(step, _)| *step != 0))
@@ -381,12 +432,21 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         let preview = panel
             .chosen
             .as_ref()
-            .map(|(_, source)| source.as_str())
-            .or(panel.error.as_deref())
-            .unwrap_or(if panel.versions.is_empty() {
-                "No saved versions yet."
-            } else {
-                "Choose a saved version to preview it."
+            .map(|(_, source)| changes(current, source, theme))
+            .unwrap_or_else(|| {
+                text(
+                    panel
+                        .error
+                        .as_deref()
+                        .unwrap_or(if panel.versions.is_empty() {
+                            "No saved versions yet."
+                        } else {
+                            "Choose a saved version to preview it."
+                        })
+                        .to_owned(),
+                )
+                .font(UI)
+                .wrap()
             });
         let action = Button::new("Restore")
             .variant(ButtonVariant::Submit)
@@ -425,12 +485,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                     .h(280.0)
                     .clip_rounded(0.0)
                     .scroll(ScrollSpec::default())
-                    .child(
-                        text(preview.to_owned())
-                            .font(UI)
-                            .wrap()
-                            .key("history-preview"),
-                    ),
+                    .child(preview.key("history-preview")),
             ),
         )
         .child(

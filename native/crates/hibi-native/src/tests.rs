@@ -754,6 +754,44 @@ fn vim_changes_words_and_uses_the_shared_undo_stack_only_in_source() {
 }
 
 #[test]
+fn vim_substitution_honors_line_ranges_and_undoes_in_one_step() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    let original = "a/A a/a\r\na/a a/A\r\nA/a a/a";
+    rt.update(|s: &mut State, tx| {
+        s.notes[0].edit.replace_text_recorded(original);
+        s.edited(0, tx);
+        s.ui.prefs.editor.vim = true;
+        s.show_view(crate::panes::View::Source, tx);
+        s.notes[0].edit.set_caret(0);
+        s.focus_active(tx);
+    });
+    settle(&mut rt);
+    let ex = |rt: &mut Runtime<State>, command: &str| {
+        rt.key(KeyEvent::from(Key::Text(":".into())));
+        settle(rt);
+        assert!(rt.find("vim-command").is_some());
+        rt.ime(Ime::Commit(command.into()));
+        rt.key(KeyEvent::from(Key::Enter));
+        settle(rt);
+    };
+    ex(&mut rt, r"2,$s/(a)\/a/[&:\1]/gi");
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "a/A a/a\r\n[a/a:a] [a/A:a]\r\n[A/a:A] [a/a:a]"
+    );
+    rt.key(KeyEvent::from(Key::Text("u".into())));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    for key in ["g", "g"] {
+        rt.key(KeyEvent::from(Key::Text(key.into())));
+    }
+    settle(&mut rt);
+    ex(&mut rt, "s#a/A#one#");
+    assert_eq!(rt.state.notes[0].edit.text, "one a/a\r\na/a a/A\r\nA/a a/a");
+}
+
+#[test]
 fn typed_properties_preserve_yaml_comments_and_the_document_body() {
     let mut rt = runtime(State::load(None).unwrap());
     command(&mut rt, 'n');
