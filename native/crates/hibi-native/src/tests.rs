@@ -419,7 +419,8 @@ fn typing_cpu_sample() {
     let mut rt = runtime(state);
     rt.frame(0.0);
     let mut timings = Vec::new();
-    for _ in 0..100 {
+    let rounds = std::env::var("HIBI_ROUNDS").map_or(100, |n| n.parse().unwrap());
+    for _ in 0..rounds {
         let started = Instant::now();
         rt.ime(Ime::Commit("a".into()));
         rt.frame(1.0 / 120.0);
@@ -449,11 +450,15 @@ fn editing_cost_breakdown() {
     state.samples();
     let text = state.notes[0].edit.text.clone();
     let time = |name: &str, run: &mut dyn FnMut()| {
-        let started = Instant::now();
-        for _ in 0..10 {
-            run();
-        }
-        println!("{name}: {:.2?}", started.elapsed() / 10);
+        // The fastest run is the one other processes disturbed least.
+        let best = (0..30)
+            .map(|_| {
+                let started = Instant::now();
+                run();
+                started.elapsed()
+            })
+            .min();
+        println!("{name}: {:.2?}", best.unwrap_or_default());
     };
     let scheme = hibi_theme::colorscheme(DEFAULT_THEME).unwrap();
     time("parse", &mut || drop(state.parser.parse(&text)));

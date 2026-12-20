@@ -325,14 +325,16 @@ impl Preview {
         for gap in self.gaps {
             editor = editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme));
         }
+        // Every one of these calls makes Rune map everything the field already holds again, so the
+        // long lists go on last.
         editor
+            .line_layouts(layouts)
+            .line_fills(self.fills)
+            .strikes(self.strikes)
+            .span_styles(self.spacing)
             .conceal(self.concealed)
             .replace_ranges(self.replacements)
             .spans(self.styles)
-            .span_styles(self.spacing)
-            .strikes(self.strikes)
-            .line_fills(self.fills)
-            .line_layouts(layouts)
     }
 }
 
