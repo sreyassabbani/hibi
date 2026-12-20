@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use rune::{Chord, El, FileDialogOptions, KeyEvent, MenuItem, Shortcut, ShortcutError, Tx};
+use rune::{
+    Chord, El, FileDialogOptions, Key, KeyEvent, MenuItem, Mods, Shortcut, ShortcutError, Tx,
+};
 
 use rune_kit::{Keybind, Kit};
 
@@ -260,6 +262,24 @@ static COMMANDS: &[Command] = &{
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
         ),
         command(
+            "back",
+            "View",
+            "Go Back",
+            "view",
+            "Go back",
+            "mod+[",
+            guarded!(|s: &mut State, tx: &mut Tx| s.travel(-1, tx)),
+        ),
+        command(
+            "forward",
+            "View",
+            "Go Forward",
+            "view",
+            "Go forward",
+            "mod+]",
+            guarded!(|s: &mut State, tx: &mut Tx| s.travel(1, tx)),
+        ),
+        command(
             "palette",
             "View",
             "Command Palette…",
@@ -487,6 +507,64 @@ pub fn menu(keymap: &Keymap, plain: bool) -> Vec<MenuItem<State>> {
         .collect()
 }
 
+/// Ctrl+Tab and Ctrl+Shift+Tab always cycle tabs beside the configurable shortcuts, unless
+/// another command was given them (`commandForShortcut`).
+fn fallback(event: &KeyEvent) -> Option<usize> {
+    let ctrl = Mods {
+        shift: event.mods.shift,
+        ..Mods::CTRL
+    };
+    if event.key != Key::Tab || event.mods != ctrl {
+        return None;
+    }
+    position(if event.mods.shift {
+        "previous-tab"
+    } else {
+        "next-tab"
+    })
+}
+
+/// Shift+Enter with the caret in a link follows it, in both views.
+fn follow_link(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let shift_enter = event.key == Key::Enter && event.mods == Mods::SHIFT;
+    if !shift_enter || s.modal() || s.ui.open || !tx.focus_within(crate::EDITOR) {
+        return false;
+    }
+    s.active_note()
+        .is_some_and(|i| crate::preview::follow(s, i, tx))
+}
+
+/// The shortcuts chosen in Electron Hibi, from its `hotkeys.json`, as overrides of these
+/// defaults. Shortcuts for commands native doesn't have, or that it can't use, are left out.
+pub fn from_electron(json: &str) -> BTreeMap<String, String> {
+    let mut overrides = BTreeMap::new();
+    let Ok(serde_json::Value::Object(saved)) = serde_json::from_str(json) else {
+        return overrides;
+    };
+    for (i, c) in COMMANDS.iter().enumerate() {
+        let Some(keys) = saved.get(c.id).and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if keys.is_empty() {
+            rebind(&mut overrides, i, None);
+            continue;
+        }
+        let keys: Vec<&str> = keys
+            .split('+')
+            .map(|key| match key {
+                "meta" => "mod",
+                key => key.strip_prefix("arrow").unwrap_or(key),
+            })
+            .collect();
+        if let Ok(shortcut) = keys.join("+").parse::<Shortcut>()
+            && refusal(i, &shortcut).is_none()
+        {
+            rebind(&mut overrides, i, Some(&shortcut));
+        }
+    }
+    overrides
+}
+
 pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     // A recorder is waiting for a chord, which must not run the command it names.
     if s.ui.recording() {
@@ -495,8 +573,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::editor_find::on_key(s, event, tx) {
         return true;
     }
-    let Some(i) = s.ui.keymap.find(event, tx) else {
-        return false;
+    let found = s.ui.keymap.find(event, tx).or_else(|| fallback(event));
+    let Some(i) = found else {
+        return follow_link(s, event, tx);
     };
     (COMMANDS[i].run)(s, tx);
     true

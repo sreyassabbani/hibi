@@ -239,3 +239,36 @@ fn one_highlight_glides_between_results_and_honors_reduced_motion() {
         assert_eq!(highlight(&rt), row(&rt, 2));
     }
 }
+
+#[test]
+fn a_wiggling_pointer_never_throws_the_highlight_past_its_rows() {
+    let mut rt = samples();
+    command(&mut rt, 'k');
+    rt.settle_all();
+    let y = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0[1];
+    let (top, bottom) = (y(&rt, &row_key(2)), y(&rt, &row_key(6)));
+    let points = [2, 6].map(|i| rt.find(&row_key(i)).unwrap());
+    let highlight = |rt: &Runtime<State>| {
+        let path = format!("{}/palette-selection", row_key(rt.state.palette.selected));
+        let elements = rt.elements();
+        let one = elements.iter().find(|e| e.path.ends_with(&path));
+        one.expect("a highlighted result").rect[1]
+    };
+    rt.pointer_move(points[0].0, points[0].1);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    // Turn around every few frames, always mid-glide.
+    for turn in 0..40 {
+        let (x, y) = points[(turn + 1) % 2];
+        rt.pointer_move(x + turn as f32 % 3.0, y);
+        for _ in 0..4 {
+            rt.frame(1.0 / 120.0);
+            let at = highlight(&rt);
+            assert!(
+                (top - 0.5..=bottom + 0.5).contains(&at),
+                "turn {turn}: {at} outside {top}..{bottom}"
+            );
+        }
+    }
+}

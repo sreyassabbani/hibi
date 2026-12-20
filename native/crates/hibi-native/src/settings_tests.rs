@@ -306,3 +306,31 @@ fn every_page_opens_and_a_failed_save_keeps_the_old_choice() {
     let _ = std::fs::remove_file(path.parent().unwrap());
     cleanup(&path);
 }
+
+#[test]
+fn electron_shortcuts_come_over_once() {
+    let path = temp_prefs("import");
+    let support = path.parent().unwrap().parent().unwrap();
+    std::fs::create_dir_all(support.join("hibi-dev")).unwrap();
+    let saved = r#"{"quick-open":"meta+o","open":"meta+alt+o","next-tab":"meta+alt+arrowright","new-tab":"","close-tab":"meta+w","_version":2}"#;
+    std::fs::write(support.join("hibi-dev/hotkeys.json"), saved).unwrap();
+    let mut prefs = prefs::Prefs::load(Some(path.clone()));
+    prefs.import_electron_hotkeys(support);
+    let keys = |prefs: &prefs::Prefs, id: &str| {
+        let map = crate::commands::Keymap::new(&prefs.hotkeys);
+        let at = crate::commands::all().iter().position(|c| c.id == id);
+        map.keycaps(at.unwrap()).concat()
+    };
+    assert_eq!(keys(&prefs, "quick-open"), "⌘O");
+    assert_eq!(keys(&prefs, "open"), "⌥⌘O");
+    assert_eq!(keys(&prefs, "new-tab"), "", "left unassigned");
+    // Only the differences from the defaults are kept.
+    assert_eq!(prefs.hotkeys.len(), 3);
+
+    // Later choices here win: the file isn't read again.
+    let mut prefs = prefs::Prefs::load(Some(path.clone()));
+    prefs.hotkeys.clear();
+    prefs.import_electron_hotkeys(support);
+    assert_eq!(keys(&prefs, "quick-open"), "⌘P");
+    cleanup(&path);
+}

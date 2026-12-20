@@ -275,6 +275,75 @@ fn edits_follow_the_selected_note_across_source_and_preview() {
 }
 
 #[test]
+fn control_tab_cycles_tabs_and_back_returns_to_open_ones() {
+    let mut rt = samples();
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(DT);
+    };
+    let shift = Mods::CTRL | Mods::SHIFT;
+    press(&mut rt, Key::Tab, Mods::CTRL);
+    assert_eq!(rt.state.active_note(), Some(1));
+    press(&mut rt, Key::Tab, Mods::CTRL);
+    assert_eq!(rt.state.active_note(), Some(0));
+    press(&mut rt, Key::Tab, shift);
+    assert_eq!(rt.state.active_note(), Some(1));
+
+    command(&mut rt, '[');
+    assert_eq!(rt.state.active_note(), Some(0));
+    command(&mut rt, ']');
+    assert_eq!(rt.state.active_note(), Some(1));
+    // Closing the shown tab leaves nothing to go back to but tabs that are still open.
+    command(&mut rt, 'w');
+    assert_eq!(rt.state.active_note(), Some(0));
+    command(&mut rt, '[');
+    assert_eq!(rt.state.active_note(), Some(0));
+    assert_eq!(rt.state.tabs, [Tab::Note(0)]);
+}
+
+#[test]
+fn shift_enter_follows_the_link_under_the_caret_and_otherwise_breaks_the_line() {
+    let mut rt = samples();
+    rt.click("file-0");
+    let shift_enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::SHIFT,
+    };
+    let link = DEMO.find("[[Reading").unwrap() + 4;
+    rt.state.notes[0].edit.set_caret(link);
+    rt.key(shift_enter.clone());
+    rt.frame(DT);
+    assert_eq!(rt.state.active_note(), Some(1));
+    rt.click("file-0");
+    rt.state.notes[0].edit.set_caret(DEMO.len());
+    rt.key(shift_enter);
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.len() > DEMO.len());
+}
+
+#[test]
+fn the_sidebar_reaches_the_bottom_and_the_bar_sits_under_the_page() {
+    let mut rt = samples();
+    settle(&mut rt);
+    let rect = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("no element {key}")).rect
+    };
+    let (sidebar, bar) = (rect(&rt, "sidebar-slot"), rect(&rt, "statusbar"));
+    assert_eq!(sidebar[1] + sidebar[3], 720.0);
+    assert_eq!(bar[0], sidebar[2]);
+    assert!(rt.find("save-state").is_none() && rt.find("status-detail").is_none());
+    // A failure still has somewhere to show when the bar is off.
+    rt.update(|s: &mut State, _| {
+        s.ui.prefs.status_bar = false;
+        s.error = Some("Couldn’t save.".into());
+    });
+    rt.frame(DT);
+    assert!(rt.find("status-detail").is_some());
+}
+
+#[test]
 #[ignore = "manual timing sample, run in release mode with --nocapture"]
 fn typing_cpu_sample() {
     let path = std::env::var_os("HIBI_NOTE");

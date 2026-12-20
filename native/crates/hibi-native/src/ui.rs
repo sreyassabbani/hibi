@@ -2,7 +2,9 @@
 //! interface that more than one screen draws.
 
 use hibi_theme::{Appearance, Colors, Colorscheme, Rgba8, metrics, motion, type_scale};
-use rune::{Color, Curve, Easing, El, Icon, Shadow, TextStyle, el, icon, row};
+use rune::{
+    Anim, Blend, Color, Curve, Easing, El, Icon, Shadow, TextStyle, Velocity, el, icon, row,
+};
 use rune_kit::{
     DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette, PopupRowMetrics, StateColors,
 };
@@ -182,6 +184,17 @@ pub fn kit(scheme: &Colorscheme) -> Kit {
     k
 }
 
+/// How a highlight moves: a CSS transition. An interrupted one starts again from where it is and
+/// from rest. Rune would otherwise carry its speed into the next move, so a pointer wiggling
+/// over a list throws the highlight past its row.
+fn glide() -> Anim {
+    Anim {
+        velocity: Velocity::Zero,
+        blend: Blend::Proportional,
+        ..Anim::new(ease_out(motion::SELECTION_MS))
+    }
+}
+
 /// Puts the shared selection highlight behind `item`, the selected one of a list.
 ///
 /// Every list in the app keeps one highlight per `name`. When the selection moves, that highlight
@@ -197,7 +210,7 @@ pub fn selected(item: El, name: &'static str, fill: Color, radius: f32) -> El {
             el().key(name)
                 .matched(name)
                 .matched_in_place()
-                .matched_motion(ease_out(motion::SELECTION_MS))
+                .matched_motion(glide())
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .paint_order(-1)
                 .radius(radius)

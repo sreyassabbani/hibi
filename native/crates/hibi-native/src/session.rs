@@ -80,14 +80,6 @@ impl Note {
         self.edit.text != self.original
     }
 
-    pub fn location(&self) -> String {
-        match &self.origin {
-            Origin::File(path) => path.display().to_string(),
-            Origin::Sample => "Sample note".into(),
-            Origin::Draft => "New note".into(),
-        }
-    }
-
     pub fn active_lines(&self) -> std::ops::Range<usize> {
         let source = &self.edit.text;
         let start = self.edit.anchor.min(self.edit.focus);
@@ -121,6 +113,10 @@ pub struct State {
     pub tabs: Vec<Tab>,
     pub active: Option<Tab>,
     pub drag: TabDragState,
+    /// The tabs shown before this one, oldest first, and the one shown now.
+    visited: Vec<Tab>,
+    /// Where [`Self::travel`] is in `visited`.
+    here: usize,
     next_blank: usize,
     pub sidebar: bool,
     /// What the sidebar shows.
@@ -153,6 +149,8 @@ impl State {
             active: None,
             next_blank: 0,
             drag: TabDragState::new(),
+            visited: Vec::new(),
+            here: 0,
             sidebar: true,
             view: View::default(),
             source: false,
@@ -278,10 +276,15 @@ impl State {
     }
 
     /// Reads preferences from `path` instead of the default location.
+    #[cfg(test)]
     pub fn with_prefs(mut self, path: Option<PathBuf>) -> Self {
-        self.ui = Ui::load(path);
-        self.source = self.ui.prefs.editor.source;
+        self.use_prefs(Prefs::load(path));
         self
+    }
+
+    pub fn use_prefs(&mut self, prefs: Prefs) {
+        self.source = prefs.editor.source;
+        self.ui = Ui::new(prefs);
     }
 
     /// Opens the note a `[[wikilink]]` in the active note names. The workspace comes first, by
@@ -309,7 +312,36 @@ impl State {
         }
     }
 
+    /// Adds the shown tab to the Back history, dropping what was ahead of it, as a browser does.
+    fn visit(&mut self) {
+        let Some(tab) = self.active else { return };
+        if self.visited.get(self.here) == Some(&tab) {
+            return;
+        }
+        self.visited.truncate(self.here + 1);
+        self.visited.push(tab);
+        self.here = self.visited.len() - 1;
+    }
+
+    /// Goes back (-1) or forward (1) through the tabs shown. Closed tabs are skipped.
+    pub fn travel(&mut self, step: isize, tx: &mut Tx) {
+        let mut at = self.here;
+        while let Some(next) = at.checked_add_signed(step) {
+            let Some(&tab) = self.visited.get(next) else {
+                return;
+            };
+            at = next;
+            if self.tabs.contains(&tab) && self.active != Some(tab) {
+                self.here = at;
+                self.active = Some(tab);
+                self.focus_active(tx);
+                return;
+            }
+        }
+    }
+
     pub fn focus_active(&mut self, tx: &mut Tx) {
+        self.visit();
         self.error = None;
         // Going anywhere in the notes leaves Settings.
         self.ui.open = false;

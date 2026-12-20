@@ -372,6 +372,24 @@ pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &
     }
 }
 
+/// Opens the link or wikilink that holds the caret. Returns whether there was one.
+pub fn follow(s: &mut State, index: usize, tx: &mut Tx) -> bool {
+    let note = &s.notes[index];
+    if note.edit.anchor != note.edit.focus {
+        return false;
+    }
+    let at = note.edit.focus;
+    let theme = &s.ui.scheme(true).colors;
+    let hits = Preview::new(&note.edit.text, &note.nodes, 0..0, theme).hits;
+    let linked = hits.iter().any(|hit| {
+        hit.range.start <= at && at <= hit.range.end && !matches!(hit.action, Action::Toggle(_))
+    });
+    if linked {
+        activate(s, index, at, true, tx);
+    }
+    linked
+}
+
 /// Flip the `[ ]` or `[x]` that starts at `at` as one edit, apart from the typing around it.
 fn toggle(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
     let note = &mut s.notes[index];

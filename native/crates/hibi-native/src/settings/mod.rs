@@ -14,7 +14,6 @@ mod search;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use hibi_theme::{Appearance, Colors, Colorscheme, Mode, metrics, type_scale};
@@ -152,10 +151,6 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn load(path: Option<PathBuf>) -> Self {
-        Self::new(Prefs::load(path))
-    }
-
     pub fn new(prefs: Prefs) -> Self {
         let keymap = Keymap::new(&prefs.hotkeys);
         let log = menu_log(&commands::menu(&keymap, false));

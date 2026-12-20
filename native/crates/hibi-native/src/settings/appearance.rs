@@ -132,7 +132,7 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
                     k,
                     "status-bar",
                     "Status bar",
-                    "Show counts and where the note is saved under the editor.",
+                    "Show word and character counts under the note.",
                     |p| &mut p.status_bar,
                 ),
                 toggle_row(

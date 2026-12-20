@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme, colorscheme_for};
 use serde_json::{Map, Value};
@@ -21,6 +21,7 @@ const AUTOSAVE: &str = "autosave";
 const STARTUP: &str = "startup";
 const EDITOR: &str = "editor";
 const WINDOW: &str = "window";
+const ELECTRON: &str = "importedElectronHotkeys";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Autosave {
@@ -220,6 +221,30 @@ impl Prefs {
         prefs.status_bar = status_bar;
         prefs.focus_outlines = focus_outlines;
         prefs
+    }
+
+    /// Takes over the shortcuts chosen in Electron Hibi, once, if none were chosen here yet.
+    /// `support` is the Application Support folder. Of the stable and development apps, the
+    /// one whose shortcuts changed last wins.
+    pub fn import_electron_hotkeys(&mut self, support: &Path) {
+        if self.path.is_none() || self.root.contains_key(ELECTRON) {
+            return;
+        }
+        let newest = ["hibi", "hibi-dev"]
+            .iter()
+            .map(|app| support.join(app).join("hotkeys.json"))
+            .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
+            .max();
+        let Some((_, path)) = newest else { return };
+        if self.hotkeys.is_empty()
+            && let Ok(json) = fs::read_to_string(&path)
+        {
+            self.hotkeys = crate::commands::from_electron(&json);
+        }
+        self.root.insert(ELECTRON.into(), true.into());
+        if let Err(err) = self.save() {
+            eprintln!("Hibi: Couldn’t save imported shortcuts. {err}");
+        }
     }
 
     pub fn save(&self) -> io::Result<()> {

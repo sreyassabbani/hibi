@@ -143,9 +143,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .child(sidebar::sidebar(s, theme, &kit))
-                .child(body),
+                // The bar belongs to the page, so the sidebar runs the window's full height.
+                .child(
+                    col()
+                        .key("page")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .child(body)
+                        .children(shell::footer(s, theme)),
+                ),
         )
-        .children(s.ui.prefs.status_bar.then(|| shell::footer(s, theme)))
     };
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
@@ -168,7 +176,11 @@ fn main() -> ExitCode {
     // Keep scripted runs and demo scenes independent of the user's settings and workspace.
     let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
     if !capture {
-        state = state.with_prefs(prefs::Prefs::default_path());
+        let mut prefs = prefs::Prefs::load(prefs::Prefs::default_path());
+        if let Some(home) = std::env::home_dir() {
+            prefs.import_electron_hotkeys(&home.join("Library/Application Support"));
+        }
+        state.use_prefs(prefs);
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
         }
