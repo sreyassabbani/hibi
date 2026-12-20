@@ -82,15 +82,15 @@ impl Job {
         }
     }
 
-    /// Whether `newer` is a later version of the same Typst document, which makes this one moot.
-    fn superseded_by(&self, newer: &Self) -> bool {
-        matches!(
-            (self, newer),
-            (
-                Self::Typst { block: false, project: a, .. },
-                Self::Typst { block: false, project: b, .. },
-            ) if a == b
-        )
+    fn document(&self) -> Option<&Project> {
+        match self {
+            Self::Typst {
+                block: false,
+                project,
+                ..
+            } => Some(project),
+            _ => None,
+        }
     }
 }
 
@@ -118,35 +118,44 @@ pub enum Status {
 
 type Output = Option<Result<Vec<Drawing>, String>>;
 
-struct Worker {
-    math: Sender<Job>,
-    /// Typst has its own thread: the first compile of a document may download packages.
-    typst: Sender<Job>,
-    results: Receiver<(Job, Output)>,
-    /// How many whole documents were asked for, so compiling an outdated one can stop.
-    asked: Arc<AtomicU64>,
+/// A request stays current until a newer preview of the same document is queued.
+struct Request {
+    job: Job,
+    version: Option<(Arc<AtomicU64>, u64)>,
 }
 
-fn work(queue: &Receiver<Job>, send: &Sender<(Job, Output)>, asked: &AtomicU64, wake: &Waker) {
-    while let Ok(first) = queue.recv() {
-        let batch: Vec<Job> = std::iter::once(first).chain(queue.try_iter()).collect();
-        for (i, job) in batch.iter().enumerate() {
-            let whole = matches!(job, Job::Typst { block: false, .. });
-            let turn = asked.load(Ordering::Relaxed);
-            let moot = || whole && asked.load(Ordering::Relaxed) != turn;
-            let replaced = batch[i + 1..].iter().any(|newer| job.superseded_by(newer));
-            let output = (!replaced).then(|| job.run(&moot)).filter(|_| !moot());
-            if send.send((job.clone(), output)).is_err() {
-                return;
-            }
-            wake();
+impl Request {
+    fn obsolete(&self) -> bool {
+        self.version
+            .as_ref()
+            .is_some_and(|(latest, version)| latest.load(Ordering::Relaxed) != *version)
+    }
+}
+
+struct Worker {
+    math: Sender<Request>,
+    /// Typst has its own thread: the first compile of a document may download packages.
+    typst: Sender<Request>,
+    results: Receiver<(Job, Output)>,
+}
+
+fn work(queue: &Receiver<Request>, send: &Sender<(Job, Output)>, wake: &Waker) {
+    while let Ok(request) = queue.recv() {
+        let moot = || request.obsolete();
+        let output = (!moot())
+            .then(|| request.job.run(&moot))
+            .filter(|_| !moot());
+        if send.send((request.job, output)).is_err() {
+            return;
         }
+        wake();
     }
 }
 
 #[derive(Default)]
 pub struct Typesetter {
     worker: Option<Worker>,
+    versions: RefCell<HashMap<Project, Arc<AtomicU64>>>,
     entries: RefCell<HashMap<Job, (Status, u64)>>,
     revision: std::cell::Cell<u64>,
     /// Where Typst was found for each folder asked about.
@@ -160,18 +169,16 @@ pub struct Typesetter {
 impl Typesetter {
     pub fn attach_waker(&mut self, wake: Waker) {
         let (send, results) = mpsc::channel();
-        let asked = Arc::new(AtomicU64::new(0));
         let spawn = || {
-            let (jobs, queue) = mpsc::channel::<Job>();
-            let (send, asked, wake) = (send.clone(), asked.clone(), wake.clone());
-            std::thread::spawn(move || work(&queue, &send, &asked, &wake));
+            let (jobs, queue) = mpsc::channel::<Request>();
+            let (send, wake) = (send.clone(), wake.clone());
+            std::thread::spawn(move || work(&queue, &send, &wake));
             jobs
         };
         self.worker = Some(Worker {
             math: spawn(),
             typst: spawn(),
             results,
-            asked,
         });
     }
 
@@ -253,18 +260,24 @@ impl Typesetter {
         };
         let queue = match &job {
             Job::Math { .. } => &worker.math,
-            Job::Typst { block, .. } => {
-                if !block {
-                    worker.asked.fetch_add(1, Ordering::Relaxed);
-                }
-                &worker.typst
-            }
+            Job::Typst { .. } => &worker.typst,
         };
         let status = before.unwrap_or(Status::Pending);
-        if queue.send(job.clone()).is_ok() {
+        if queue.send(self.request(job.clone())).is_ok() {
             entries.insert(job, (status.clone(), self.turn.get()));
         }
         status
+    }
+
+    fn request(&self, job: Job) -> Request {
+        let version = job.document().map(|project| {
+            let mut versions = self.versions.borrow_mut();
+            versions.retain(|_, latest| Arc::strong_count(latest) > 1);
+            let latest = versions.entry(project.clone()).or_default().clone();
+            let version = latest.fetch_add(1, Ordering::Relaxed) + 1;
+            (latest, version)
+        });
+        Request { job, version }
     }
 }
 
@@ -689,4 +702,33 @@ pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
         );
     }
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newer_edits_only_cancel_previews_of_the_same_typst_document() {
+        let typesetter = Typesetter::default();
+        let request = |entry: &str, source: &str| {
+            typesetter.request(Job::Typst {
+                source: source.into(),
+                block: false,
+                project: Project {
+                    root: None,
+                    entry: entry.into(),
+                },
+                program: "typst".into(),
+                revision: 0,
+            })
+        };
+        let first = request("First.typ", "One");
+        let second = request("Second.typ", "Two");
+        assert!(!first.obsolete());
+        let edited = request("First.typ", "New text");
+        assert!(first.obsolete());
+        assert!(!second.obsolete());
+        assert!(!edited.obsolete());
+    }
 }
