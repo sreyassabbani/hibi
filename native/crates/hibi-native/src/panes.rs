@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use hibi_theme::{Colors, metrics};
 use rune::{
-    CaretStyle, Cx, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, TextHighlight, Tx,
-    col, el, row, text, text_input,
+    CaretStyle, Cx, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
+    TextHighlight, Tx, col, el, row, text, text_input,
 };
 use rune_kit::Kit;
 
@@ -136,6 +136,9 @@ pub struct Panes {
     pub drag: crate::split_drag::SplitDrag,
     /// Whether the window had the keyboard when it was last drawn.
     window_focused: Cell<bool>,
+    motion: crate::view_motion::ViewMotion,
+    /// Set for the frame after a view change, which leaves each column where it was scrolled.
+    keeps_place: Cell<bool>,
 }
 
 impl Default for Place {
@@ -216,6 +219,10 @@ impl State {
         if !self.active_note().is_some_and(|i| self.has_views(i)) {
             return;
         }
+        let index = self.active_note().unwrap_or_default();
+        let from = self.view_of(self.side(), index);
+        self.panes.motion.change(self.side(), from, view);
+        self.panes.keeps_place.set(true);
         let side = self.side() as usize;
         self.panes.views[side] = view;
         self.panes.parts[side] = Part::Main;
@@ -489,6 +496,8 @@ impl State {
 /// The page, or both pages of a split.
 pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     s.panes.window_focused.set(cx.window_focused());
+    s.panes.motion.reduced.set(cx.system_reduced_motion());
+    let keeps_place = s.panes.keeps_place.take();
     s.typeset.begin();
     let mut images = s.images.begin();
     let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);
@@ -499,7 +508,7 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     };
     for &side in sides {
         let page = match s.tab_of(side) {
-            Some(Tab::Note(i)) => note(s, side, i, &mut images, theme, kit),
+            Some(Tab::Note(i)) => note(s, side, i, keeps_place, &mut images, theme, kit),
             Some(Tab::Other(i)) => other_file::page(s, i, theme, kit),
             Some(Tab::Blank(_)) | None => shell::welcome(s, theme, kit),
         };
@@ -567,6 +576,7 @@ fn note(
     s: &State,
     side: Side,
     index: usize,
+    keeps_place: bool,
     images: &mut preview::ImageView<'_>,
     theme: &Colors,
     kit: &Kit,
@@ -585,38 +595,50 @@ fn note(
                 .px(s.ui.prefs.editor.padding as f32)
                 .child(preview::typeset::pages(s, index, engine, theme))
         } else {
-            editor(s, main, index, Some(images), theme, kit)
+            editor(s, main, index, keeps_place, Some(images), theme, kit)
         };
         scroller(s, main, index, view == View::Beside, content, theme, kit)
     };
-    let body = match view {
-        View::Normal => formatted(images),
+    let beside = (view == View::Beside).then(|| {
+        scroller(
+            s,
+            source,
+            index,
+            true,
+            editor(s, source, index, keeps_place, None, theme, kit),
+            theme,
+            kit,
+        )
+    });
+    let divider = beside.is_some().then(|| {
+        el().key("divider")
+            .w(1.0)
+            .h_full()
+            .fill(color(theme.border))
+            .motion(Spring::NONE)
+    });
+    let shown = match view {
         View::Source => scroller(
             s,
             main,
             index,
             false,
-            editor(s, main, index, None, theme, kit),
+            editor(s, main, index, keeps_place, None, theme, kit),
             theme,
             kit,
         ),
-        View::Beside => row()
-            .key("side-by-side")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(scroller(
-                s,
-                source,
-                index,
-                true,
-                editor(s, source, index, None, theme, kit),
-                theme,
-                kit,
-            ))
-            .child(el().w(1.0).h_full().fill(color(theme.border)))
-            .child(formatted(images)),
+        View::Normal | View::Beside => formatted(images),
     };
+    // The same boxes hold the panes in every view, so a column keeps its scroll position and can
+    // slide as it arrives.
+    let body = row()
+        .key("view")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(s.panes.motion.source_slot(side, beside))
+        .children(divider)
+        .child(s.panes.motion.pane(main, shown));
     col()
         .key("note")
         .w_full()
@@ -628,7 +650,7 @@ fn note(
                 .then(|| editor_find::bar(s, index, kit))
                 .flatten(),
         )
-        .child(body)
+        .child(s.panes.motion.page(side, body))
 }
 
 /// A text field over the note: formatted if it can load `images`, or its source.
@@ -636,6 +658,7 @@ fn editor(
     s: &State,
     pane: Pane,
     index: usize,
+    keeps_place: bool,
     images: Option<&mut preview::ImageView<'_>>,
     theme: &Colors,
     kit: &Kit,
@@ -662,7 +685,7 @@ fn editor(
         } else {
             "Note"
         })
-        .reveal_caret_on_focus(true)
+        .reveal_caret_on_focus(!keeps_place)
         .spellcheck(s.ui.prefs.editor.spell_check && formatted)
         .w_full()
         .color(color(theme.ink))

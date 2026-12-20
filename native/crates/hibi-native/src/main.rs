@@ -33,6 +33,7 @@ mod status;
 mod tests;
 mod ui;
 mod undo_history;
+mod view_motion;
 mod vim;
 mod workspace;
 

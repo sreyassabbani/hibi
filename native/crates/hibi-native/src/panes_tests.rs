@@ -475,3 +475,105 @@ fn the_mirrored_caret_leaves_with_the_keyboard_and_scrolls_nothing() {
     rt.window_focus(true);
     assert!(mirror(&mut rt).is_some());
 }
+
+/// Where the column `key` is drawn after each of `frames` more frames.
+fn lefts(rt: &mut Runtime<State>, key: &str, frames: usize) -> Vec<f32> {
+    (0..frames)
+        .map(|_| {
+            rt.frame(DT);
+            let found = rt.elements().into_iter().find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k == key || k.ends_with(&format!("/{key}")))
+            });
+            found.map(|e| e.rect[0]).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn panes_slide_between_views_without_overshoot() {
+    let mut rt = runtime(&[("a.md", "# One\n\ntwo\n")], View::Normal);
+    rt.click("t-note-0");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let [page, _, width, _] = rt.state.panes.drag.page.get();
+    for (button, pane, from) in [
+        // The source comes in from the left as the formatted text moves right.
+        ("beside-toggle", "document-source", -width / 2.0),
+        ("source-toggle", "document", 0.0),
+        // The formatted text comes back from off the right.
+        ("preview-toggle", "document", width),
+    ] {
+        rt.click(button);
+        let path = lefts(&mut rt, pane, 40);
+        let end = *path.last().unwrap() - page;
+        assert!(end.abs() < 1.0, "{button}: ends at {end}");
+        let started = path[0] - page;
+        if from == 0.0 {
+            assert!(path.iter().all(|x| (x - page).abs() < 1.0), "{button}: {path:?}");
+            continue;
+        }
+        assert!(
+            started * from > 0.0 && started.abs() > from.abs() * 0.5,
+            "{button}: starts at {started} of {from}"
+        );
+        // Straight home, and there in about the pane's time.
+        assert!(
+            path.windows(2).all(|w| (w[1] - page).abs() <= (w[0] - page).abs() + 0.01),
+            "{button}: {path:?}"
+        );
+        assert!((path[18] - page).abs() < 1.0, "{button}: {path:?}");
+    }
+    rt.click("note-editor");
+    assert_eq!(rt.state.editor(), "note-editor");
+}
+
+#[test]
+fn reduced_motion_changes_views_at_once() {
+    let mut rt = runtime(&[("a.md", "# One\n\ntwo\n")], View::Normal);
+    rt.set_system_reduced_motion(true);
+    rt.click("t-note-0");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let [page, ..] = rt.state.panes.drag.page.get();
+    for (button, pane) in [("beside-toggle", "document-source"), ("preview-toggle", "document")] {
+        rt.click(button);
+        let path = lefts(&mut rt, pane, 3);
+        assert!(path.iter().all(|x| (x - page).abs() < 1.0), "{path:?}");
+    }
+}
+
+#[test]
+fn changing_the_view_keeps_the_reading_place() {
+    let note = long_note();
+    let mut rt = runtime(&[("a.md", &note)], View::Normal);
+    rt.click("t-note-0");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    // The caret is at the end of the note, and the top of the note is on screen.
+    let (x, y) = rt.find("document").unwrap();
+    for _ in 0..3 {
+        rt.wheel(x, y, 100_000.0);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    }
+    assert_eq!(offset(&rt, "document"), 0.0);
+    for button in ["beside-toggle", "source-toggle", "preview-toggle"] {
+        rt.click(button);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        assert_eq!(offset(&rt, "document"), 0.0, "{button}");
+    }
+    // Going to the caret still shows it.
+    rt.ime(Ime::Commit("x".into()));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert!(offset(&rt, "document") > 1000.0);
+}
