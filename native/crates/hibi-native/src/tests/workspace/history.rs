@@ -304,8 +304,8 @@ fn a_reload_while_history_is_open_leaves_old_entries_unusable() {
 fn vim_undo_and_redo_keep_the_same_branches() {
     let dir = fixture();
     let mut rt = notes(&dir);
-    rt.state.ui.prefs.editor.vim = true;
-    rt.state.ui.prefs.editor.vim_insert = false;
+    rt.state.ui.prefs.editor.keys = crate::prefs::Keybindings::Vim;
+    rt.state.ui.prefs.editor.start_in_insert = false;
     rt.update(|s, tx| {
         s.show_view(crate::panes::View::Source, tx);
         s.notes[0].edit.set_caret(0);
