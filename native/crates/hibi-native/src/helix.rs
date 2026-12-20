@@ -353,3 +353,5 @@ pub fn command(s: &mut State, entered: &str, tx: &mut Tx) {
         }
     }
 }
+#[cfg(test)]
+mod app_tests;
