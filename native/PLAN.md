@@ -185,6 +185,21 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   substitutions use the same buffer as formatted view. The Electron
   integration also supports Vim configuration imports, blockwise selections,
   and macros.
+- **Helix.** **Settings → Editor → Keybindings** selects between Standard,
+  Vim and Helix. Existing saved `vim: true` settings read as Vim. Helix mode
+  provides selection-first normal, insert and select (`v`) modes in both source
+  and formatted panes, sharing text helpers, registers, the command line, the
+  status label and file commands with Vim. It supports counts, word/find/goto/
+  view motions (including cross-line `f`/`F`/`t`/`T`), match mode (`mm`,
+  `mi`/`ma`, `ms`/`mr`/`md`), multiple selections (`C`/`Alt-C`, `s`, `S`,
+  `Alt-s`, `(`, `)`, `,`, `Alt-,`, `&`) applied as one undo step, smart-case
+  regex search (`/`, `?`, `n`, `N`, `*`), macros (`Q`/`q`), the pending-key
+  hint popup, `gn`/`gp`/`ga` tab cycling, `Space` bindings for Hibi actions
+  (`f`, `/`, `?`, `s`, `e`, `y`, `p`, `P`, `R`), and `:w`, `:q`, `:wq`, `:o`,
+  `:bn`, `:bp`. It differs from full Helix by having no tree-sitter text
+  objects or syntax-aware motions, no jump list, no LSP/picker UI beyond
+  Hibi's own palettes and outline, and no soft-wrap or multi-pane Helix
+  window commands.
 
 ## Decisions (2026-12-19)
 

@@ -253,6 +253,34 @@ fn reveal(s: &State, i: usize, tx: &mut Tx) {
     });
 }
 
+/// A note in source view with Helix keys, for captures: in normal mode, with several
+/// selections in select mode, or waiting after a prefix.
+pub fn scene(s: &mut State, mode: Mode, pending: &str) {
+    use rune::Caret;
+
+    s.ui.prefs.editor.keys = Keybindings::Helix;
+    s.set_views(crate::panes::View::Source);
+    let source = "# Field notes\n\nKeep the notes close 👋 to where you find them.\n\n\
+        - one note\n- another note\n- a third note\n";
+    s.add("Helix.md".into(), crate::session::Origin::Sample, source.into());
+    let note = &mut s.notes[0];
+    note.edit.focused = true;
+    note.helix.mode = Some(mode);
+    note.helix.pending = pending.into();
+    let mut found = source.match_indices("note").map(|(i, _)| i);
+    if mode == Mode::Select {
+        // The title's "notes", then each list line's "note".
+        let first = found.next().unwrap();
+        note.edit.set_carets(
+            Caret::selection(first, first + 4),
+            found.map(|at| Caret::selection(at, at + 4)),
+        );
+    } else {
+        let at = source.find("close").unwrap();
+        note.edit.set_selection(at, at + 6);
+    }
+}
+
 /// Handles a key while a note has the keyboard.
 pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal() || s.ui.open || !tx.focus_within(s.editor()) {

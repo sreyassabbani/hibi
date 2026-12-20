@@ -1,6 +1,6 @@
 //! The box Helix shows while a command waits for its next key.
 use hibi_theme::{Colors, metrics, type_scale};
-use rune::{El, TextStyle, col, row, text};
+use rune::{Cx, El, TextStyle, col, row, text};
 use rune_kit::{Kit, Placement, popover};
 
 use super::Mode;
@@ -91,7 +91,7 @@ fn after(pending: &str) -> Option<Hints> {
     })
 }
 
-pub fn overlay(s: &State, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
+pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
     if s.ui.prefs.editor.keys != Keybindings::Helix || s.ui.open {
         return;
     }
@@ -132,7 +132,10 @@ pub fn overlay(s: &State, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
         .child(text(title).font(heading).color(color(theme.muted)))
         .children(rows);
     let box_ = popover::raised(kit, box_, metrics::RADIUS_POPOVER);
-    let [x, y, w, h] = s.view_rect();
+    // The pane's bottom right corner.
+    let Some([x, y, w, h]) = cx.layout(s.pane().scroller()) else {
+        return;
+    };
     let corner = [x + w - metrics::SPACE_3, y + h - metrics::SPACE_2, 0.0, 0.0];
     overlays.push(popover::anchored_rect(
         kit,
