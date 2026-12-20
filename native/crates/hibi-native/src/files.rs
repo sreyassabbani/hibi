@@ -179,6 +179,8 @@ impl State {
         let picked: Vec<String> = self.selection().iter().map(|id| follow(id)).collect();
         self.rescan();
         self.select(&picked);
+        // Finish moving undo trees before relocating snapshot directories so both don't race.
+        self.history.writer.flush();
         self.relocate_memory(&old, &new);
         if let Some(ws) = &mut self.workspace {
             for folder in expanded {

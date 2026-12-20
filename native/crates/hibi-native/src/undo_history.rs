@@ -263,6 +263,13 @@ pub fn relocate(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
             to.join(below)
         };
         let target = directory(root, &moved);
+        if dir == target {
+            hibi_workspace::write_atomic_bytes(
+                &target.join(NOTE),
+                moved.as_os_str().as_encoded_bytes(),
+            )?;
+            continue;
+        }
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)

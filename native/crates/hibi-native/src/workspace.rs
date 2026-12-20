@@ -12,7 +12,7 @@ use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeS
 use crate::menus::{self, Target};
 use crate::session::{Conflict, Note, Origin, State, Tab};
 use crate::sidebar::{Backlinks, View};
-use crate::{UI, color, ui};
+use crate::{UI, color};
 
 const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
 pub const TREE: &str = "workspace-tree";
