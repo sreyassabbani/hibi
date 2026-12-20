@@ -83,6 +83,11 @@ pub fn header(
     };
     let mut controls = controls
         .h_full()
+        .children(
+            over_sidebar
+                .then(|| sidebar::resize::top_line(s, theme, sidebar::resize::Side::Left))
+                .flatten(),
+        )
         .fill(color(if over_sidebar || s.ui.open {
             theme.sidebar
         } else {
@@ -160,7 +165,11 @@ pub fn header(
         .center_y()
         .fill(color(theme.sidebar));
     let (inline_toggle, right_slot) = if right_open {
-        (None, Some(right_slot.pr(edge).child(right_toggle)))
+        let line = sidebar::resize::top_line(s, theme, sidebar::resize::Side::Right);
+        (
+            None,
+            Some(right_slot.pr(edge).children(line).child(right_toggle)),
+        )
     } else {
         (Some(right_toggle), None)
     };

@@ -272,6 +272,10 @@ fn app(state: State) -> App<State> {
             ("recovery", recovery::scene),
             ("split", panes::split_scene),
             ("workspace", |s| s.workspace_scene(false)),
+            ("sidebar-resize", |s| {
+                s.workspace_scene(false);
+                s.sidebar_resize.hovered = Some(sidebar::resize::Side::Left);
+            }),
             ("workspace-conflict", |s| s.workspace_scene(true)),
             ("export", |s| export::scene(s, false)),
             ("export-protected", |s| export::scene(s, true)),

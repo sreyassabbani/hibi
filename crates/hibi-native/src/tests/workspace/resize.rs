@@ -160,3 +160,23 @@ fn narrow_windows_leave_room_for_the_editor() {
         "editor should keep at least 260pt (left={left}, right={right}, page={page})"
     );
 }
+
+#[test]
+fn resize_hover_continues_through_the_title_bar() {
+    let (_dir, mut rt) = open_with_prefs((1280.0, 800.0));
+    for side in [Side::Left, Side::Right] {
+        let (x, y) = handle_center(&rt, side);
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let key = format!("{}-top", side.key());
+        let [top_x, top_y, top_w, top_h] = rect(&rt, &key);
+        let [body_x, body_y, body_w, _] = rect(&rt, &format!("{}-line", side.key()));
+        assert_eq!((top_x, top_w), (body_x, body_w));
+        assert_eq!(top_y + top_h, body_y);
+        assert!(top_h > 0.0);
+
+        rt.pointer_move(640.0, y);
+        settle(&mut rt);
+        assert!(rt.find(&key).is_none());
+    }
+}

@@ -189,6 +189,26 @@ fn on_key(s: &mut State, side: Side, event: &KeyEvent, viewport: Option<f32>) ->
     true
 }
 
+fn indicator(s: &State, theme: &Colors, side: Side) -> Option<El> {
+    (s.sidebar_resize.is_active(side) || s.sidebar_resize.hovered == Some(side)).then(|| {
+        el().w(LINE_WIDTH)
+            .h_full()
+            .fill(color(theme.accent).alpha(0.65))
+            .a11y_hidden()
+    })
+}
+
+/// Continues the content divider through the title bar.
+pub fn top_line(s: &State, theme: &Colors, side: Side) -> Option<El> {
+    indicator(s, theme, side).map(|line| {
+        let line = line.key(format!("{}-top", side.key()));
+        match side {
+            Side::Left => line.pin(None, Some(0.0), Some(0.0), Some(0.0)),
+            Side::Right => line.pin(Some(0.0), Some(0.0), None, Some(0.0)),
+        }
+    })
+}
+
 /// The draggable divider flush against the inner edge of `side`'s sidebar slot.
 pub fn handle(s: &State, cx: &Cx<State>, theme: &Colors, side: Side, slot_width: f32) -> El {
     let viewport = cx.layout("content").map(|[_, _, w, _]| w);
@@ -200,17 +220,6 @@ pub fn handle(s: &State, cx: &Cx<State>, theme: &Colors, side: Side, slot_width:
         Side::Left => HANDLE_WIDTH - LINE_WIDTH,
         Side::Right => 0.0,
     };
-    let visible = s.sidebar_resize.dragging == Some(side)
-        || s.sidebar_resize.hovered == Some(side)
-        || s.sidebar_resize.focused == Some(side);
-    let mut indicator = el()
-        .absolute(line_x, 0.0)
-        .w(LINE_WIDTH)
-        .h_full()
-        .a11y_hidden();
-    if visible {
-        indicator = indicator.fill(color(theme.accent).alpha(0.65));
-    }
     el().key(side.key())
         .role("splitter")
         .label(side.label())
@@ -239,5 +248,8 @@ pub fn handle(s: &State, cx: &Cx<State>, theme: &Colors, side: Side, slot_width:
             on_drag(s, side, drag, viewport, tx);
         })
         .on_key(move |s: &mut State, event, _| on_key(s, side, event, viewport))
-        .child(indicator)
+        .children(indicator(s, theme, side).map(|line| {
+            line.key(format!("{}-line", side.key()))
+                .absolute(line_x, 0.0)
+        }))
 }
