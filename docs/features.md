@@ -99,6 +99,20 @@ Tectonic. Both include unsaved text, and build output stays out of your folder.
 HTML and footnotes show as source. VoiceOver reads tables and images as their
 Markdown.
 
+## Daily notes
+
+Turn on **Daily notes** for a workspace in **Settings → Workspace settings**. It
+is off by default. Daily notes keep the layout the workspace already uses, such
+as `Journal/YYYY/MM/DD.md` or `YYYY-MM-DD.md`, and `YYYY/MM/DD.md` when there
+are none.
+
+- **`@`.** After a space, an opening bracket or quote, or at the start of a line,
+  `@` suggests Today, Yesterday and Tomorrow. It also takes their first letters,
+  weekday names (the latest such day, today included), and `20`, `12.20`,
+  `26.12.20` or `2026.12.20`. Accepting inserts `[[2026/12/20|26.12.20]]`. It
+  stays closed inside words, code, math, front matter and links.
+- **Open today’s note** creates the note empty if it is missing.
+
 ## History and recovery
 
 **File → History** opens saved versions and an undo tree, with a preview of what

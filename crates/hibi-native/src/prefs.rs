@@ -179,6 +179,10 @@ pub struct WorkspacePrefs {
     pub build_recipe: Option<String>,
     pub export_recipe: Option<String>,
     pub clean_recipe: Option<String>,
+    /// `@` links to daily notes and Open today's note.
+    pub daily_notes: bool,
+    /// Today's note lists the notes changed today. Only with daily notes on.
+    pub daily_log: bool,
 }
 
 impl Default for WorkspacePrefs {
@@ -192,6 +196,8 @@ impl Default for WorkspacePrefs {
             build_recipe: None,
             export_recipe: None,
             clean_recipe: None,
+            daily_notes: false,
+            daily_log: false,
         }
     }
 }
@@ -479,6 +485,8 @@ impl Prefs {
                     build_recipe: str_opt("buildRecipe"),
                     export_recipe: str_opt("exportRecipe"),
                     clean_recipe: str_opt("cleanRecipe"),
+                    daily_notes: obj.get("dailyNotes").and_then(Value::as_bool) == Some(true),
+                    daily_log: obj.get("dailyLog").and_then(Value::as_bool) == Some(true),
                 };
                 if !entry.is_default() {
                     prefs.workspaces.insert(key.clone(), entry);
@@ -629,6 +637,12 @@ impl Prefs {
             }
             if let Some(r) = &ws.clean_recipe {
                 obj.insert("cleanRecipe".into(), r.clone().into());
+            }
+            if ws.daily_notes {
+                obj.insert("dailyNotes".into(), true.into());
+            }
+            if ws.daily_log {
+                obj.insert("dailyLog".into(), true.into());
             }
             ws_map.insert(key.clone(), Value::Object(obj));
         }

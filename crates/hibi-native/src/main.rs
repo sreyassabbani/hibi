@@ -3,6 +3,7 @@ mod blocks;
 mod commands;
 #[cfg(target_os = "macos")]
 mod control_tab;
+mod daily;
 mod disk;
 mod editing;
 mod editor_find;
@@ -38,6 +39,7 @@ mod sidebar;
 mod slash;
 mod split_drag;
 mod status;
+mod suggest;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -146,6 +148,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         helix::overlay(s, cx, theme, &kit, &mut overlays);
         slash::overlay(s, cx, theme, &kit, &mut overlays);
+        daily::menu::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
     }
@@ -220,7 +223,12 @@ fn settings_scene(s: &mut State, mode: Mode, section: settings::Section) {
 }
 
 fn app(state: State) -> App<State> {
-    let menu = commands::menu(&state.ui.keymap, false, state.editing_keys());
+    let menu = commands::menu(
+        &state.ui.keymap,
+        false,
+        state.editing_keys(),
+        daily::enabled(&state),
+    );
     let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
         min_size: Some((640.0, 420.0)),
@@ -338,6 +346,7 @@ fn app(state: State) -> App<State> {
                 settings_scene(s, Mode::Dark, settings::Section::Dependencies)
             }),
             ("preview-math", preview::math),
+            ("daily", daily::scene),
             ("typst", preview::typst_scene),
             ("helix", |s| helix::scene(s, helix::Mode::Normal, "")),
             ("helix-select", |s| helix::scene(s, helix::Mode::Select, "")),

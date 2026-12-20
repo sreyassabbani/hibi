@@ -70,6 +70,11 @@ impl Command {
     pub fn visible(&self, keys: Keybindings) -> bool {
         !self.id.starts_with("block-drag.") || crate::block_drag::enabled(keys)
     }
+
+    /// Whether it can run now. The menu greys it out and the palette leaves it out.
+    pub fn available(&self, daily_notes: bool) -> bool {
+        self.id != "open-today" || daily_notes
+    }
 }
 
 // Menu items take plain function pointers, so each command checks for the quit prompt itself.
@@ -257,6 +262,15 @@ static COMMANDS: &[Command] = &{
             "Save as…",
             "mod+shift+s",
             guarded!(State::save_active_as),
+        ),
+        command(
+            "open-today",
+            "File",
+            "Open Today’s Note",
+            "file",
+            "Open today’s note",
+            "",
+            guarded!(crate::daily::open_today),
         ),
         command(
             "close-tab",
@@ -757,13 +771,18 @@ pub fn rebind(
 
 /// The native menu for `keymap`. `plain` leaves off the key equivalents, so AppKit doesn't
 /// swallow a chord while a shortcut is being recorded.
-pub fn menu(keymap: &Keymap, plain: bool, keys: Keybindings) -> Vec<MenuItem<State>> {
+pub fn menu(
+    keymap: &Keymap,
+    plain: bool,
+    keys: Keybindings,
+    daily_notes: bool,
+) -> Vec<MenuItem<State>> {
     COMMANDS
         .iter()
         .enumerate()
         .filter(|(_, c)| c.visible(keys))
         .map(|(i, c)| {
-            let mut item = MenuItem::new(c.label, c.run);
+            let mut item = MenuItem::new(c.label, c.run).enabled(c.available(daily_notes));
             if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {
                 item = item.key_equivalent(shortcut.clone());
             }
@@ -845,6 +864,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::editor_find::on_key(s, event, tx)
         || crate::modes::key(s, event, tx)
         || crate::slash::on_key(s, event, tx)
+        || crate::daily::menu::on_key(s, event, tx)
         || crate::explorer::on_key(s, event, tx)
     {
         return true;

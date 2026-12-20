@@ -834,7 +834,7 @@ fn editor(
             s.edited(index, tx);
         })
         .on_input_selection(move |s: &mut State, tx: &mut Tx| {
-            crate::slash::changed(s);
+            crate::suggest::changed(s);
             if s.view_of(pane.side, index) == View::Beside && s.notes[index].engine().is_none() {
                 show_caret(s, pane, tx);
             }

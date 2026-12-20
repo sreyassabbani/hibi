@@ -473,7 +473,8 @@ impl State {
         let note = &mut self.notes[i];
         note.tree.observe(&note.edit, now);
         note.reparse(&self.parser);
-        crate::slash::changed(self);
+        crate::suggest::changed(self);
+        crate::daily::edited(self, i);
         self.text_changed(i, tx.clock());
         let note = &mut self.notes[i];
         note.edited_at = Some(tx.clock());
