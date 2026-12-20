@@ -108,11 +108,18 @@ globalThis.previewSpans = (source) => {
   return spans(markdown.parse(withoutFrontmatter(source, end)), end)
 }
 
-// The note being edited. Lezer reuses the parts of its last tree that an edit left alone.
+// The note being edited. Lezer reuses the parts of its last tree that an edit left alone, but
+// walking a long note's whole tree costs far more than parsing the change, so the caller keeps
+// each top-level block's nodes and asks only for the blocks it hasn't seen.
 let fragments = []
 let lastFrontmatter = 0
+let blocks = []
 
-/** Parses `source`, which differs from the last one only between these UTF-16 offsets. */
+/**
+ * Parses `source`, which differs from the last one only between these UTF-16 offsets. Returns
+ * the end of the frontmatter and the root's kind, start and end, then the same three numbers
+ * for each top-level block.
+ */
 globalThis.previewEdit = (source, fromA, toA, toB) => {
   const end = frontmatterEnd(source)
   const kept =
@@ -124,5 +131,33 @@ globalThis.previewEdit = (source, fromA, toA, toB) => {
   const tree = markdown.parse(withoutFrontmatter(source, end), kept)
   fragments = TreeFragment.addTree(tree, kept)
   lastFrontmatter = end
-  return spans(tree, end)
+  const out = [end, tree.type.id, 0, tree.length]
+  blocks = []
+  let root = true
+  tree.iterate({
+    enter(node) {
+      if (root) {
+        root = false
+        return true
+      }
+      out.push(node.type.id, node.from, node.to)
+      blocks.push(node.node)
+      return false
+    },
+  })
+  return out
+}
+
+/**
+ * The nodes of the last parse's top-level blocks at `indexes`: for each, a count of numbers,
+ * then kind, start and end triples measured from the block's start.
+ */
+globalThis.previewBlocks = (indexes) => {
+  const out = []
+  for (const index of indexes) {
+    const nodes = spans(blocks[index].toTree(), 0)
+    out.push(nodes.length)
+    for (const value of nodes) out.push(value)
+  }
+  return out
 }
