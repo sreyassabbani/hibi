@@ -119,6 +119,12 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-clear-undo",
+            "Clear undo history",
+            "delete remove steps privacy",
+        ),
+        entry(
+            Section::Editor,
             "setting-vim-enabled",
             "Vim mode",
             "modal source editing",

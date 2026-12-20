@@ -26,6 +26,8 @@ const GAP_MS: u128 = 180_000;
 pub struct History {
     pub folder: Option<PathBuf>,
     panel: Option<Panel>,
+    /// Asking before every note's undo steps go.
+    confirm_clear: bool,
     /// Writes undo trees off the UI thread.
     pub writer: crate::disk::Writer,
     /// Milliseconds tests move the clock ahead by.
@@ -180,8 +182,13 @@ impl History {
         }
     }
 
+    /// Whether a History dialog is up.
     pub fn open(&self) -> bool {
-        self.panel.is_some()
+        self.panel.is_some() || self.confirm_clear
+    }
+
+    pub fn ask_clear(&mut self) {
+        self.confirm_clear = true;
     }
 
     /// Record the old bytes before replacing a file. Returns when the version holding them
@@ -520,6 +527,52 @@ fn act(s: &mut State, tx: &mut Tx) {
     s.focus_active(tx);
 }
 
+fn keep_history(s: &mut State, _: &mut Tx) {
+    s.history.confirm_clear = false;
+}
+
+/// Forgets open notes' undo steps and every note's kept ones.
+fn clear_history(s: &mut State, _: &mut Tx) {
+    s.history.confirm_clear = false;
+    for note in &mut s.notes {
+        note.edit.clear_history();
+        note.tree = Tree::new(&note.edit.text);
+    }
+    if let Err(err) = s.history.clear_undo() {
+        s.ui.error = Some(format!("Couldn’t remove saved undo history. {err}"));
+    }
+}
+
+fn confirm_clear(k: &Kit, overlays: &mut Vec<El>) {
+    let actions = row()
+        .w_full()
+        .padding(metrics::SPACE_4)
+        .gap(metrics::SPACE_2)
+        .justify_end()
+        .child(
+            Button::new("Cancel")
+                .on_press(keep_history)
+                .build(k)
+                .key("cancel-clear-undo-history"),
+        )
+        .child(
+            Button::new("Clear")
+                .variant(ButtonVariant::Danger)
+                .on_press(clear_history)
+                .build(k)
+                .key("confirm-clear-undo-history"),
+        );
+    Dialog::alert("clear-undo", "Clear undo history?")
+        .description("Open and closed notes lose their undo steps. You can’t undo this.")
+        .open(true)
+        .width(400.0)
+        .fit()
+        .close_button(false)
+        .on_close_tx(keep_history)
+        .child(actions)
+        .build(k, overlays);
+}
+
 const LIST: &str = "history-entries";
 
 /// Arrows, Home, End and Return in the list, as a listbox and a tree take them.
@@ -614,6 +667,9 @@ fn note_of_list(message: &str) -> El {
 }
 
 pub fn overlay(s: &State, window: (f32, f32), k: &Kit, overlays: &mut Vec<El>) {
+    if s.history.confirm_clear {
+        return confirm_clear(k, overlays);
+    }
     let Some(panel) = &s.history.panel else {
         return;
     };

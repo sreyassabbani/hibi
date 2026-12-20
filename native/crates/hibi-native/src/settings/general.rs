@@ -3,7 +3,7 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider, Switch};
+use rune_kit::{Button, Kit, Select, SelectAppearance, SelectOption, Slider, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
@@ -211,6 +211,14 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                         }
                     })
                     .build(k).key("keep-undo"),
+            ), setting(
+                theme,
+                "setting-clear-undo",
+                "Clear undo history",
+                "Removes the undo steps of open notes and the ones kept for closed notes.".into(),
+                Button::new("Clear")
+                    .on_press(|s: &mut State, _: &mut Tx| s.history.ask_clear())
+                    .build(k).key("clear-undo-history"),
             )],
         ))
         .child(section(
