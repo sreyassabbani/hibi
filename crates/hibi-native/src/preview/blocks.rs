@@ -5,10 +5,9 @@ use rune::{Color, LineFill, LineLayout, Span, TextStyle};
 use super::{Action, Ctx, EM, Gap, Hit, LEADING, LINE, heading_level, heading_size};
 use crate::color;
 
-/// The empty space a blockquote's 20px padding and 1px bar take before its text.
-const QUOTE_INDENT: &str = "\u{2003}\u{2004}";
-const ALERT_INDENT: &str = "\u{2003}";
-/// Lines that hold a code block's padding are `--space-4` outside its text.
+/// How far each level of a quote sets its text in from the bar.
+const QUOTE_INSET: f32 = 20.0;
+/// The space a code block's surface leaves around its text.
 pub const CODE_PADDING: f32 = 16.0;
 
 impl Ctx<'_> {
@@ -25,20 +24,19 @@ impl Ctx<'_> {
     /// the space before it. The text stays in place when the caret reveals the Markdown marker,
     /// so the source's own indentation never shows (`.hibi-lp-list-mark`).
     fn hang(&mut self, i: usize, item: usize, shown: f32) {
-        if self.ancestor(item, |k| k == "Blockquote").is_some() {
-            return;
-        }
+        let inset = self.quote_depth(item) as f32 * QUOTE_INSET;
+        let lead = |b: &u8| matches!(b, b' ' | b'\t') || (inset > 0.0 && *b == b'>');
         let mut depth = 1.0;
         let mut at = item;
         while let Some(outer) = self.ancestor(at, |k| k == "ListItem") {
             depth += 1.0;
             at = outer;
         }
-        let text_x = depth * 1.5 * EM;
+        let text_x = inset + depth * 1.5 * EM;
         let mark = self.range(i);
         let line = self.line_start(mark.start);
         // An item that starts on its parent's line has no line of its own to lay out.
-        if self.src[line..mark.start].trim().is_empty() {
+        if self.src[line..mark.start].bytes().all(|b| lead(&b)) {
             self.conceal(line..mark.start);
             let number = self.line_number(line);
             let layout = LineLayout {
@@ -58,10 +56,7 @@ impl Ctx<'_> {
             let mut at = self.line_start(range.start);
             while at < range.end {
                 if at > line {
-                    let indent = self.src[at..]
-                        .bytes()
-                        .take_while(|b| matches!(b, b' ' | b'\t'))
-                        .count();
+                    let indent = self.src[at..].bytes().take_while(lead).count();
                     self.conceal(at..at + indent);
                     let number = self.line_number(at);
                     let layout = LineLayout {
@@ -179,6 +174,16 @@ impl Ctx<'_> {
         })
     }
 
+    /// How many quotes hold node `i`.
+    fn quote_depth(&self, mut i: usize) -> usize {
+        let mut depth = 0;
+        while let Some(quote) = self.ancestor(i, |k| k == "Blockquote") {
+            depth += 1;
+            i = quote;
+        }
+        depth
+    }
+
     pub fn blockquote(&mut self, i: usize) {
         let range = self.range(i);
         // Continuation lines keep their marks inside the paragraph.
@@ -198,19 +203,40 @@ impl Ctx<'_> {
             let name = tag.split(']').next()?;
             (!name.is_empty() && tag.contains(']')).then(|| (start, name.to_owned()))
         });
-        let indent = if callout.is_some() {
-            ALERT_INDENT
-        } else {
-            QUOTE_INDENT
-        };
         for &mark in &marks {
-            let mark_range = self.range(mark);
-            if self.touched(&mark_range) {
-                self.marker(mark_range, EM);
+            let mark = self.range(mark);
+            if self.marks_shown && self.touched(&mark) {
+                self.marker(mark, EM);
             } else {
-                let hidden = self.with_space(mark_range);
-                self.replace(hidden, indent);
+                let hidden = self.with_space(mark);
+                self.conceal(hidden);
             }
+        }
+        // Every line starts and wraps at the same place, and a marker that shows hangs in the
+        // space before it, so nothing moves when the caret enters the quote.
+        let depth = self.quote_depth(i) + 1;
+        let text_x = depth as f32 * QUOTE_INSET;
+        let mut at = self.line_start(range.start);
+        while at < range.end {
+            let end = self.line_end(at);
+            let shown = if self.marks_shown && self.touched(&(at..end + 1)) {
+                let marks = self.src[at..end]
+                    .bytes()
+                    .take_while(|b| matches!(b, b' ' | b'\t' | b'>'))
+                    .filter(|b| *b == b'>')
+                    .count();
+                marks as f32 * (width(">", EM * 0.8) + width(" ", EM))
+            } else {
+                0.0
+            };
+            let number = self.line_number(at);
+            let layout = LineLayout {
+                first_line_x: (text_x - shown).max(0.0),
+                wrap_x: text_x,
+                nowrap: false,
+            };
+            self.out.indents.push((number, layout));
+            at = end + 1;
         }
         match callout {
             Some((start, name)) => {
@@ -242,9 +268,13 @@ impl Ctx<'_> {
                 }
             }
             None => {
-                self.out.fills.push(
-                    LineFill::new(range.start, range.end).left_bar(1.0, color(self.theme.border)),
-                );
+                // An inner quote is set in further; the outer one draws the bar.
+                if depth == 1 {
+                    let bar = color(self.theme.syntax_quote).alpha(0.4);
+                    self.out
+                        .fills
+                        .push(LineFill::new(range.start, range.end).left_bar(3.0, bar));
+                }
                 self.style(Span::new(range.start, range.end).color(color(self.theme.syntax_quote)));
             }
         }
@@ -322,7 +352,7 @@ impl Ctx<'_> {
             Margin(size * 1.4, size * 0.6)
         } else {
             match kind {
-                "HorizontalRule" => Margin(32.0, 32.0),
+                "HorizontalRule" => Margin(16.0, 16.0),
                 "Table" => Margin(20.0, 20.0),
                 "Blockquote" | "FencedCode" | "CodeBlock" => Margin(16.0, 16.0),
                 _ => Margin(0.0, 16.0),
@@ -384,12 +414,7 @@ impl Ctx<'_> {
             if let Some(&next) = siblings.get(n + 1) {
                 self.gap(block, next, n > 0, siblings.len() > n + 2);
             } else if self.kind(block) == "HorizontalRule" {
-                let at = self.range(block).start;
-                self.out.gaps.push(Gap {
-                    at,
-                    height: 1.0,
-                    rule: Some(0.0),
-                });
+                self.push_gap(self.range(block).start, 0.0, true);
             }
             if self.is_container(block) {
                 let inner = self.blocks_of(block);
@@ -398,28 +423,16 @@ impl Ctx<'_> {
         }
     }
 
-    /// A byte on the last source line of `block`.
+    /// A byte on the last line of `block` with any text.
     fn block_end(&self, block: usize) -> usize {
-        let end = self.range(block).end.min(self.src.len());
-        if end > 0 && self.src.as_bytes()[end - 1] == b'\n' {
-            end - 1
-        } else {
-            end
-        }
+        let range = self.range(block);
+        let text = self.src[range.clone()].trim_end_matches([' ', '\t', '\n', '>']);
+        range.start + text.len()
     }
 
-    /// Where the last line `block` shows is, as a byte a gap can hang below. A code block's
-    /// concealed closing fence doesn't count.
-    fn last_line(&self, block: usize) -> usize {
-        if matches!(self.kind(block), "FencedCode" | "CodeBlock") {
-            self.code_end(block)
-        } else {
-            self.block_end(block)
-        }
-    }
-
-    /// The space between two sibling blocks: the larger of the margins, made of a gap below the
-    /// first block, with its first blank line concealed when nobody is typing there.
+    /// The space between two sibling blocks: the larger of their margins, less the lines between
+    /// them. Those lines are text like any other, so the caret can always reach them and nothing
+    /// moves when it does.
     fn gap(&mut self, prev: usize, next: usize, has_prev: bool, next_has_next: bool) {
         let mut height = self
             .collapsed(prev, has_prev, true, false)
@@ -431,41 +444,30 @@ impl Ctx<'_> {
             if let Some(level) = heading_level(kind) {
                 height -= heading_size(level) * (LEADING - 1.3) / 2.0;
             }
-            if matches!(kind, "FencedCode" | "CodeBlock") {
+            if kind == "CodeBlock" {
                 height += CODE_PADDING;
             }
         }
-        let at = self.last_line(prev);
-        let after = self.line_end(self.block_end(prev)) + 1;
+        let at = self.block_end(prev);
+        let after = self.line_end(at) + 1;
         let next_line = self.line_start(self.range(next).start);
-        // `---` takes its own line as the space above it, and a rule goes under it.
-        if self.kind(next) == "HorizontalRule" {
-            height -= LINE;
-        }
-        let rule = (self.kind(prev) == "HorizontalRule").then_some(0.0);
         if after < next_line {
-            // Lines between the blocks. The first becomes the gap unless it holds the caret.
-            let blank_end = self.line_end(after);
-            let blank = after..blank_end;
-            let blank_line = self.src[blank.clone()].trim().is_empty();
-            if blank_line && blank_end < self.src.len() {
-                let active = self.sel.start <= blank_end && self.sel.end >= after;
-                if !active {
-                    self.conceal(after..blank_end + 1);
-                    self.push_gap(at, height, rule);
-                    return;
-                }
-            }
-            self.push_gap(at, 0.0, rule);
-            return;
+            height -= self.src[after..next_line].matches('\n').count() as f32 * LINE;
         }
-        self.push_gap(at, height, rule);
+        self.push_gap(at, height, self.kind(prev) == "HorizontalRule");
     }
 
-    fn push_gap(&mut self, at: usize, height: f32, rule: Option<f32>) {
-        let height = height.max(0.0) + rule.map_or(0.0, |_| 1.0);
+    /// Adds space below the line that holds byte `at`, and the line of a `---` through it.
+    fn push_gap(&mut self, at: usize, height: f32, rule: bool) {
+        // The rule is a widget, which needs some height to be drawn.
+        let height = height.max(if rule { 1.0 } else { 0.0 });
         if height > 0.0 {
+            let rule = (rule && !self.touched(&self.line(at))).then_some(-LINE / 2.0);
             self.out.gaps.push(Gap { at, height, rule });
         }
+    }
+
+    fn line(&self, at: usize) -> std::ops::Range<usize> {
+        self.line_start(at)..self.line_end(at)
     }
 }

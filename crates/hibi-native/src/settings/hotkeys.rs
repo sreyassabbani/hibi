@@ -183,9 +183,6 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
 
     let mut rows = Vec::new();
     for (i, info) in commands::all().iter().enumerate() {
-        if !info.visible(s.editing_keys()) {
-            continue;
-        }
         let haystack = format!("{} {}", info.category, info.name).to_lowercase();
         if !haystack.contains(query) {
             continue;

@@ -78,9 +78,13 @@ Markers such as `**` hide until the caret is on their line.
   list or quote and Tab nests items.
 - **Links.** ⌘-click opens a link or wikilink, and so does ⇧↵ with the caret in
   one.
-- **Blocks.** Hover over a block to show its grip, and drag it to reorder the
-  block. **Move block up** and **Move block down** are in the command palette.
-  Vim and Helix modes leave the grip out.
+- **Blank lines.** Every blank line in the file is a line you can click, select
+  and type on. Moving the caret or selecting never shifts other text.
+- **Quotes.** The `>` marks stay hidden and the text wraps clear of the bar.
+  Backspace at the start of a quoted line takes it out of the quote. Vim and
+  Helix modes show the marks on the caret's line.
+- **Blocks.** Hover over a block to show its grip. Click the grip to select the
+  block, or drag it to move the block. Vim and Helix modes leave the grip out.
 - **Slash menu.** Type `/` at the start of a line to insert a snippet.
 - **Tables and images.** Clicking a table cell shows the table's Markdown with
   the caret in that cell. Local images show below their source line.

@@ -282,30 +282,3 @@ fn long_note_click_toggles_checkbox() {
         "clicking checkbox in a long note should toggle it"
     );
 }
-
-#[test]
-fn long_note_block_move_is_one_undo_step() {
-    let source = long_note();
-    let mut rt = runtime(&source);
-    rt.click("note-editor");
-    let p0 = source.find("Paragraph 0").unwrap();
-    rt.state.notes[0].edit.set_caret(p0);
-    rt.frame(DT);
-
-    command(&mut rt, 'k', Mods::NONE);
-    rt.ime(Ime::Commit("Move Block Down".into()));
-    rt.frame(DT);
-    rt.key(KeyEvent {
-        key: Key::Enter,
-        mods: Mods::NONE,
-    });
-    rt.frame(DT);
-    let moved = rt.state.notes[0].edit.text.clone();
-    assert_ne!(moved, source, "block should have moved");
-
-    command(&mut rt, 'z', Mods::NONE);
-    assert_eq!(
-        rt.state.notes[0].edit.text, source,
-        "block move should undo in one step"
-    );
-}

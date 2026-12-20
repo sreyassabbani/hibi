@@ -1,14 +1,15 @@
 //! A grip in the formatted editor's gutter. Rune owns pointer capture and the drag preview.
 
 use hibi_theme::Colors;
+use hibi_theme::metrics;
 use rune::{Cursor, DragPayload, El, PointerEvent, Transition, Tx, col, el};
 use rune_kit::Kit;
 
-use crate::blocks::{Direction, Move};
+use crate::blocks::Move;
 use crate::panes::Pane;
 use crate::prefs::Keybindings;
 use crate::session::{Note, State};
-use crate::{color, icons, menus, ui};
+use crate::{color, icons, ui};
 
 const GRIP_WIDTH: f32 = 22.0;
 const GRIP_HEIGHT: f32 = 26.0;
@@ -60,10 +61,26 @@ struct Drop {
     y: f32,
 }
 
+/// The block whose grip was clicked, and where it is in the gutter's column.
+#[derive(Clone, Copy, PartialEq)]
+struct Selected {
+    handle: Handle,
+    y: f32,
+    height: f32,
+}
+
 #[derive(Default)]
 pub struct Ui {
     hover: Option<Handle>,
+    selected: Option<Selected>,
     drop: Option<Drop>,
+}
+
+impl Ui {
+    /// Lets go of the selected block. Returns whether there was one.
+    pub fn deselect(&mut self) -> bool {
+        self.selected.take().is_some()
+    }
 }
 
 pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, kit: &Kit) -> El {
@@ -72,9 +89,26 @@ pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, ki
         return col().w_full().px(padding).child(field);
     }
     let padding = padding.max(GUTTER);
+    let here = |handle: &Handle| handle.block.pane == pane && handle.block.valid(s);
+    let selected = s.block_drag.selected.filter(|sel| here(&sel.handle));
     let mut root = col()
         .w_full()
         .px(padding)
+        .children(selected.map(|sel| {
+            let outset = crate::preview::CODE_PADDING;
+            el().key("block-selected")
+                .pin(
+                    Some(padding - outset),
+                    Some(sel.y),
+                    Some(padding - outset),
+                    None,
+                )
+                .h(sel.height)
+                .radius(metrics::RADIUS_CONTROL)
+                .fill(color(theme.ink).alpha(0.08))
+                .transition(Transition::opacity())
+                .a11y_hidden()
+        }))
         .child(field)
         .on_pointer_move_local(move |s: &mut State, point, tx| {
             let on_grip = s.block_drag.hover.is_some_and(|handle| {
@@ -129,20 +163,25 @@ pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, ki
                 .a11y_hidden(),
         );
     }
-    if let Some(handle) = s
+    let hover = s.block_drag.hover.filter(here);
+    let held = selected
+        .map(|sel| sel.handle)
+        .filter(|held| hover.is_none_or(|hover| hover.block != held.block));
+    if !s.modal() {
+        root = root
+            .children(held.map(|handle| grip(s, "block-grip-selected", handle, padding, kit)))
+            .children(hover.map(|handle| grip(s, "block-grip", handle, padding, kit)));
+    }
+    root
+}
+
+fn grip(s: &State, key: &'static str, handle: Handle, padding: f32, kit: &Kit) -> El {
+    let block = handle.block;
+    let on = s
         .block_drag
-        .hover
-        .filter(|h| h.block.pane == pane && h.block.valid(s))
-        && !s.modal()
-    {
-        let block = handle.block;
-        let grip = ui::tool(
-            "block-grip",
-            "Move block",
-            &icons::GRIP_VERTICAL,
-            false,
-            kit,
-        )
+        .selected
+        .is_some_and(|sel| sel.handle.block == block);
+    ui::tool(key, "Select or drag block", &icons::GRIP_VERTICAL, on, kit)
         .size(GRIP_WIDTH, GRIP_HEIGHT)
         .absolute(padding - GUTTER, handle.top)
         .transition(Transition::opacity())
@@ -150,26 +189,44 @@ pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, ki
         .on_drag_payload(move |s: &State| {
             (block.valid(s) && !s.modal()).then(|| DragPayload::new(block))
         })
-        .drag_preview_label(drag_label(&s.notes[index], block))
+        .drag_preview_label(drag_label(&s.notes[block.index], block))
         .on_payload_drag_end(|s: &mut State, _, _| {
-            s.block_drag.drop = None;
-            s.block_drag.hover = None;
+            s.block_drag = Ui::default();
         })
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            if block.valid(s)
-                && let Some(point) = tx.press_point()
-            {
-                menus::open(s, menus::Target::Block(block), point.window());
+            if block.valid(s) {
+                select(s, handle, tx);
             }
         })
-        .on_secondary_press(move |s: &mut State, point, _| {
-            if block.valid(s) {
-                menus::open(s, menus::Target::Block(block), point);
+}
+
+/// Marks the block as selected, over everything it draws.
+fn select(s: &State, handle: Handle, tx: &mut Tx) {
+    let block = handle.block;
+    let text = &s.notes[block.index].edit.text;
+    let range = s.notes[block.index].blocks().range(block.node);
+    let end = range.start + text[range.clone()].trim_end().len();
+    let next = text[end..].find('\n').map(|i| end + i + 1);
+    let key = block.pane.editor();
+    tx.text_line(key, range.start, move |_: &mut State, first, tx| {
+        let Some(first) = first else { return };
+        // A table or formula draws below its line, so a block ends where the next line starts.
+        tx.text_line(key, next.unwrap_or(end), move |s: &mut State, last, tx| {
+            let last = last.unwrap_or(first).rect;
+            let bottom = last[1] + if next.is_some() { 0.0 } else { last[3] };
+            let selected = Selected {
+                handle,
+                y: handle.top + (GRIP_HEIGHT - first.rect[3]) / 2.0,
+                height: (bottom - first.rect[1]).max(first.rect[3]),
+            };
+            if s.block_drag.selected == Some(selected) {
+                tx.live_only();
+            } else {
+                tx.animated();
             }
+            s.block_drag.selected = Some(selected);
         });
-        root = root.child(grip);
-    }
-    root
+    });
 }
 
 fn drag_label(note: &Note, block: Block) -> String {
@@ -283,38 +340,6 @@ fn set_drop(s: &mut State, drop: Option<Drop>, tx: &mut Tx) {
         tx.animated();
     }
     s.block_drag.drop = drop;
-}
-
-pub fn can_step(s: &State, block: Block, direction: Direction) -> bool {
-    block.valid(s)
-        && s.notes[block.index]
-            .blocks()
-            .sibling(block.node, direction)
-            .is_some()
-}
-
-pub fn step_block(s: &mut State, block: Block, direction: Direction, tx: &mut Tx) {
-    if can_step(s, block, direction)
-        && let Some(target) = s.notes[block.index].blocks().sibling(block.node, direction)
-    {
-        move_beside(s, block, target, direction == Direction::Down, tx);
-    }
-}
-
-pub fn step(s: &mut State, direction: Direction, tx: &mut Tx) {
-    let Some(index) = s.active_note() else { return };
-    let pane = s.pane();
-    if s.modal() || !enabled(s.editing_keys()) || !s.formatted_pane(pane, index) {
-        return;
-    }
-    let note = &s.notes[index];
-    let selection = (note.edit.anchor, note.edit.focus);
-    if let Some(moved) = note
-        .blocks()
-        .step(direction, selection, |text| s.parser.parse(text).ok())
-    {
-        apply(s, pane, index, moved, tx);
-    }
 }
 
 fn move_beside(s: &mut State, block: Block, target: usize, after: bool, tx: &mut Tx) {

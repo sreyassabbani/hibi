@@ -69,7 +69,7 @@ pub struct Hit {
 }
 
 /// Vertical space below the line that holds byte `at`, with an optional 1px rule `rule` points
-/// from its top.
+/// below its top. A negative `rule` is over the line itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gap {
     pub at: usize,
@@ -193,6 +193,8 @@ pub(crate) struct Ctx<'a> {
     pub sel: Range<usize>,
     pub theme: &'a Colors,
     pub out: Preview,
+    /// Whether quote marks show around the caret. Vim and Helix edit them as text.
+    pub marks_shown: bool,
     /// Where each line starts, filled when a list first needs line numbers.
     starts: Vec<usize>,
 }
@@ -213,6 +215,7 @@ impl<'a> Ctx<'a> {
             sel,
             theme,
             out: Preview::default(),
+            marks_shown: false,
             starts: Vec::new(),
         }
     }
@@ -367,6 +370,7 @@ impl Preview {
         let tree = Tree::of(note);
         let mut cx = Ctx::new(&note.edit.text, &note.nodes, &tree, active, theme);
         cx.out.window = window;
+        cx.marks_shown = s.editing_keys() != crate::prefs::Keybindings::Standard;
         let typst_math = s.typst_display_math(index);
         let mut drawn_to = 0;
         for i in 0..cx.nodes.len() {
@@ -621,8 +625,8 @@ impl Ctx<'_> {
 pub fn gap_widget(gap: &Gap, theme: &Colors) -> El {
     match gap.rule {
         Some(top) => col()
-            .child(el().h(top))
-            .child(el().w_full().h(1.0).fill(color(theme.border))),
+            .w_full()
+            .child(el().w_full().h(1.0).mt(top).fill(color(theme.border))),
         None => el(),
     }
 }

@@ -12,8 +12,7 @@ fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
     if change(s, |prefs| prefs.mode = mode) {
         // Recolor the whole window in one frame. A tween would pass through muddy greys.
         tx.instant();
-        let keys = s.editing_keys();
-        s.ui.sync(keys, tx);
+        s.ui.sync(tx);
     }
 }
 

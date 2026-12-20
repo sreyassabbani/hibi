@@ -517,7 +517,7 @@ fn editing_cost_breakdown() {
 }
 
 #[test]
-fn blocks_move_by_grip_menu_and_drag_then_undo() {
+fn a_grip_selects_its_block_and_drags_it() {
     let source = "# First\n\nSecond 🌿\n\nThird";
     let mut state = State::load(None).unwrap();
     state.add(
@@ -542,12 +542,22 @@ fn blocks_move_by_grip_menu_and_drag_then_undo() {
         panic!("a grip should appear beside the hovered block");
     };
     grip(&mut rt);
+    // Clicking the grip marks the block, and both stay when the pointer moves on.
     rt.click("block-grip");
     settle(&mut rt);
-    rt.click("menu-block-up");
+    assert!(rt.find("block-selected").is_some());
+    let [x, y, _, h] = locate(&rt, "Third");
+    rt.pointer_move(x + 12.0, y + h / 2.0);
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert!(rt.find("block-selected").is_some());
+    assert!(rt.find("block-grip-selected").is_some());
+    // A click in the text lets go.
+    rt.pointer_down(x + 12.0, y + h / 2.0);
+    rt.pointer_up(x + 12.0, y + h / 2.0);
     settle(&mut rt);
-    assert_eq!(rt.state.notes[0].edit.text, "Second 🌿\n\n# First\n\nThird");
-    command(&mut rt, 'z');
+    assert!(rt.find("block-selected").is_none());
     assert_eq!(rt.state.notes[0].edit.text, source);
 
     let grip = grip(&mut rt);
@@ -585,31 +595,6 @@ fn blocks_move_by_grip_menu_and_drag_then_undo() {
     rt.pointer_move(x + 12.0, y + h / 2.0);
     rt.frame(DT);
     assert!(rt.find("block-grip").is_none());
-}
-
-#[test]
-fn blocks_move_from_the_command_palette_in_the_formatted_pane() {
-    let source = "First\n\nSecond";
-    let mut state = State::load(None).unwrap();
-    state.add(
-        "Blocks.md".into(),
-        crate::session::Origin::Sample,
-        source.into(),
-    );
-    state.set_views(View::Beside);
-    let mut rt = runtime(state);
-    let [x, y, _, h] = rt.text_line(EDITOR, 0).unwrap().rect;
-    rt.pointer_down(x + 5.0, y + h / 2.0);
-    rt.pointer_up(x + 5.0, y + h / 2.0);
-    rt.frame(DT);
-    command(&mut rt, 'k');
-    settle(&mut rt);
-    rt.ime(Ime::Commit("Move block down".into()));
-    settle(&mut rt);
-    rt.key(KeyEvent::from(Key::Enter));
-    settle(&mut rt);
-    assert_eq!(rt.state.notes[0].edit.text, "Second\n\nFirst");
-    assert_eq!(rt.state.editor(), EDITOR);
 }
 
 #[test]

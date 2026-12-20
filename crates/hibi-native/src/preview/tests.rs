@@ -64,11 +64,11 @@ fn hides_syntax_off_the_active_line_and_keeps_raw_offsets() {
     let on_heading = preview(source, "Garden");
     assert_eq!(
         hidden(source, &on_heading),
-        ["\n", "**", "**", "`", "`", "[", "](https://example.org)"]
+        ["**", "**", "`", "`", "[", "](https://example.org)"]
     );
     // On the paragraph's line, its markers stay and the heading's hide.
     let on_text = preview(source, "slowly");
-    assert_eq!(hidden(source, &on_text), ["# ", "\n"]);
+    assert_eq!(hidden(source, &on_text), ["# "]);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn setext_headings_hide_their_underline() {
         hidden(source, &p),
         ["\n====="]
             .iter()
-            .chain(&["\n"])
+            .chain(&[""; 0])
             .copied()
             .collect::<Vec<_>>()
     );
@@ -157,11 +157,11 @@ fn emphasis_strong_strike_highlight_and_code() {
     assert_eq!(code.color, Some(rgb(light().code_ink)));
     assert_eq!(
         hidden(source, &p),
-        ["*", "*", "**", "**", "~~", "~~", "==", "==", "`", "`", "\n"]
+        ["*", "*", "**", "**", "~~", "~~", "==", "==", "`", "`"]
     );
     // On the line they stay, muted.
     let p = preview(source, "strong");
-    assert_eq!(hidden(source, &p), ["\n"]);
+    assert_eq!(hidden(source, &p), [""; 0]);
     assert_eq!(
         style_at(&p, source.find("**strong").unwrap()).color,
         Some(rgb(light().muted))
@@ -181,7 +181,7 @@ fn links_show_their_text_and_open_their_url() {
     let p = preview(source, "");
     assert_eq!(
         hidden(source, &p),
-        ["[", "](https://docs.hibi.garden/)", "<", ">", "\n"]
+        ["[", "](https://docs.hibi.garden/)", "<", ">"]
     );
     let link = style_at(&p, 2);
     assert_eq!(link.color, Some(rgb(light().syntax_link)));
@@ -202,17 +202,14 @@ fn links_show_their_text_and_open_their_url() {
             .is_none()
     );
     let p = preview(source, "Hibi");
-    assert_eq!(hidden(source, &p), ["\n"]);
+    assert_eq!(hidden(source, &p), [""; 0]);
 }
 
 #[test]
 fn wikilinks_show_their_label_and_hide_the_rest() {
     let source = "See [[Reading list]] and [[Reading list|the books]].\n\nend";
     let p = preview(source, "");
-    assert_eq!(
-        hidden(source, &p),
-        ["[[", "]]", "[[Reading list|", "]]", "\n"]
-    );
+    assert_eq!(hidden(source, &p), ["[[", "]]", "[[Reading list|", "]]"]);
     assert_eq!(
         style_at(&p, source.find("Reading").unwrap()).underline,
         Some(rgb(light().syntax_link))
@@ -228,7 +225,7 @@ fn wikilinks_show_their_label_and_hide_the_rest() {
         ]
     );
     let p = preview(source, "See");
-    assert_eq!(hidden(source, &p), ["\n"]);
+    assert_eq!(hidden(source, &p), [""; 0]);
 }
 
 #[test]
@@ -260,7 +257,7 @@ fn tasks_become_checkboxes_that_toggle() {
     let p = preview(source, "");
     assert_eq!(replaced(source, &p), [("[ ]", "☐"), ("[x]", "☑")]);
     // The bullet gives way to the box.
-    assert_eq!(hidden(source, &p), ["- ", "- ", "\n"]);
+    assert_eq!(hidden(source, &p), ["- ", "- "]);
     assert_eq!(
         p.hits,
         [
@@ -286,13 +283,14 @@ fn quotes_have_a_bar_and_callouts_a_color() {
     let p = preview(source, "");
     let quote = &p.fills[0];
     assert_eq!((quote.start, quote.end), (0, 15));
-    assert_eq!(quote.left_bar, Some((1.0, rgb(light().border))));
+    assert_eq!(quote.left_bar.unwrap().0, 3.0);
     assert_eq!(style_at(&p, 2).color, Some(rgb(light().syntax_quote)));
-    // The mark is replaced by the quote's indent, not shown.
+    // The marks hide, and every line of the quote starts and wraps at the same place.
+    assert_eq!(hidden(source, &p).iter().filter(|h| **h == "> ").count(), 4);
     assert!(
-        replaced(source, &p)
+        p.indents
             .iter()
-            .any(|(from, to)| *from == "> " && to.contains('\u{2003}'))
+            .all(|(_, line)| (line.first_line_x, line.wrap_x) == (20.0, 20.0))
     );
     let callout = &p.fills[1];
     assert_eq!(callout.left_bar, Some((3.0, rgb(light().status_warning))));
@@ -319,12 +317,11 @@ fn quotes_have_a_bar_and_callouts_a_color() {
 fn fenced_code_is_mono_on_the_code_background_with_colored_tokens() {
     let source = "text\n\n```rust\nfn main() {\n    let s = \"hi\"; // c\n}\n```\n\nend";
     let p = preview(source, "end");
-    let body = source.find("fn main").unwrap()..source.find("\n```\n\nend").unwrap();
-    assert_eq!(hidden(source, &p), ["\n", "```rust\n", "\n```", "\n"]);
+    assert_eq!(hidden(source, &p), ["```"]);
     let fill = &p.fills[0];
     assert_eq!(
-        (fill.start as usize, fill.end as usize),
-        (body.start, body.end)
+        &source[fill.start as usize..fill.end as usize],
+        "```rust\nfn main() {\n    let s = \"hi\"; // c\n}\n```"
     );
     assert_eq!(fill.bg, Some(rgb(light().code_background)));
     let plain = style_at(&p, source.find("main").unwrap() + 1);
@@ -344,13 +341,12 @@ fn fenced_code_is_mono_on_the_code_background_with_colored_tokens() {
     );
     // Editing reveals both fences inside the same padded surface.
     let p = preview(source, "let s");
-    assert!(!hidden(source, &p).contains(&"```rust\n"));
+    assert!(!hidden(source, &p).contains(&"```"));
     assert_eq!(p.fills[0].start as usize, source.find("```rust").unwrap());
     assert_eq!(
         style_at(&p, source.find("```rust").unwrap()).color,
         Some(rgb(light().muted))
     );
-    assert_eq!(p.fills[0].outset_y, super::CODE_PADDING);
 }
 
 #[test]
@@ -365,23 +361,21 @@ fn code_without_a_known_language_stays_plain_and_indented_code_is_a_block() {
 }
 
 #[test]
-fn rules_hide_their_text_and_draw_a_line_below() {
+fn rules_hide_their_text_and_draw_a_line_through_it() {
     let source = "above\n\n---\n\nbelow";
     let p = preview(source, "below");
     assert!(hidden(source, &p).contains(&"---"));
     let rule = p.gaps.iter().find(|g| g.rule.is_some()).unwrap();
     assert_eq!(rule.at, source.find("---").unwrap() + 3);
-    // 32px above and below the 1px rule, less the line the `---` itself keeps.
-    assert_eq!(rule.height, 32.0 + 1.0);
-    let before = p.gaps.iter().find(|g| g.at < rule.at).unwrap();
-    assert_eq!(before.height, 32.0 - 28.0);
+    // It is drawn through the line the `---` keeps.
+    assert_eq!((rule.rule, rule.height), (Some(-14.0), 1.0));
     let p = preview(source, "---");
     assert!(!hidden(source, &p).contains(&"---"));
 }
 
 #[test]
-fn blocks_are_spaced_by_collapsed_margins_not_blank_lines() {
-    let source = "# Title\n\nPara one.\n\nPara two.\n\n- a\n- b\n\nend";
+fn blank_lines_are_lines_and_margins_only_add_what_they_lack() {
+    let source = "# Title\nPara one.\n\nPara two.\n\n- a\n- b\n\n# Next\n\n\nend";
     let p = preview(source, "end");
     let gap = |at: &str| {
         let at = source.find(at).unwrap() + at.len();
@@ -390,28 +384,13 @@ fn blocks_are_spaced_by_collapsed_margins_not_blank_lines() {
     // The heading's 0.6em margin (18) against the paragraph's 0, less the extra leading below.
     let leading = 30.0 * (1.75 - 1.3) / 2.0;
     assert_eq!(gap("Title"), Some(18.0 - leading));
-    assert_eq!(gap("Para one."), Some(16.0));
-    assert_eq!(gap("Para two."), Some(16.0));
+    assert_eq!(gap("Para one."), None);
     assert_eq!(gap("- a"), Some(4.8));
-    // Each blank line between blocks is folded into its gap.
-    assert_eq!(hidden(source, &p).iter().filter(|h| **h == "\n").count(), 4);
-    // A caret on a blank line keeps it.
-    let nodes = hibi_lezer_md::parse(source).unwrap();
-    let blank = source.find("\n\nPara one").unwrap() + 1;
-    let p = Preview::new(source, &nodes, blank..blank, light());
-    assert!(!p.concealed.contains(&(blank..blank + 1)));
-}
-
-#[test]
-fn a_heading_after_a_paragraph_takes_its_larger_top_margin() {
-    let source = "text\n\n## Next\n\nend";
-    let p = preview(source, "end");
-    let leading = 24.0 * (1.75 - 1.3) / 2.0;
-    let at = "text".len();
-    assert_eq!(
-        p.gaps.iter().find(|g| g.at == at).unwrap().height,
-        24.0 * 1.4 - leading
-    );
+    // A larger margin makes up the rest over the blank line.
+    let before = gap("- b").unwrap();
+    assert!((before - (42.0 - leading - 28.0)).abs() < 0.01);
+    assert_eq!(gap("Next"), None);
+    assert!(!hidden(source, &p).contains(&"\n"));
 }
 
 #[test]

@@ -31,7 +31,7 @@ use rune_kit::shell::{Sidebar, SidebarRow};
 use rune_kit::{Kit, SelectState, ShortcutRecorderState, Switch};
 
 use crate::commands::{self, Keymap};
-use crate::prefs::{Keybindings, Prefs};
+use crate::prefs::Prefs;
 use crate::session::State;
 use crate::status::Counter;
 use crate::{SANS, color, icons, ui};
@@ -164,7 +164,7 @@ pub struct Ui {
     pub picked: Option<(Section, String)>,
     /// Lets the settings reach the native menu, which only the running app can replace.
     pub menu_slot: Rc<RefCell<Option<AppHandle<State>>>>,
-    menu_sent: (u64, bool, Keybindings),
+    menu_sent: (u64, bool),
     pub menu_log: MenuLog,
     /// The window appearance last handed to the platform, so it is only set when it changes.
     synced: Option<ColorScheme>,
@@ -175,10 +175,9 @@ impl Ui {
     pub fn new(prefs: Prefs) -> Self {
         let keymap = Keymap::new(&prefs.hotkeys);
         let listed_all = prefs.all_files;
-        let keys = prefs.editor.keys;
-        let log = menu_log(&commands::menu(&keymap, false, keys));
+        let log = menu_log(&commands::menu(&keymap, false));
         Self {
-            menu_sent: (keymap.epoch, false, keys),
+            menu_sent: (keymap.epoch, false),
             menu_log: log,
             keymap,
             prefs,
@@ -252,16 +251,16 @@ impl Ui {
         }
     }
 
-    fn sync(&mut self, keys: Keybindings, tx: &mut Tx) {
+    fn sync(&mut self, tx: &mut Tx) {
         let want = self.window_scheme();
         if self.synced != Some(want) {
             tx.set_color_scheme(want);
             self.synced = Some(want);
         }
         // Keep the native menu's key equivalents in step with the keymap.
-        let wanted = (self.keymap.epoch, self.recording(), keys);
+        let wanted = (self.keymap.epoch, self.recording());
         if self.menu_sent != wanted {
-            let items = commands::menu(&self.keymap, wanted.1, wanted.2);
+            let items = commands::menu(&self.keymap, wanted.1);
             self.menu_log = menu_log(&items);
             self.menu_sent = wanted;
             if let Some(handle) = self.menu_slot.borrow().as_ref()
@@ -276,8 +275,7 @@ impl Ui {
 /// Keeps the window frame and the native menu in step with the settings. Runs on the first frame
 /// and after every handler.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    let keys = s.editing_keys();
-    s.ui.sync(keys, tx);
+    s.ui.sync(tx);
     // The sidebar lists other files as soon as the choice changes.
     if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
         return s.rescan();

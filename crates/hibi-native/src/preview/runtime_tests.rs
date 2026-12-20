@@ -541,3 +541,90 @@ fn typst_and_latex_source_panes_get_syntax_highlighting_spans() {
         "expected LaTeX comment color in spans"
     );
 }
+
+/// Where each of `words` is drawn.
+fn places(rt: &Runtime<State>, source: &str, words: &[&str]) -> Vec<[f32; 4]> {
+    words
+        .iter()
+        .map(|word| {
+            let at = source.find(word).unwrap();
+            rt.text_line("note-editor", at).unwrap().rect
+        })
+        .collect()
+}
+
+#[test]
+fn moving_the_caret_or_selecting_moves_no_text() {
+    let source = "Intro\n\n> Quoted words\n> and more\n\nMiddle\n\n- item\n\n```rust\nlet a = 1;\n```\n\nAfter\n\n---\n\nEnd";
+    let words = [
+        "Intro", "Quoted", "and", "Middle", "item", "let", "After", "End",
+    ];
+    let mut rt = runtime(source);
+    let before = places(&rt, source, &words);
+    for at in 0..=source.len() {
+        rt.state.notes[0].edit.set_caret(at);
+        rt.frame(DT);
+        rt.frame(DT);
+        assert_eq!(places(&rt, source, &words), before, "caret at {at}");
+    }
+    rt.state.notes[0].edit.set_selection(2, source.len() - 1);
+    rt.frame(DT);
+    assert_eq!(places(&rt, source, &words), before, "selected");
+}
+
+#[test]
+fn arrows_and_clicks_reach_blank_lines() {
+    let source = "One\n\nTwo";
+    let mut rt = runtime(source);
+    rt.state.notes[0].edit.set_caret(0);
+    rt.frame(DT);
+    let key = |rt: &mut Runtime<State>, key| {
+        rt.key(KeyEvent::from(key));
+        rt.frame(DT);
+        rt.state.notes[0].edit.focus
+    };
+    assert_eq!(key(&mut rt, Key::Down), 4);
+    assert_eq!(key(&mut rt, Key::Down), 5);
+    assert_eq!(key(&mut rt, Key::Left), 4);
+    assert_eq!(key(&mut rt, Key::Left), 3);
+    let line = rt.text_line("note-editor", 4).unwrap().rect;
+    let (x, y) = (line[0] + 4.0, line[1] + line[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    assert_eq!(rt.state.notes[0].edit.focus, 4);
+}
+
+#[test]
+fn a_quote_is_edited_without_meeting_its_marks() {
+    let source = "One\n> Two\n> Three";
+    let two = source.find("Two").unwrap();
+    let mut rt = runtime(source);
+    let key = |rt: &mut Runtime<State>, key| {
+        rt.key(KeyEvent::from(key));
+        rt.frame(DT);
+        rt.state.notes[0].edit.focus
+    };
+    rt.state.notes[0].edit.set_caret(3);
+    rt.frame(DT);
+    assert_eq!(key(&mut rt, Key::Right), two);
+    assert_eq!(key(&mut rt, Key::Left), 3);
+    key(&mut rt, Key::Right);
+    let line = rt.text_line("note-editor", two).unwrap().rect;
+    let (x, y) = (line[0] + 1.0, line[1] + line[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    assert_eq!(rt.state.notes[0].edit.focus, two);
+    rt.ime(rune::Ime::Commit("x".into()));
+    rt.frame(DT);
+    assert_eq!(text(&rt), "One\n> xTwo\n> Three");
+    key(&mut rt, Key::Backspace);
+    assert_eq!(text(&rt), source);
+    key(&mut rt, Key::Backspace);
+    assert_eq!(text(&rt), "One\nTwo\n> Three");
+    command(&mut rt, 'z', Mods::NONE);
+    assert_eq!(text(&rt), source);
+}

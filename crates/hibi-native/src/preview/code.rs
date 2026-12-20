@@ -121,23 +121,38 @@ impl Ctx<'_> {
         let shape = self.shape(i);
         let revealed = self.touched(&self.range(i));
         let size = EM * 0.85;
-        let fences = [
-            shape.open.clone().map(|f| (f.clone(), f.start..f.end + 1)),
-            shape.close.clone().map(|f| (f.clone(), f.start - 1..f.end)),
-        ];
-        for (fence, hide) in fences.into_iter().flatten() {
-            if revealed {
-                self.style(
-                    Span::new(fence.start, fence.end)
-                        .mono()
-                        .size(size * 0.8)
-                        .weight(400.0)
-                        .color(color(self.theme.muted)),
-                );
-            } else {
-                self.conceal(hide);
+        // Each fence keeps its line, which is the space above and below the code. Only its
+        // marks hide, so the language names the block and editing it moves nothing.
+        let named = self.child(i, "CodeInfo").is_some();
+        for (fence, named) in [(shape.open, named), (shape.close, false)] {
+            let Some(fence) = fence else { continue };
+            let marks = self.src[fence.clone()]
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t' | b'`' | b'~'))
+                .count();
+            // A line with nothing left on it would fall outside the surface, so its marks are
+            // drawn clear instead of hidden.
+            let clear = !revealed && !named;
+            let ink = color(self.theme.muted).alpha(if clear { 0.0 } else { 1.0 });
+            self.style(
+                Span::new(fence.start, fence.end)
+                    .mono()
+                    .size(size * 0.8)
+                    .weight(400.0)
+                    .color(ink),
+            );
+            if !revealed && named {
+                self.conceal(fence.start..fence.start + marks);
             }
         }
+        let range = self.range(i);
+        let fenced = self.kind(i) == "FencedCode";
+        self.out.fills.push(
+            LineFill::new(range.start, range.end)
+                .bg(color(self.theme.code_background))
+                .radius(RADIUS_CONTROL)
+                .outset(CODE_PADDING, if fenced { 0.0 } else { CODE_PADDING }),
+        );
         let Some(body) = shape.body else {
             return;
         };
@@ -154,27 +169,6 @@ impl Ctx<'_> {
         if let Some(lang) = lang {
             let lang = lang.trim_matches(|c| c == '{' || c == '}').to_lowercase();
             self.highlight_code(&lang, body.clone());
-        }
-        // The surface includes any visible fence, so revealing syntax keeps the same inset.
-        let start = if revealed {
-            shape.open.map_or(body.start, |fence| fence.start)
-        } else {
-            body.start
-        };
-        self.out.fills.push(
-            LineFill::new(start, self.code_end(i))
-                .bg(color(self.theme.code_background))
-                .radius(RADIUS_CONTROL)
-                .outset(CODE_PADDING, CODE_PADDING),
-        );
-    }
-
-    /// The byte that ends the last line a code block shows.
-    pub fn code_end(&self, i: usize) -> usize {
-        let shape = self.shape(i);
-        match (shape.close, shape.body) {
-            (Some(_), Some(body)) if !self.touched(&self.range(i)) => body.end,
-            _ => self.range(i).end,
         }
     }
 }

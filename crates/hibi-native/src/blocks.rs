@@ -640,6 +640,7 @@ impl Blocks<'_> {
         })
     }
 
+    #[cfg(test)]
     /// Moves the innermost block at the selection that can move one place up or down.
     pub fn step(
         &self,

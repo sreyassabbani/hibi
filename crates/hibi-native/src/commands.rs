@@ -7,7 +7,6 @@ use rune::{
 use rune_kit::{Keybind, Kit};
 
 use crate::formatting::{self, Format};
-use crate::prefs::Keybindings;
 use crate::{State, palette, panes::View, sidebar};
 
 pub fn open(_: &mut State, tx: &mut Tx) {
@@ -64,12 +63,6 @@ pub struct Command {
     /// The default shortcut, such as `mod+alt+left`. Preferences can override it.
     key: &'static str,
     pub run: fn(&mut State, &mut Tx),
-}
-
-impl Command {
-    pub fn visible(&self, keys: Keybindings) -> bool {
-        !self.id.starts_with("block-drag.") || crate::block_drag::enabled(keys)
-    }
 }
 
 // Menu items take plain function pointers, so each command checks for the quit prompt itself.
@@ -324,24 +317,6 @@ static COMMANDS: &[Command] = &{
                     s.split_right(tab, tx);
                 }
             }),
-        ),
-        command(
-            "block-drag.up",
-            "Edit",
-            "Move Block Up",
-            "edit",
-            "Move block up",
-            "",
-            guarded!(|s, tx| crate::block_drag::step(s, crate::blocks::Direction::Up, tx)),
-        ),
-        command(
-            "block-drag.down",
-            "Edit",
-            "Move Block Down",
-            "edit",
-            "Move block down",
-            "",
-            guarded!(|s, tx| crate::block_drag::step(s, crate::blocks::Direction::Down, tx)),
         ),
         command(
             "frontmatter.add",
@@ -757,11 +732,10 @@ pub fn rebind(
 
 /// The native menu for `keymap`. `plain` leaves off the key equivalents, so AppKit doesn't
 /// swallow a chord while a shortcut is being recorded.
-pub fn menu(keymap: &Keymap, plain: bool, keys: Keybindings) -> Vec<MenuItem<State>> {
+pub fn menu(keymap: &Keymap, plain: bool) -> Vec<MenuItem<State>> {
     COMMANDS
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.visible(keys))
         .map(|(i, c)| {
             let mut item = MenuItem::new(c.label, c.run);
             if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {
@@ -849,11 +823,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return true;
     }
-    let found =
-        s.ui.keymap
-            .find(event, tx)
-            .filter(|&i| COMMANDS[i].visible(s.editing_keys()))
-            .or_else(|| fallback(event));
+    let found = s.ui.keymap.find(event, tx).or_else(|| fallback(event));
     let Some(i) = found else {
         return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);
     };

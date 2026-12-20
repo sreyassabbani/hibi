@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
+use crate::panes::Pane;
+use crate::prefs::Keybindings;
 use crate::session::{Note, State};
 
 /// What a line starts with before its own text.
@@ -203,8 +205,82 @@ fn tab(note: &mut Note, back: bool, fallback: &'static str) {
     note.edit.set_selection(moved(anchor), moved(focus));
 }
 
-/// Handles Enter and Tab while the note has the keyboard.
+/// Where the text starts on the line at `at`, after its quote marks, if it is in a quote.
+fn quote_text(note: &Note, at: usize) -> Option<usize> {
+    let text = &note.edit.text;
+    let line = line_at(text, at);
+    let lead = &text[line.clone()];
+    let marks = lead.trim_start_matches([' ', '\t', '>']);
+    let last = lead[..lead.len() - marks.len()].rfind('>')?;
+    let space = usize::from(lead[last + 1..].starts_with([' ', '\t']));
+    let start = line.start + last + 1 + space;
+    note.nodes
+        .iter()
+        .any(|n| n.kind == "Blockquote" && n.from < start && line.start <= n.to)
+        .then_some(start)
+}
+
+/// Whether quote marks are out of sight in `pane`, so the caret has no business among them.
+fn hides_quote_marks(s: &State, pane: Pane, index: usize) -> bool {
+    s.editing_keys() == Keybindings::Standard && s.formatted_pane(pane, index)
+}
+
+/// Puts a caret that landed among a line's hidden quote marks at the start of its text.
+pub fn leave_quote_mark(s: &mut State, pane: Pane, index: usize) {
+    let edit = &s.notes[index].edit;
+    let at = edit.focus;
+    if edit.anchor == at
+        && !edit.is_composing()
+        && hides_quote_marks(s, pane, index)
+        && let Some(start) = quote_text(&s.notes[index], at).filter(|&start| at < start)
+    {
+        s.notes[index].edit.set_caret(start);
+    }
+}
+
+/// At the start of a quoted line, Backspace takes the line out of the quote one level at a time
+/// and Left goes to the line before. Returns whether it did either, and whether text changed.
+fn quote_key(note: &mut Note, left: bool) -> Option<bool> {
+    let at = note.edit.focus;
+    if note.edit.anchor != at || quote_text(note, at) != Some(at) {
+        return None;
+    }
+    let line = line_at(&note.edit.text, at);
+    if left {
+        note.edit
+            .set_caret(if line.start > 0 { line.start - 1 } else { at });
+        return Some(false);
+    }
+    let mark = line.start + note.edit.text[line.start..at].rfind('>')?;
+    replace(&mut note.edit, mark..at, "");
+    Some(true)
+}
+
+/// Handles Enter and Tab while the note has the keyboard, and the keys that step out of a
+/// quote or let go of a selected block.
 pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key == Key::Escape && event.mods == Mods::NONE && s.block_drag.deselect() {
+        return true;
+    }
+    if matches!(event.key, Key::Backspace | Key::Left)
+        && event.mods == Mods::NONE
+        && !s.modal()
+        && !s.ui.open
+        && tx.focus_within(s.editor())
+        && let Some(index) = s.active_note()
+        && hides_quote_marks(s, s.pane(), index)
+        && !s.notes[index].edit.is_composing()
+    {
+        return match quote_key(&mut s.notes[index], event.key == Key::Left) {
+            Some(changed) => {
+                if changed {
+                    s.edited(index, tx);
+                }
+                true
+            }
+            None => false,
+        };
+    }
     let back = event.mods == Mods::SHIFT;
     let plain = event.mods == Mods::NONE;
     let wanted = match event.key {

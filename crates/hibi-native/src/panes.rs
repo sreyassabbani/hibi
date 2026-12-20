@@ -835,6 +835,7 @@ fn editor(
         })
         .on_input_selection(move |s: &mut State, tx: &mut Tx| {
             crate::slash::changed(s);
+            crate::editing::leave_quote_mark(s, pane, index);
             if s.view_of(pane.side, index) == View::Beside && s.notes[index].engine().is_none() {
                 show_caret(s, pane, tx);
             }
@@ -850,6 +851,7 @@ fn editor(
         })
         .on_any_press(move |s: &mut State, button, point, tx: &mut Tx| {
             if inside(&point) && !s.modal() {
+                s.block_drag.deselect();
                 if formatted && button == rune::PointerButton::Primary {
                     let active = s.notes[index].active_lines();
                     s.notes[index].frozen_reveal.get_or_insert(active);

@@ -25,7 +25,6 @@ pub enum Target {
     /// The empty space below the workspace tree.
     Root,
     Tab(Tab),
-    Block(crate::block_drag::Block),
     Formatting(usize),
     RightSidebar,
     /// A session note, by index.
@@ -422,23 +421,6 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
                 item("reveal", "Show in Finder", |s, tx| s.reveal_entry("", tx)).separated(),
             ],
         ),
-        Target::Block(block) => {
-            use crate::blocks::Direction;
-            let block = *block;
-            let action = |key, label, direction| {
-                item(key, label, move |s, tx| {
-                    crate::block_drag::step_block(s, block, direction, tx)
-                })
-                .disabled(!crate::block_drag::can_step(s, block, direction))
-            };
-            (
-                "Block actions".into(),
-                vec![
-                    action("block-up", "Move block up", Direction::Up),
-                    action("block-down", "Move block down", Direction::Down),
-                ],
-            )
-        }
         Target::Formatting(count) => (
             "Formatting actions".into(),
             formatting::ACTIONS[*count..]
