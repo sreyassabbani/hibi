@@ -1,24 +1,21 @@
+/target/
 node_modules/
-.cache/
-.codspeed/
-src/useraddons/
-out/
-/release/
-test-results/
-/.scratch/blank-tail-native-*/
-/docs/*
-!/docs/ai-agents/
-!/docs/licenses/
-/docs/ai-agents/foundations/
+
+# local build settings, such as a shared target directory
+/.cargo/config.toml
+
+# nix and devenv
+.devenv/
+devenv.lock
+result
+result-*
+
+# local agent state
+.claude/
+.kilo/
+
 *.log
 .DS_Store
 .env
 .env.*
 !.env.example
-
-# nix
-result
-result-*
-
-# local agent state
-.kilo/

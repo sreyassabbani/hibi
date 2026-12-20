@@ -1,99 +1,56 @@
-# hibi
-[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/schmayterling/hibi?utm_source=badge)
+# hibi, native
 
-[join the support/developer discord](https://discord.gg/v9r4cABUP2) | [get the latest nightly](https://github.com/schmayterling/hibi/releases) | [read the docs](https://docs.hibi.garden)
+[join the support/developer discord](https://discord.gg/v9r4cABUP2) | [what works today](docs/features.md) | [the electron app](https://github.com/schmayterling/hibi)
 
-hibi is a desktop editor for local notes and documents. write in markdown, latex, (language here you probably know), edit the source, or keep both views side by side and come build the open source app for everything you write.
+hibi is a desktop editor for local notes and documents. this branch is hibi rebuilt from scratch as a mac app in rust. no electron, no browser, no web view around your notes. write in markdown, latex or typst, edit the source, or keep both views side by side.
 
-<img width="2648" height="1664" alt="CleanShot 2026-09-21 at 9 16 14 AM@2x" src="https://github.com/user-attachments/assets/9bac8cf0-c641-4bb6-a5e2-c47fe7b0c7d1" />
+<img alt="a note open in hibi, with the workspace in the sidebar" src="docs/screenshot.png" />
+
+## why this branch exists
+
+the electron app does a lot, and it pays for it. measured on an m4:
+
+| | electron | native |
+| --- | --- | --- |
+| app size | 375 MB | 48 MB |
+
+the goal is an editor that opens before you notice, keeps up with your typing in long notes, and still feels like hibi: the same themes, the same keyboard, the same files on disk.
+
+some things were left behind on purpose: addons, obsidian plugins and mermaid. [what hibi does](docs/features.md) has the full picture.
 
 ## get started
 
-download a build from [releases](https://github.com/schmayterling/hibi/releases) and **back up your notes before using a nightly build**.
-
->[!NOTE]
-> window nightlies are currently ad-hoc signed. which means you **may** get a smartscreen warning, this is currently the case until we get into a stable build.
-> 
-> macos nightlies are signed properly and you won't get a gatekeeper warning (hopefully).
-
-on linux, pick the AppImage, `.deb`, or `.flatpak` for your architecture (`x64` or `arm64`). only the AppImage can update itself; install a newer `.deb` or `.flatpak` the same way to update:
+you need a mac and [rust](https://rustup.rs). there are no downloads for this branch yet, so build it:
 
 ```sh
-sudo apt install ./hibi-<version>-linux-x64.deb
-flatpak install --user ./hibi-<version>-linux-x64.flatpak
+git clone -b native-port https://github.com/sreyassabbani/hibi
+cd hibi
+cargo run --release -p hibi-native
 ```
 
-the flatpak needs [flathub](https://flathub.org/setup) set up so it can download its runtime.
+the first build takes a few minutes because it compiles [rune](https://github.com/anomalyco/rune), the ui framework. after that it takes seconds.
 
-start typing, open a file, or open a folder as a workspace. confused? read the [user guide](https://docs.hibi.garden/).
+start typing, open a file, or open a folder as a workspace. **back up your notes first**, this is early software.
 
-roadmaps and discussions are available on the [hibi discord](https://discord.gg/v9r4cABUP2).
+hibi uses these when they're installed, and finds them by itself:
 
-[found a bug? report here](https://github.com/schmayterling/issues)
+- [typst](https://typst.app) for `.typ` documents and `typst` blocks
+- [tectonic](https://tectonic-typesetting.github.io) for `.tex` documents
+- [pandoc](https://pandoc.org) for org, asciidoc and friends
+- [just](https://just.systems) to run a workspace's recipes
 
-## obsidian compatibility
+latex math in your notes needs nothing.
 
-effort has been done to make hibi compatible with your obsidian vaults, however this is done on a best-effort basis. it is **highly recommended** that you back up your obsidian notes prior to using hibi.
+## your files
 
-## updating hibi
+notes are plain files in plain folders, and hibi opens obsidian vaults as they are. compatibility is best effort, so keep that backup.
 
-use the built in updater once you've installed your nightly, for dev builds use `git pull`.
+settings for a workspace live in `.hibi/workspace.json` inside it, so they travel with the folder. hibi only makes that file once you change something. everything about your mac, like which typst to run, stays on your mac.
 
-<img width="2656" height="1840" alt="CleanShot 2026-09-26 at 3 01 36 AM@2x" src="https://github.com/user-attachments/assets/f05dcb13-87b8-450c-ade5-3d805b535da1" />
+## working on it
 
-## build from source
-
-Use Node 24 LTS (`nvm use`), or Node 22.18 or later or PNPM if you'd like:
-
-```sh
-npm ci
-npm run dev
-```
-
-for build commands, tests, and addon development, see [developer and agent notes](docs/ai-agents/README.md).
-
-## docker
-
-You can use the multi-stage Docker environment to develop or build Hibi without installing Node.js on your host system.
-
-### development environment
-
-Build the development image and run commands with your working directory mounted:
-
-```sh
-# build the dev container image
-docker build --target dev -t hibi:dev .
-
-# start an interactive shell
-docker run --rm -it -v "$(pwd):/app" -w /app hibi:dev bash
-
-# or run checks and the dev server
-docker run --rm -v "$(pwd):/app" -w /app hibi:dev npm run typecheck
-docker run --rm -it -v "$(pwd):/app" -w /app -p 5173:5173 hibi:dev npm run dev
-```
-
-### export standalone application artifact
-
-Build and export the unpacked Linux application binary directly to your host:
-
-```sh
-docker build --target artifact --output ./dist .
-```
-
-The compiled application files will be placed in `./dist`, with the executable at `./dist/hibi`.
-
-### minimal production image
-
-Build a minimal Debian runtime image containing only the packaged application and required runtime libraries:
-
-```sh
-docker build --target runner -t hibi:latest .
-```
-
-## contributing guidelines and ai policy
-
-see this: [CONTRIBUTING.md](CONTRIBUTING.md)
+read [AGENTS.md](AGENTS.md) for how to build and test, and [architecture](docs/architecture.md) for how it fits together. [CONTRIBUTING.md](CONTRIBUTING.md) covers the rest, including the ai policy.
 
 ## license
 
-hibi uses the [GNU General Public License v3.0](LICENSE.md). third-party credits and license texts are available in **Settings → Hibi → Open source licenses**.
+hibi uses the [GNU General Public License v3.0](LICENSE.md). credits and license texts are in **Settings → Credits**.

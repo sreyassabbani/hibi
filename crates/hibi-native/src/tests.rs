@@ -1,0 +1,828 @@
+mod workspace;
+
+use super::*;
+use crate::panes::View;
+use crate::preview::Preview;
+use crate::session::{DEMO, READING, Tab};
+use hibi_theme::metrics;
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
+use std::time::Instant;
+
+const DT: f64 = 1.0 / 60.0;
+
+fn runtime(state: State) -> Runtime<State> {
+    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn quitting_checks_closed_drafts_and_cancel_keeps_them_recoverable() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("Keep me".into()));
+    rt.frame(DT);
+    command(&mut rt, 'w');
+    assert_eq!(rt.request_close(), CloseResponse::Defer);
+    rt.frame(DT);
+    rt.click("cancel-quit");
+    rt.click("file-0");
+    assert_eq!(rt.state.notes[0].edit.text, "Keep me");
+    command(&mut rt, 'z');
+    assert_eq!(rt.request_close(), CloseResponse::Close);
+}
+
+/// Where the sidebar's one shared highlight is, and its fill.
+fn highlight(rt: &Runtime<State>) -> ([f32; 4], Option<Color>) {
+    let elements = rt.elements();
+    let mut found = elements
+        .iter()
+        .filter(|e| e.key.as_deref() == Some(sidebar::SELECTION));
+    let one = found.next().expect("a selected row");
+    assert!(found.next().is_none(), "only one row is highlighted");
+    (one.rect, one.effective_fill)
+}
+
+fn samples() -> Runtime<State> {
+    let mut rt = runtime(State::load(None).unwrap());
+    rt.click("samples");
+    rt
+}
+
+fn command(rt: &mut Runtime<State>, key: char) {
+    rt.key(KeyEvent {
+        key: Key::Command(key),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    rt.settle_all();
+    rt.frame(DT);
+}
+
+#[test]
+fn open_only_selected_files_and_preserve_buffers_on_close_and_reopen() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/architecture.md");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut rt = runtime(State::load(None).unwrap());
+    assert!(rt.state.tabs.is_empty() && rt.state.notes.is_empty());
+    assert_eq!(rt.state.ui.scheme(true).id, "catppuccin-frappe");
+    command(&mut rt, 't');
+    assert!(matches!(rt.state.active, Some(Tab::Blank(_))));
+    command(&mut rt, 'o');
+    assert!(rt.file_dialog_multiple());
+    rt.resolve_file_dialog_files(None).unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.tabs.len(), 1);
+    rt.click("welcome-open");
+    rt.resolve_file_dialog_files(Some(vec![path.clone(), path.canonicalize().unwrap()]))
+        .unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.tabs, [Tab::Note(0)]);
+    assert_eq!(rt.state.notes.len(), 1);
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    rt.ime(Ime::Commit("hello".into()));
+    rt.frame(DT);
+    let edited = rt.state.notes[0].edit.text.clone();
+    assert_ne!(edited, original);
+
+    command(&mut rt, 'w');
+    assert_eq!(rt.state.active, None);
+    assert!(rt.find("welcome").is_some());
+    rt.click("file-0");
+    assert_eq!(rt.state.notes[0].edit.text, edited);
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn close_and_cycle_tabs_from_the_focused_editor() {
+    let mut rt = samples();
+    rt.click("new-tab");
+    assert!(matches!(rt.state.active, Some(Tab::Blank(_))));
+    command(&mut rt, 'n');
+    assert_eq!(rt.state.tabs, [Tab::Note(0), Tab::Note(1), Tab::Note(2)]);
+    rt.ime(Ime::Commit("draft".into()));
+    rt.frame(DT);
+    assert_eq!(rt.state.notes[2].edit.text, "draft");
+
+    for (key, i) in [(Key::Right, 0), (Key::Left, 2)] {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::CMD | Mods::ALT,
+        });
+        rt.frame(DT);
+        assert_eq!(rt.state.active_note(), Some(i));
+    }
+
+    rt.click("t-note-0/pill/status/close");
+    assert_eq!(rt.state.active_note(), Some(2));
+    assert_eq!(rt.state.tabs, [Tab::Note(1), Tab::Note(2)]);
+    command(&mut rt, 'w');
+    assert_eq!(rt.state.active_note(), Some(1));
+    command(&mut rt, 'w');
+    assert!(rt.state.tabs.is_empty());
+    rt.click("file-2");
+    assert_eq!(rt.state.active_note(), Some(2));
+    assert_eq!(rt.state.notes[2].edit.text, "draft");
+    command(&mut rt, 't');
+    rt.click("file-2");
+    assert_eq!(rt.state.tabs, [Tab::Note(2)]);
+}
+
+#[test]
+fn narrow_window_reveals_new_tabs_and_sidebar_selections() {
+    let mut rt =
+        app(State::load(None).unwrap()).headless_runtime((640.0, 420.0), Env::new(false, 2.0));
+    rt.frame(0.0);
+    for _ in 0..6 {
+        command(&mut rt, 'n');
+        settle(&mut rt);
+    }
+    for i in [5, 0, 4] {
+        if i != 5 {
+            rt.click(&format!("file-{i}"));
+            settle(&mut rt);
+        }
+        assert_eq!(rt.state.active_note(), Some(i));
+        let close = format!("t-note-{i}/pill/status/close");
+        let (x, y) = rt.find(&close).unwrap();
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        assert!(rt.try_click(&close).is_ok(), "close button for note {i}");
+        assert!(
+            !rt.state.tabs.contains(&Tab::Note(i)),
+            "close button left note {i} open"
+        );
+    }
+}
+
+#[test]
+fn selection_survives_hover_press_and_pointer_exit() {
+    for id in [DEFAULT_THEME, DEFAULT_DARK, DEFAULT_LIGHT] {
+        let mut state = State::load(None).unwrap();
+        state.ui.forced = Some(id);
+        state.samples();
+        let mut rt = runtime(state);
+        rt.click("file-1");
+        let selected = color(hibi_theme::colorscheme(id).unwrap().colors.active);
+        for target in ["file-1", "t-note-1"] {
+            settle(&mut rt);
+            let (x, y) = rt.find(target).unwrap();
+            rt.pointer_move(x, y);
+            for stage in ["hover", "press", "exit"] {
+                if stage == "press" {
+                    rt.pointer_down(x, y);
+                } else if stage == "exit" {
+                    rt.pointer_up(x, y);
+                    rt.pointer_move(800.0, 400.0);
+                }
+                settle(&mut rt);
+                let elements = rt.elements();
+                let row = elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some("file-1"))
+                    .unwrap();
+                let tab = elements
+                    .iter()
+                    .find(|e| e.path.ends_with("t-note-1/pill"))
+                    .unwrap();
+                assert_eq!(row.rect[0], 0.0);
+                assert_eq!(row.rect[2], metrics::SIDEBAR_WIDTH);
+                assert_eq!(row.radius, 0.0);
+                assert_eq!(
+                    highlight(&rt),
+                    (row.rect, Some(selected)),
+                    "{id} row {stage}"
+                );
+                assert_eq!(tab.effective_fill, Some(selected), "{id} tab {stage}");
+            }
+        }
+    }
+}
+
+#[test]
+fn sidebar_slides_over_a_painted_surface_and_stops_taking_input() {
+    let mut rt = samples();
+    settle(&mut rt);
+    assert_eq!(rt.find("files-toggle").unwrap().1, TITLEBAR_HEIGHT / 2.0);
+    rt.click("files-toggle");
+    let mut moving = false;
+    for _ in 0..20 {
+        rt.frame(DT);
+        let elements = rt.elements();
+        let slot = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("sidebar-slot"))
+            .unwrap();
+        moving |= slot.rect[2] > 0.0 && slot.rect[2] < metrics::SIDEBAR_WIDTH;
+        assert_eq!(slot.opacity, 1.0);
+        assert_eq!(
+            slot.effective_fill,
+            Some(color(
+                hibi_theme::colorscheme(DEFAULT_THEME)
+                    .unwrap()
+                    .colors
+                    .sidebar
+            ))
+        );
+    }
+    assert!(moving);
+    assert!(!rt.state.sidebar);
+    assert!(rt.try_click("file-1").is_err());
+    assert_eq!(rt.state.active_note(), Some(0));
+    assert!(rt.find("files-toggle").unwrap().0 > 80.0);
+    command(&mut rt, '/');
+    rt.click("file-1");
+    assert_eq!(rt.state.active_note(), Some(1));
+}
+
+#[test]
+fn edits_follow_the_selected_note_across_source_and_preview() {
+    let mut rt = samples();
+    rt.click("t-note-1");
+    rt.ime(Ime::Commit("é 🌿".into()));
+    rt.frame(1.0 / 120.0);
+
+    let edited = rt.state.notes[1].edit.text.clone();
+    assert!(edited.contains("é 🌿"));
+    assert_eq!(rt.state.notes[0].edit.text, DEMO);
+    assert_eq!(
+        rt.state.notes[1].nodes,
+        rt.state.parser.parse(&edited).unwrap()
+    );
+
+    rt.click("source-toggle");
+    assert_eq!(rt.state.view_mode(), View::Source);
+    rt.click("file-0");
+    assert_eq!(rt.state.active_note(), Some(0));
+    rt.click("t-note-1");
+    rt.click("preview-toggle");
+    assert_eq!(rt.state.view_mode(), View::Normal);
+    assert_eq!(rt.state.notes[1].edit.text, edited);
+
+    rt.key(KeyEvent {
+        key: Key::Command('z'),
+        mods: rune::Mods::CMD,
+    });
+    rt.frame(1.0 / 120.0);
+    assert_eq!(rt.state.notes[1].edit.text, READING);
+    assert_eq!(
+        rt.state.notes[1].nodes,
+        rt.state.parser.parse(READING).unwrap()
+    );
+
+    rt.click("files-toggle");
+    assert!(!rt.state.sidebar);
+    assert!(rt.try_click("file-0").is_err());
+}
+
+#[test]
+fn control_tab_cycles_tabs_and_back_returns_to_open_ones() {
+    let mut rt = samples();
+    let press = |rt: &mut Runtime<State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(DT);
+    };
+    let shift = Mods::CTRL | Mods::SHIFT;
+    press(&mut rt, Key::Tab, Mods::CTRL);
+    assert_eq!(rt.state.active_note(), Some(1));
+    press(&mut rt, Key::Tab, Mods::CTRL);
+    assert_eq!(rt.state.active_note(), Some(0));
+    press(&mut rt, Key::Tab, shift);
+    assert_eq!(rt.state.active_note(), Some(1));
+
+    command(&mut rt, '[');
+    assert_eq!(rt.state.active_note(), Some(0));
+    command(&mut rt, ']');
+    assert_eq!(rt.state.active_note(), Some(1));
+    // Closing the shown tab leaves nothing to go back to but tabs that are still open.
+    command(&mut rt, 'w');
+    assert_eq!(rt.state.active_note(), Some(0));
+    command(&mut rt, '[');
+    assert_eq!(rt.state.active_note(), Some(0));
+    assert_eq!(rt.state.tabs, [Tab::Note(0)]);
+}
+
+#[test]
+fn shift_enter_follows_the_link_under_the_caret_and_otherwise_breaks_the_line() {
+    let mut rt = samples();
+    rt.click("file-0");
+    let shift_enter = KeyEvent {
+        key: Key::Enter,
+        mods: Mods::SHIFT,
+    };
+    let link = DEMO.find("[[Reading").unwrap() + 4;
+    rt.state.notes[0].edit.set_caret(link);
+    rt.key(shift_enter.clone());
+    rt.frame(DT);
+    assert_eq!(rt.state.active_note(), Some(1));
+    rt.click("file-0");
+    rt.state.notes[0].edit.set_caret(DEMO.len());
+    rt.key(shift_enter);
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.len() > DEMO.len());
+}
+
+#[test]
+fn the_sidebar_reaches_the_bottom_and_the_bar_sits_under_the_page() {
+    let mut rt = samples();
+    settle(&mut rt);
+    let rect = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("no element {key}")).rect
+    };
+    let (sidebar, bar) = (rect(&rt, "sidebar-slot"), rect(&rt, "statusbar"));
+    assert_eq!(sidebar[1] + sidebar[3], 720.0);
+    assert_eq!(bar[0], sidebar[2]);
+    assert!(rt.find("save-state").is_none() && rt.find("status-detail").is_none());
+    // A failure still has somewhere to show when the bar is off.
+    rt.update(|s: &mut State, _| {
+        s.ui.prefs.status_bar = false;
+        s.error = Some("Couldn’t save.".into());
+    });
+    rt.frame(DT);
+    assert!(rt.find("status-detail").is_some());
+}
+
+#[test]
+fn list_text_stays_put_when_the_caret_enters_its_line() {
+    let mut rt = samples();
+    let source = "- one\n  - nested item\n\n1. first\n1. second\n\nEnd\n";
+    rt.update(move |s: &mut State, tx| {
+        s.notes[0].edit = rune::TextEdit::new(source);
+        let State { notes, parser, .. } = s;
+        notes[0].reparse(parser);
+        notes[0].edit.set_caret(source.len());
+        tx.focus(EDITOR, false);
+    });
+    settle(&mut rt);
+    let x = |rt: &Runtime<State>, word: &str| {
+        let at = source.find(word).unwrap();
+        let line = rt.text_line(EDITOR, at).unwrap();
+        // Scan for where the word starts on its line.
+        let y = line.rect[1] + line.rect[3] / 2.0;
+        let mut x = line.rect[0];
+        while rt.text_offset_at(EDITOR, x, y).is_none_or(|o| o <= at) && x < 700.0 {
+            x += 0.25;
+        }
+        x
+    };
+    let words = ["nested", "second"];
+    let before = words.map(|w| x(&rt, w));
+    for (word, before) in words.into_iter().zip(before) {
+        let at = source.find(word).unwrap();
+        rt.update(move |s: &mut State, _| s.notes[0].edit.set_caret(at + 2));
+        settle(&mut rt);
+        let now = x(&rt, word);
+        assert!(
+            (now - before).abs() <= 1.0,
+            "{word} moved from {before} to {now}"
+        );
+    }
+}
+
+#[test]
+fn zen_mode_leaves_only_the_note_and_comes_back() {
+    let mut rt = samples();
+    rt.update(State::toggle_zen);
+    settle(&mut rt);
+    for hidden in ["toolbar", "sidebar-slot", "statusbar"] {
+        assert!(rt.find(hidden).is_none(), "{hidden}");
+    }
+    assert!(rt.find(EDITOR).is_some());
+    rt.click("exit-zen");
+    settle(&mut rt);
+    assert!(rt.find("toolbar").is_some() && rt.find("sidebar-slot").is_some());
+}
+
+#[test]
+#[ignore = "manual timing sample, run in release mode with --nocapture"]
+fn typing_cpu_sample() {
+    let path = std::env::var_os("HIBI_NOTE");
+    let mut state = State::load(path.as_deref().map(Path::new)).unwrap();
+    state.samples();
+    let note = &mut state.notes[0];
+    let source = note.original.clone();
+    let middle = source
+        .char_indices()
+        .take_while(|(i, _)| *i <= source.len() / 2)
+        .last()
+        .map_or(0, |(i, _)| i);
+    note.edit.set_caret(middle);
+    note.edit.focused = true;
+
+    let mut rt = runtime(state);
+    rt.frame(0.0);
+    let mut timings = Vec::new();
+    let rounds = std::env::var("HIBI_ROUNDS").map_or(100, |n| n.parse().unwrap());
+    for _ in 0..rounds {
+        let started = Instant::now();
+        rt.ime(Ime::Commit("a".into()));
+        rt.frame(1.0 / 120.0);
+        timings.push(started.elapsed());
+        assert_eq!(rt.state.notes[0].edit.text.len(), source.len() + 1);
+        let started = Instant::now();
+        rt.key(KeyEvent::from(Key::Backspace));
+        rt.frame(1.0 / 120.0);
+        timings.push(started.elapsed());
+        assert_eq!(rt.state.notes[0].edit.text, source);
+    }
+    timings.sort_unstable();
+    println!(
+        "{} bytes, {} edits, headless input + CPU frame p50 {:.2?}, p95 {:.2?}",
+        source.len(),
+        timings.len(),
+        timings[timings.len() / 2],
+        timings[timings.len() * 95 / 100]
+    );
+}
+
+#[test]
+#[ignore = "manual timing breakdown, run in release mode with --nocapture"]
+fn editing_cost_breakdown() {
+    let path = std::env::var_os("HIBI_NOTE");
+    let mut state = State::load(path.as_deref().map(Path::new)).unwrap();
+    state.samples();
+    let text = state.notes[0].edit.text.clone();
+    let time = |name: &str, run: &mut dyn FnMut()| {
+        // The fastest run is the one other processes disturbed least.
+        let best = (0..30)
+            .map(|_| {
+                let started = Instant::now();
+                run();
+                started.elapsed()
+            })
+            .min();
+        println!("{name}: {:.2?}", best.unwrap_or_default());
+    };
+    let scheme = hibi_theme::colorscheme(DEFAULT_THEME).unwrap();
+    time("parse", &mut || drop(state.parser.parse(&text)));
+    let mut edited = text.clone();
+    let middle = (0..=text.len() / 2)
+        .rev()
+        .find(|&i| text.is_char_boundary(i));
+    time("parse after typing", &mut || {
+        edited.insert(middle.unwrap(), 'a');
+        drop(state.parser.edit(&edited));
+    });
+    time("preview", &mut || {
+        drop(Preview::document(
+            &state,
+            0,
+            true,
+            &mut state.images.begin(),
+            &scheme.colors,
+        ))
+    });
+    let mut counter = status::Counter::default();
+    time("count", &mut || {
+        counter = status::Counter::default();
+        counter.count(0, &text);
+    });
+    let mut rt = runtime(state);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let mut turn = 0;
+    time("rebuild without an edit", &mut || {
+        turn += 1;
+        rt.update(|s: &mut State, _| s.error = Some(turn.to_string()));
+        rt.frame(DT);
+    });
+    let mut variant = |name: &str, change: fn(&mut State)| {
+        rt.update(|s: &mut State, _| change(s));
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        time(name, &mut || {
+            turn += 1;
+            rt.update(|s: &mut State, _| s.error = Some(turn.to_string()));
+            rt.frame(DT);
+        });
+    };
+    variant("  source view", |s| s.set_views(View::Source));
+    variant("  side by side", |s| s.set_views(View::Beside));
+    variant("  no spell check", |s| {
+        s.set_views(View::Normal);
+        s.ui.prefs.editor.spell_check = false;
+    });
+    variant("  plain text", |s| {
+        s.notes[0].nodes.clear();
+    });
+}
+
+#[test]
+fn blocks_move_by_grip_menu_and_drag_then_undo() {
+    let source = "# First\n\nSecond 🌿\n\nThird";
+    let mut state = State::load(None).unwrap();
+    state.add(
+        "Blocks.md".into(),
+        crate::session::Origin::Sample,
+        source.into(),
+    );
+    let mut rt = runtime(state);
+    let locate = |rt: &Runtime<State>, line: &str| {
+        let at = rt.state.notes[0].edit.text.find(line).unwrap();
+        rt.text_line(EDITOR, at).unwrap().rect
+    };
+    let grip = |rt: &mut Runtime<State>| {
+        let [x, y, _, h] = locate(rt, "Second");
+        rt.pointer_move(x + 12.0, y + h / 2.0);
+        for _ in 0..5 {
+            rt.frame(DT);
+            if let Some(grip) = rt.find("block-grip") {
+                return grip;
+            }
+        }
+        panic!("a grip should appear beside the hovered block");
+    };
+    grip(&mut rt);
+    rt.click("block-grip");
+    settle(&mut rt);
+    rt.click("menu-block-up");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "Second 🌿\n\n# First\n\nThird");
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, source);
+
+    let grip = grip(&mut rt);
+    let [drop_x, drop_y, _, drop_h] = locate(&rt, "Third");
+    rt.pointer_move(grip.0, grip.1);
+    rt.frame(DT);
+    rt.pointer_down(grip.0, grip.1);
+    rt.frame(DT);
+    rt.pointer_move(drop_x + 12.0, drop_y + drop_h * 0.75);
+    for _ in 0..5 {
+        rt.frame(DT);
+        if rt.find("block-drop").is_some() {
+            break;
+        }
+    }
+    assert!(
+        rt.find("block-drop").is_some(),
+        "the insertion line appears"
+    );
+    rt.pointer_up(drop_x + 12.0, drop_y + drop_h * 0.75);
+    for _ in 0..5 {
+        rt.frame(DT);
+        if rt.state.notes[0].edit.text != source {
+            break;
+        }
+    }
+    assert_eq!(rt.state.notes[0].edit.text, "# First\n\nThird\n\nSecond 🌿");
+    assert!(rt.find("block-drop").is_none());
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, source);
+
+    rt.click("source-toggle");
+    settle(&mut rt);
+    let [x, y, _, h] = locate(&rt, "Second");
+    rt.pointer_move(x + 12.0, y + h / 2.0);
+    rt.frame(DT);
+    assert!(rt.find("block-grip").is_none());
+}
+
+#[test]
+fn blocks_move_from_the_command_palette_in_the_formatted_pane() {
+    let source = "First\n\nSecond";
+    let mut state = State::load(None).unwrap();
+    state.add(
+        "Blocks.md".into(),
+        crate::session::Origin::Sample,
+        source.into(),
+    );
+    state.set_views(View::Beside);
+    let mut rt = runtime(state);
+    let [x, y, _, h] = rt.text_line(EDITOR, 0).unwrap().rect;
+    rt.pointer_down(x + 5.0, y + h / 2.0);
+    rt.pointer_up(x + 5.0, y + h / 2.0);
+    rt.frame(DT);
+    command(&mut rt, 'k');
+    settle(&mut rt);
+    rt.ime(Ime::Commit("Move block down".into()));
+    settle(&mut rt);
+    rt.key(KeyEvent::from(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "Second\n\nFirst");
+    assert_eq!(rt.state.editor(), EDITOR);
+}
+
+#[test]
+fn formatting_toolbar_shortcuts_and_link_dialog_share_undo() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("Oak 🌿".into()));
+    rt.frame(DT);
+    command(&mut rt, 'a');
+    rt.click("format-bold");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "**Oak 🌿**");
+    command(&mut rt, 'b');
+    assert_eq!(rt.state.notes[0].edit.text, "Oak 🌿");
+    rt.click("format-link");
+    settle(&mut rt);
+    assert!(rt.find("link-address").is_some());
+    rt.click("link-address");
+    rt.ime(Ime::Commit("https://example.com/a b".into()));
+    settle(&mut rt);
+    rt.click("prompt-confirm");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "[Oak 🌿](https://example.com/a%20b)"
+    );
+    rt.click("format-undo");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "Oak 🌿");
+    rt.click("format-redo");
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "[Oak 🌿](https://example.com/a%20b)"
+    );
+    rt.click("format-more");
+    settle(&mut rt);
+    assert!(rt.find("menu-table").is_some());
+}
+
+#[test]
+fn slash_commands_work_by_key_and_pointer_without_leaving_the_editor() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("/h2".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-menu").is_some());
+    rt.key(KeyEvent::from(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "## ");
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, "/h2");
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.find("slash-menu").is_none());
+    command(&mut rt, 'a');
+    rt.ime(Ime::Commit("/code".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-code").is_some());
+    rt.click("slash-code");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "```\n\n```");
+    rt.ime(Ime::Commit("/h2".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-menu").is_none());
+    assert_eq!(rt.state.notes[0].edit.text, "```\n/h2\n```");
+}
+
+#[test]
+fn frontmatter_inserts_above_existing_text_and_keeps_yaml_editable() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("Body with an emoji 🌿\n\n/frontmatter".into()));
+    settle(&mut rt);
+    assert!(rt.find("slash-frontmatter").is_some());
+    rt.key(KeyEvent::from(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "---\n{}\n---\n\nBody with an emoji 🌿\n\n"
+    );
+    rt.ime(Ime::Commit("title: Field notes # Keep the comment".into()));
+    settle(&mut rt);
+    let source = "---\ntitle: Field notes # Keep the comment\n---\n\nBody with an emoji 🌿\n\n";
+    assert_eq!(rt.state.notes[0].edit.text, source);
+    let body = source.find("Body").unwrap();
+    let [x, y, _, h] = rt.text_line(EDITOR, body).unwrap().rect;
+    rt.pointer_down(x + 5.0, y + h / 2.0);
+    rt.pointer_up(x + 5.0, y + h / 2.0);
+    settle(&mut rt);
+    assert!(rt.find("frontmatter-properties").is_some());
+    rt.click("frontmatter-properties");
+    settle(&mut rt);
+    assert!(rt.find("property-0").is_some());
+    rt.click("properties-source");
+    settle(&mut rt);
+    assert!(rt.find("frontmatter-properties").is_none());
+    assert_eq!(rt.state.notes[0].edit.focus, 4);
+    assert_eq!(rt.state.notes[0].edit.text, source);
+    command(&mut rt, 'z');
+    assert!(rt.state.notes[0].edit.text.starts_with("---\n{}\n---"));
+    command(&mut rt, 'z');
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "Body with an emoji 🌿\n\n/frontmatter"
+    );
+}
+
+#[test]
+fn vim_changes_words_and_uses_the_shared_undo_stack_only_in_source() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("hello world".into()));
+    rt.update(|s: &mut State, tx| {
+        s.ui.prefs.editor.keys = crate::prefs::Keybindings::Vim;
+        s.show_view(crate::panes::View::Source, tx);
+        s.notes[0].edit.set_caret(0);
+        s.focus_active(tx);
+    });
+    settle(&mut rt);
+    let press = |rt: &mut Runtime<State>, c: &str| {
+        rt.key(KeyEvent::from(Key::Text(c.into())));
+        settle(rt);
+    };
+    assert!(rt.find("vim-mode").is_some());
+    for c in ["g", "g", "0", "c", "i", "w"] {
+        press(&mut rt, c);
+    }
+    rt.ime(Ime::Commit("goodbye".into()));
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "goodbye world");
+    press(&mut rt, "u");
+    assert_eq!(rt.state.notes[0].edit.text, " world");
+    press(&mut rt, "u");
+    assert_eq!(rt.state.notes[0].edit.text, "hello world");
+    press(&mut rt, ":");
+    assert!(rt.find("vim-command").is_some());
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert!(!rt.state.modal());
+    rt.update(|s: &mut State, tx| {
+        s.show_view(crate::panes::View::Normal, tx);
+        s.focus_active(tx);
+    });
+    settle(&mut rt);
+    assert!(rt.find("vim-mode").is_none());
+    press(&mut rt, "i");
+    assert_eq!(rt.state.notes[0].edit.text.matches('i').count(), 1);
+}
+
+#[test]
+fn vim_substitution_honors_line_ranges_and_undoes_in_one_step() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    let original = "a/A a/a\r\na/a a/A\r\nA/a a/a";
+    rt.update(|s: &mut State, tx| {
+        s.notes[0].edit.replace_text_recorded(original);
+        s.edited(0, tx);
+        s.ui.prefs.editor.keys = crate::prefs::Keybindings::Vim;
+        s.show_view(crate::panes::View::Source, tx);
+        s.notes[0].edit.set_caret(0);
+        s.focus_active(tx);
+    });
+    settle(&mut rt);
+    let ex = |rt: &mut Runtime<State>, command: &str| {
+        rt.key(KeyEvent::from(Key::Text(":".into())));
+        settle(rt);
+        assert!(rt.find("vim-command").is_some());
+        rt.ime(Ime::Commit(command.into()));
+        rt.key(KeyEvent::from(Key::Enter));
+        settle(rt);
+    };
+    ex(&mut rt, r"2,$s/(a)\/a/[&:\1]/gi");
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        "a/A a/a\r\n[a/a:a] [a/A:a]\r\n[A/a:A] [a/a:a]"
+    );
+    rt.key(KeyEvent::from(Key::Text("u".into())));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    for key in ["g", "g"] {
+        rt.key(KeyEvent::from(Key::Text(key.into())));
+    }
+    settle(&mut rt);
+    ex(&mut rt, "s#a/A#one#");
+    assert_eq!(rt.state.notes[0].edit.text, "one a/a\r\na/a a/A\r\nA/a a/a");
+}
+
+#[test]
+fn typed_properties_preserve_yaml_comments_and_the_document_body() {
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'n');
+    let source = "---\r\ncount: 3 # keep\r\ntags: [garden]\r\n---\r\n\r\nContent 🌿";
+    rt.ime(Ime::Commit(source.into()));
+    settle(&mut rt);
+    let source = rt.state.notes[0].edit.text.clone();
+    rt.click("frontmatter-properties");
+    settle(&mut rt);
+    assert!(rt.find("property-0").is_some());
+    rt.click("property-0");
+    settle(&mut rt);
+    rt.click("properties-value");
+    command(&mut rt, 'a');
+    rt.ime(Ime::Commit("7".into()));
+    settle(&mut rt);
+    rt.click("properties-apply");
+    settle(&mut rt);
+    assert!(rt.state.properties.is_none());
+    assert_eq!(
+        rt.state.notes[0].edit.text,
+        source.replace("count: 3", "count: 7")
+    );
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, source);
+}

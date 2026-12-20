@@ -1,0 +1,167 @@
+# What Hibi does
+
+This page describes how the native app behaves today, including where it deliberately differs from the Electron app on `main`.
+
+## Starting up
+
+The app follows the system appearance, using Catppuccin Frappé in dark mode.
+Use **Open folder** for a workspace, ⌘O for loose Markdown or text files, and
+⌘N to start a note. **Try sample notes** loads the built-in Field notes and
+Reading list. Set `HIBI_NOTE` to start with one UTF-8 file, `HIBI_WORKSPACE` to
+open a folder at startup, or `HIBI_THEME` to override the bundled theme by ID.
+
+The buttons over the sidebar switch between the workspace tree, known
+workspaces, the headings on this page, backlinks and workspace search (⌘⇧F).
+Right-click a file, folder, tab, session note or workspace for its actions.
+⌘P opens Quick Open and ⌘K the command palette. ⌘T adds a blank tab,
+Ctrl+Tab and Ctrl+Shift+Tab cycle tabs, and ⌘⌥← and ⌘⌥→ also switch tabs.
+⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a closed
+note restores its edits and undo history. ⌘S saves a note. Autosave checks the
+file against the last saved copy before writing. Change shortcuts in
+**Settings → Hotkeys**. Quitting with edits asks for confirmation, including
+edits in closed tabs.
+
+## Files and the sidebar
+
+Drag a file or folder onto a folder to move it there, or below the last row to
+move it to the workspace root. A file row stands for its folder. A move never
+replaces anything, and open tabs keep their text and undo history. Unlike
+Electron, a closed folder also opens when a dragged row rests on it.
+
+⌘-click adds or removes a row, ⇧-click selects a range and ⇧ with the arrows
+extends it, Space toggles the row under the cursor and ⌘A selects every row.
+Dragging a selected row moves the whole selection, and its menu opens, copies,
+moves, duplicates or trashes all of it. A group action stops at the first
+failure and says how far it got. Unlike Electron, plain arrows select the row
+they move to.
+
+In Obsidian vaults, renaming or moving a note or folder rewrites wikilinks
+(including aliases and headings), Markdown links, embeds, percent-encoded paths,
+relative paths, and YAML front-matter links outside code, following the vault's
+`alwaysUpdateLinks` setting or asking first. Notes open with unsaved edits take
+the rewritten links as an undoable edit without losing those edits, and if a
+file cannot be written, the move and earlier writes roll back (reporting any
+file that changed again before rollback).
+
+Drag the inner edge of the left or right sidebar to resize it between 152 and
+480 pt (keeping room for the editor in narrow windows), double-click the edge to
+reset it to 256 pt, or drag 48 pt past the minimum to collapse it. The splitter
+also accepts keyboard focus (`←`/`→`, `⇧` for larger steps, `Home`, `End` and
+`Enter` to reset), and both widths are saved in `preferences.json`.
+
+Differences from Electron in the file explorer: **New file** creates the empty
+file at once instead of keeping it in memory until the first save.
+
+## Views and splits
+
+Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
+`.typ` or `.tex` file's source next to its pages. The Markdown panes share
+one note, synchronize scrolling by text, and the pane you aren't typing in
+shows where the caret is. Changing views slides the panes and blinks their
+content as Electron does, keeps your place, and is instant under reduced
+motion. **Open to the right**, **Split right**, ⌘↵ in Quick Open, and dragging
+a tab onto the right half of the page show a second tab beside the first, and
+each side keeps its own view. A narrow window shows only the side in use. As in
+Electron, the divider stays in the middle, no command moves between the sides,
+and a file dragged from the sidebar doesn't open on the page. Compared with
+Electron, a dragged tab leaves the strip while it is off it, and a note shown
+on both sides has one caret and selection between them.
+
+## The formatted view
+
+The formatted view and the source share one text buffer and one undo history.
+Markers such as `**` hide until the caret is on their line.
+
+- **Text.** Headings, emphasis, strong, strikethrough, `==highlight==`, inline
+  code, links, wikilinks, rules, and fenced code colored by the theme.
+- **Lists.** A plain click flips a checkbox as one undo step. Enter continues a
+  list or quote and Tab nests items.
+- **Links.** ⌘-click opens a link or wikilink, and so does ⇧↵ with the caret in
+  one.
+- **Blocks.** Hover over a block to show its grip, and drag it to reorder the
+  block. **Move block up** and **Move block down** are in the command palette.
+  Vim and Helix modes leave the grip out.
+- **Slash menu.** Type `/` at the start of a line to insert a snippet.
+- **Tables and images.** Clicking a table cell shows the table's Markdown with
+  the caret in that cell. Local images show below their source line.
+- **Math.** `$…$` and `$$` LaTeX is typeset by RaTeX, a Rust port of KaTeX. A
+  `typst` fence uses the Typst on your computer, and a workspace can make `$$`
+  mean Typst.
+- **Properties.** Front matter opens in a panel that edits text, numbers and
+  Boolean values, with a YAML editor for nested data. **Add frontmatter** and
+  `/frontmatter` insert it.
+- **Tags.** Shift-click a hashtag or choose **View → Tags** to browse them.
+
+`.typ` documents show their typeset pages and `.tex` documents use the installed
+Tectonic. Both include unsaved text, and build output stays out of your folder.
+**Settings → Dependencies** shows which compilers were found.
+
+HTML and footnotes show as source. VoiceOver reads tables and images as their
+Markdown.
+
+## History and recovery
+
+**File → History** opens saved versions and an undo tree, with a preview of what
+each would change. Returning to one is itself an edit you can undo. Saved files
+keep their undo tree across restarts unless you turn it off in **Settings →
+Editor → Undo history**. Unsaved edits are copied to crash recovery files and
+offered on the next launch, and never overwrite a file that changed on disk.
+
+## Exporting
+
+**File → Export as PDF** exports the current Markdown, text, Typst or LaTeX
+note. Website export writes one HTML file or a static folder with navigation,
+search, a site graph and optional password protection. The password is never
+saved.
+
+## Vim and Helix
+
+**Vim.** **Settings → Editor → Vim** enables normal, insert, character
+visual and line visual modes in source panes. Common motions, edit
+operators, the unnamed register, basic file commands and ranged Ex
+substitutions use the same buffer as formatted view. The Electron
+integration also supports Vim configuration imports, blockwise selections,
+and macros.
+
+**Helix.** **Settings → Editor → Keybindings** selects between Standard,
+Vim and Helix. Existing saved `vim: true` settings read as Vim. Helix mode
+provides selection-first normal, insert and select (`v`) modes in both source
+and formatted panes, sharing text helpers, registers, the command line, the
+status label and file commands with Vim. It supports counts, word/find/goto/
+view motions (including cross-line `f`/`F`/`t`/`T`), match mode (`mm`,
+`mi`/`ma`, `ms`/`mr`/`md`), multiple selections (`C`/`Alt-C`, `s`, `S`,
+`Alt-s`, `(`, `)`, `,`, `Alt-,`, `&`) applied as one undo step, smart-case
+regex search (`/`, `?`, `n`, `N`, `*`), macros (`Q`/`q`), the pending-key
+hint popup, `gn`/`gp`/`ga` tab cycling, `Space` bindings for Hibi actions
+(`f`, `/`, `?`, `s`, `e`, `y`, `p`, `P`, `R`), and `:w`, `:q`, `:wq`, `:o`,
+`:bn`, `:bp`. It differs from full Helix by having no tree-sitter text
+objects or syntax-aware motions, no jump list, no LSP/picker UI beyond
+Hibi's own palettes and outline, and no soft-wrap or multi-pane Helix
+window commands.
+
+## Workspace tools
+
+Open **Settings → Workspace settings** and choose a workspace, or right-click
+a workspace in the sidebar and choose **Workspace settings…**. Compiler
+overrides and Build, Export PDF, and Clean recipe selections are saved on this
+Mac. With `just` installed, run configured recipes from the workspace settings
+or the command palette. Recipes read the files on disk. A recipe that takes
+an argument receives the active note’s folder relative to the workspace.
+
+Standalone Typst previews use installed `typst watch`. Hibi stages unsaved
+edits in a temporary project, retains the last good pages during a compile
+error and releases the watch process after the preview worker is idle. Typst
+fences and PDF export still compile on demand.
+
+## Other document formats
+
+**Alternate markup.** An installed Pandoc converts Org, reStructuredText,
+AsciiDoc, Djot, MediaWiki, Textile, and Creole for preview and export.
+Their source remains editable in Source or Side-by-side view. Use
+**Settings → Dependencies → Pandoc** to choose a program if automatic
+discovery fails. Workspace HTML includes these documents when Pandoc is
+available. All seven readers were verified with Pandoc 3.15.
+
+## Not here yet
+
+Compared with the Electron app, this branch has no addons, workspace graph, Vim configuration imports, or component formats such as MDX. It runs on macOS only.
