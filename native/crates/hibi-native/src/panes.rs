@@ -1,0 +1,760 @@
+//! The editors a page shows. A note's Side-by-side view has two, its source and its formatted
+//! text, over the same buffer. A split has two pages. Every editor and the column it scrolls in
+//! keep fixed keys, so moving between them keeps their caret and scroll position.
+
+use std::cell::Cell;
+use std::time::Duration;
+
+use hibi_theme::{Colors, metrics};
+use rune::{
+    CaretStyle, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row,
+    text, text_input,
+};
+use rune_kit::Kit;
+
+use crate::preview::{self, Preview};
+use crate::session::{State, Tab};
+use crate::{BODY, UI, color, commands, editor_find, other_file, shell, ui, workspace};
+
+/// How a note shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Normal,
+    /// The source and the formatted text next to each other.
+    Beside,
+    Source,
+}
+
+impl View {
+    pub const ALL: [Self; 3] = [Self::Normal, Self::Beside, Self::Source];
+
+    /// Electron's name for the view, kept in `settings.json` and used as its command's id.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Beside => "side-by-side",
+            Self::Source => "markdown",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.id() == id)
+    }
+}
+
+/// A page of a split. Without one, the only page is the left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
+/// An editor of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Part {
+    /// The formatted text, or the page's only editor.
+    #[default]
+    Main,
+    /// The source in Side-by-side view.
+    Source,
+}
+
+impl Part {
+    fn other(self) -> Self {
+        match self {
+            Self::Main => Self::Source,
+            Self::Source => Self::Main,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pane {
+    pub side: Side,
+    pub part: Part,
+}
+
+impl Pane {
+    /// The key of its text field.
+    pub fn editor(self) -> &'static str {
+        match (self.side, self.part) {
+            (Side::Left, Part::Main) => "note-editor",
+            (Side::Left, Part::Source) => "note-source",
+            (Side::Right, Part::Main) => "note-editor-right",
+            (Side::Right, Part::Source) => "note-source-right",
+        }
+    }
+
+    /// The key of the column the field scrolls in.
+    pub fn scroller(self) -> &'static str {
+        match (self.side, self.part) {
+            (Side::Left, Part::Main) => "document",
+            (Side::Left, Part::Source) => "document-source",
+            (Side::Right, Part::Main) => "document-right",
+            (Side::Right, Part::Source) => "document-source-right",
+        }
+    }
+
+    fn index(self) -> usize {
+        self.side as usize * 2 + self.part as usize
+    }
+
+    fn other(self) -> Self {
+        Self {
+            part: self.part.other(),
+            ..self
+        }
+    }
+}
+
+/// Two tabs shown at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Split {
+    pub tabs: [Tab; 2],
+    pub side: Side,
+}
+
+/// Where a pane is drawn and scrolled to, which lining up its neighbor needs.
+#[derive(Clone)]
+struct Place {
+    rect: Live<[f32; 4]>,
+    scroll: Cell<ScrollPos>,
+}
+
+#[derive(Default)]
+pub struct Panes {
+    pub split: Option<Split>,
+    /// The view of each side.
+    views: [View; 2],
+    /// Which editor of each side was last used.
+    parts: [Part; 2],
+    /// Which pane of each side the other one follows: the last one scrolled or used.
+    leads: [Part; 2],
+    places: [Place; 4],
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            rect: Live::new([0.0; 4]),
+            scroll: Cell::default(),
+        }
+    }
+}
+
+impl State {
+    /// The side in use.
+    pub fn side(&self) -> Side {
+        self.panes.split.map_or(Side::Left, |split| split.side)
+    }
+
+    /// The view chosen for the side in use.
+    pub fn view_mode(&self) -> View {
+        self.panes.views[self.side() as usize]
+    }
+
+    /// The views that apply to a note. Files that are only text have just their source.
+    pub fn has_views(&self, index: usize) -> bool {
+        self.notes[index].is_formatted() || self.notes[index].is_typst()
+    }
+
+    fn view_of(&self, side: Side, index: usize) -> View {
+        if self.has_views(index) {
+            self.panes.views[side as usize]
+        } else {
+            View::Source
+        }
+    }
+
+    /// The pane in use.
+    pub fn pane(&self) -> Pane {
+        let side = self.side();
+        let beside = self
+            .active_note()
+            .filter(|&i| self.view_of(side, i) == View::Beside);
+        let part = match beside {
+            // A Typst document's pages can't be typed in.
+            Some(i) if self.notes[i].is_typst() => Part::Source,
+            Some(_) => self.panes.parts[side as usize],
+            None => Part::Main,
+        };
+        Pane { side, part }
+    }
+
+    /// The key of the text field in use.
+    pub fn editor(&self) -> &'static str {
+        self.pane().editor()
+    }
+
+    /// Whether the pane in use shows note `index` as source.
+    pub fn in_source(&self, index: usize) -> bool {
+        let pane = self.pane();
+        pane.part == Part::Source || self.view_of(pane.side, index) == View::Source
+    }
+
+    /// Sets the view of every page, as the Default view setting does.
+    pub fn set_views(&mut self, view: View) {
+        self.panes.views = [view; 2];
+    }
+
+    /// Shows the active note in `view`.
+    pub fn show_view(&mut self, view: View, tx: &mut Tx) {
+        if !self.active_note().is_some_and(|i| self.has_views(i)) {
+            return;
+        }
+        let side = self.side() as usize;
+        self.panes.views[side] = view;
+        self.panes.parts[side] = Part::Main;
+        self.panes.leads[side] = self.pane().part;
+        editor_find::view_changed(self, tx);
+    }
+
+    /// Makes `pane` the one commands act on.
+    fn activate(&mut self, pane: Pane, tx: &mut Tx) {
+        let side = pane.side as usize;
+        if self.pane() == pane {
+            self.panes.leads[side] = pane.part;
+            return;
+        }
+        self.panes.parts[side] = pane.part;
+        self.panes.leads[side] = pane.part;
+        if let Some(split) = &mut self.panes.split
+            && split.side != pane.side
+        {
+            split.side = pane.side;
+            self.active = Some(split.tabs[side]);
+            self.side_changed(tx);
+        }
+    }
+
+    /// Fits the split to the tab that became active: on its own side if it has one, otherwise in
+    /// place of the side in use. Closing either tab ends the split.
+    pub fn settle_split(&mut self) {
+        let (Some(mut split), Some(active)) = (self.panes.split, self.active) else {
+            self.panes.split = None;
+            return;
+        };
+        let view = self.view_mode();
+        if split.tabs[split.side as usize] != active {
+            if split.tabs[0] == active {
+                split.side = Side::Left;
+            } else if split.tabs[1] == active {
+                split.side = Side::Right;
+            } else {
+                split.tabs[split.side as usize] = active;
+            }
+        }
+        let open = split.tabs.iter().all(|tab| self.tabs.contains(tab));
+        self.panes.split = open.then_some(split);
+        if !open {
+            self.panes.views[0] = view;
+        }
+    }
+
+    /// Runs `open`, which makes a tab active, and shows that tab beside the one now on screen.
+    pub fn open_right(&mut self, open: impl FnOnce(&mut Self, &mut Tx), tx: &mut Tx) {
+        let left = self
+            .panes
+            .split
+            .map_or(self.active, |split| Some(split.tabs[0]));
+        let view = self.view_mode();
+        self.error = None;
+        open(self, tx);
+        let (Some(left), Some(right)) = (left, self.active) else {
+            return;
+        };
+        // There is nothing to show a file beside on a new tab, and nothing to show if it
+        // couldn't be opened.
+        if self.error.is_some() || !self.tabs.contains(&left) || matches!(left, Tab::Blank(_)) {
+            return;
+        }
+        if self.panes.split.is_none() {
+            self.panes.views[1] = view;
+        }
+        self.panes.split = Some(Split {
+            tabs: [left, right],
+            side: Side::Right,
+        });
+        self.focus_active(tx);
+    }
+
+    /// Whether there is something on screen to show another file beside.
+    pub fn can_split(&self) -> bool {
+        self.panes.split.is_some() || matches!(self.active, Some(Tab::Note(_) | Tab::Other(_)))
+    }
+
+    /// Shows `tab` beside the one on screen.
+    pub fn split_right(&mut self, tab: Tab, tx: &mut Tx) {
+        self.open_right(
+            |s, tx| {
+                s.open_tab(tab);
+                s.focus_active(tx);
+            },
+            tx,
+        );
+    }
+
+    pub fn open_file_right(&mut self, path: &str, tx: &mut Tx) {
+        self.open_right(|s, tx| s.open_workspace_file(path, tx), tx);
+    }
+
+    pub fn close_split(&mut self, tx: &mut Tx) {
+        if let Some(split) = self.panes.split.take() {
+            self.active = Some(split.tabs[0]);
+            self.focus_active(tx);
+        }
+    }
+
+    fn scrolled(&mut self, pane: Pane, linked: bool, pos: ScrollPos, tx: &mut Tx) {
+        let before = self.panes.places[pane.index()].scroll.replace(pos);
+        let lead = &mut self.panes.leads[pane.side as usize];
+        if matches!(
+            pos.source,
+            ScrollSource::Direct | ScrollSource::Momentum | ScrollSource::EdgeReturn
+        ) {
+            *lead = pane.part;
+        }
+        let lead = Pane {
+            part: *lead,
+            ..pane
+        };
+        tx.live_only();
+        // The follower's own scrolling is this function's work, so only a change in its height
+        // lines it up again: an image that arrived, or an edit.
+        let moved = if pane == lead {
+            before.offset != pos.offset || before.max != pos.max
+        } else {
+            before.max != pos.max
+        };
+        if linked && moved && self.ui.prefs.editor.sync_scroll {
+            line_up(self, lead, tx);
+        }
+    }
+}
+
+/// Scrolls the neighbor of `lead` to show the same text at the same height.
+///
+/// The text compared moves from the top of the pane to its bottom as the note scrolls from start
+/// to end, so both panes reach their ends together. Between two lines the position is
+/// interpolated, so a picture that is one line of source scrolls by smoothly.
+fn line_up(s: &State, lead: Pane, tx: &mut Tx) {
+    let place = &s.panes.places[lead.index()];
+    let ([x, y, w, h], at) = (place.rect.get(), place.scroll.get());
+    let part = if at.max[1] > 0.0 {
+        (at.offset[1] / at.max[1]).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let follower = lead.other();
+    // Typeset pages have no text to compare.
+    let pages = s
+        .active_note_of(lead.side)
+        .is_some_and(|i| s.notes[i].is_typst());
+    if pages || part == 0.0 || part == 1.0 {
+        let max = s.panes.places[follower.index()].scroll.get().max[1];
+        tx.scroll_to_instant(follower.scroller(), 0.0, part * max);
+        return;
+    }
+    let probe = y + part * h;
+    tx.text_offset_at(
+        lead.editor(),
+        x + w / 2.0,
+        probe,
+        move |_: &mut State, at, tx| {
+            let Some(at) = at else { return };
+            tx.text_line(lead.editor(), at, move |_: &mut State, line, tx| {
+                let Some(line) = line else { return };
+                let next = line.next.unwrap_or(line.start);
+                tx.text_line(lead.editor(), next, move |_: &mut State, below, tx| {
+                    let top = line.rect[1];
+                    // The last line has only its own height to go by.
+                    let end = match below {
+                        Some(below) if next != line.start => below.rect[1],
+                        _ => top + line.rect[3],
+                    };
+                    let within = (probe - top) / (end - top).max(1.0);
+                    follow(follower, probe, (line.start, next), within, tx);
+                });
+            });
+        },
+    );
+}
+
+/// Brings the point `within` of the way from line `from` to line `to` to window height `probe`.
+/// Past the first or last line, in the space around the text, that is less than 0 or more than 1.
+fn follow(pane: Pane, probe: f32, (from, to): (usize, usize), within: f32, tx: &mut Tx) {
+    tx.text_line(pane.editor(), from, move |_: &mut State, first, tx| {
+        let Some(first) = first else { return };
+        tx.text_line(pane.editor(), to, move |s: &mut State, last, tx| {
+            let top = first.rect[1];
+            let end = match last {
+                Some(last) if from != to => last.rect[1],
+                _ => top + first.rect[3],
+            };
+            let scroll = s.panes.places[pane.index()].scroll.get();
+            let to = scroll.offset[1] + top + (end - top) * within - probe;
+            let to = to.clamp(0.0, scroll.max[1].max(0.0));
+            if (to - scroll.offset[1]).abs() >= 0.5 {
+                tx.scroll_to_instant(pane.scroller(), 0.0, to);
+            }
+        });
+    });
+}
+
+/// Brings the caret's line into view in the neighbor of `pane`, level with it, after a click or
+/// a keystroke. It stays put if the line already shows.
+fn show_caret(s: &State, pane: Pane, tx: &mut Tx) {
+    let Some(at) = s.active_note_of(pane.side).map(|i| s.notes[i].edit.focus) else {
+        return;
+    };
+    let follower = pane.other();
+    tx.text_line(pane.editor(), at, move |_: &mut State, own, tx| {
+        let Some(own) = own else { return };
+        tx.text_line(follower.editor(), at, move |s: &mut State, line, tx| {
+            let Some(line) = line else { return };
+            let place = &s.panes.places[follower.index()];
+            let ([_, y, _, h], scroll) = (place.rect.get(), place.scroll.get());
+            let middle = line.rect[1] + line.rect[3] / 2.0;
+            if h > 0.0 && !(y..y + h).contains(&middle) {
+                let to = scroll.offset[1] + line.rect[1] - own.rect[1];
+                tx.scroll_to_instant(follower.scroller(), 0.0, to.clamp(0.0, scroll.max[1]));
+            }
+        });
+    });
+}
+
+impl State {
+    fn tab_of(&self, side: Side) -> Option<Tab> {
+        match self.panes.split {
+            Some(split) => Some(split.tabs[side as usize]),
+            None => self.active,
+        }
+    }
+
+    fn active_note_of(&self, side: Side) -> Option<usize> {
+        match self.tab_of(side) {
+            Some(Tab::Note(i)) => Some(i),
+            _ => None,
+        }
+    }
+}
+
+/// The page, or both pages of a split.
+pub fn pages(s: &State, theme: &Colors, kit: &Kit) -> El {
+    s.typeset.begin();
+    let mut images = s.images.begin();
+    let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);
+    let sides: &[Side] = if s.panes.split.is_some() {
+        &[Side::Left, Side::Right]
+    } else {
+        &[Side::Left]
+    };
+    for &side in sides {
+        let page = match s.tab_of(side) {
+            Some(Tab::Note(i)) => note(s, side, i, &mut images, theme, kit),
+            Some(Tab::Other(i)) => other_file::page(s, i, theme, kit),
+            Some(Tab::Blank(_)) | None => shell::welcome(s, theme, kit),
+        };
+        let mut column = col()
+            .key(if side == Side::Left { "left" } else { "right" })
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0)
+            .h_full();
+        if s.panes.split.is_some() {
+            if side == Side::Right {
+                shown = shown.child(el().w(1.0).h_full().fill(color(theme.border)));
+            }
+            column = column
+                .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
+                    if inside(&point) && s.side() != side && !s.modal() {
+                        let part = s.panes.parts[side as usize];
+                        s.activate(Pane { side, part }, tx);
+                    }
+                })
+                .child(heading(s, side, theme, kit));
+        }
+        shown = shown.child(column.child(page));
+    }
+    shown
+}
+
+fn inside(point: &PointerEvent) -> bool {
+    (0.0..=point.w).contains(&point.x) && (0.0..=point.h).contains(&point.y)
+}
+
+/// The name of one side of a split, and the button that ends it.
+fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
+    let (name, changed) = s
+        .tab_of(side)
+        .map_or_else(Default::default, |tab| s.tab_title(tab));
+    let ink = if s.side() == side {
+        theme.ink
+    } else {
+        theme.muted
+    };
+    row()
+        .key("split-heading")
+        .w_full()
+        .min_h(32.0)
+        .px(metrics::SPACE_3)
+        .gap(metrics::SPACE_2)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], color(theme.border))
+        .child(
+            text(if changed { format!("{name} •") } else { name })
+                .font(UI)
+                .color(color(ink))
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children((side == Side::Right).then(|| {
+            ui::tool("close-split", "Close split", kit.glyph.close, false, kit)
+                .on_press(|s: &mut State, tx: &mut Tx| s.close_split(tx))
+        }))
+}
+
+fn note(
+    s: &State,
+    side: Side,
+    index: usize,
+    images: &mut preview::ImageView<'_>,
+    theme: &Colors,
+    kit: &Kit,
+) -> El {
+    let view = s.view_of(side, index);
+    let typst = s.notes[index].is_typst();
+    let main = Pane {
+        side,
+        part: Part::Main,
+    };
+    let source = main.other();
+    let formatted = |images: &mut preview::ImageView<'_>| {
+        let content = if typst {
+            preview::typeset::pages(s, index, theme)
+        } else {
+            editor(s, main, index, Some(images), theme, kit)
+        };
+        scroller(s, main, index, view == View::Beside, content, theme, kit)
+    };
+    let body = match view {
+        View::Normal => formatted(images),
+        View::Source => scroller(
+            s,
+            main,
+            index,
+            false,
+            editor(s, main, index, None, theme, kit),
+            theme,
+            kit,
+        ),
+        View::Beside => row()
+            .key("side-by-side")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(scroller(
+                s,
+                source,
+                index,
+                true,
+                editor(s, source, index, None, theme, kit),
+                theme,
+                kit,
+            ))
+            .child(el().w(1.0).h_full().fill(color(theme.border)))
+            .child(formatted(images)),
+    };
+    col()
+        .key("note")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .children(
+            (s.side() == side)
+                .then(|| editor_find::bar(s, index, kit))
+                .flatten(),
+        )
+        .child(body)
+}
+
+/// A text field over the note: formatted if it can load `images`, or its source.
+fn editor(
+    s: &State,
+    pane: Pane,
+    index: usize,
+    images: Option<&mut preview::ImageView<'_>>,
+    theme: &Colors,
+    kit: &Kit,
+) -> El {
+    let note = &s.notes[index];
+    let in_use = s.pane() == pane;
+    let formatted = images.is_some();
+    let preview = match images {
+        // Syntax shows around the caret only where the caret is being used.
+        Some(images) => Preview::document(s, index, in_use, images, theme),
+        None => Preview::default(),
+    };
+    // Rune keeps which field has the keyboard in the buffer, so of two fields over one buffer
+    // only the one in use may say it does.
+    let unfocused = (!in_use && note.edit.focused).then(|| {
+        let mut edit = note.edit.clone();
+        edit.focused = false;
+        edit
+    });
+    let field = text_input(unfocused.as_ref().unwrap_or(&note.edit), BODY)
+        .key(pane.editor())
+        .label(if pane.part == Part::Source {
+            "Source"
+        } else {
+            "Note"
+        })
+        .reveal_caret_on_focus(true)
+        .spellcheck(s.ui.prefs.editor.spell_check && formatted)
+        .w_full()
+        .color(color(theme.ink))
+        .caret_color(color(theme.caret))
+        .selection_color(color(theme.selection))
+        .caret_style(if s.ui.prefs.editor.smooth_cursor {
+            CaretStyle::new().pulse(Duration::from_millis(1200))
+        } else {
+            CaretStyle::new()
+        })
+        .return_inserts_newline(true)
+        .on_edit(move |s: &mut State| &mut s.notes[index].edit)
+        .on_input_change(move |s: &mut State, tx: &mut Tx| {
+            s.notes[index].reparse(&s.parser);
+            s.edited(index, tx);
+        })
+        .on_input_selection(move |s: &mut State, tx: &mut Tx| {
+            if s.view_of(pane.side, index) == View::Beside && !s.notes[index].is_typst() {
+                show_caret(s, pane, tx);
+            }
+        })
+        .on_focus_change(move |s: &mut State, focused, tx: &mut Tx| {
+            if focused {
+                s.activate(pane, tx);
+                // The field that lost the keyboard may have cleared this last.
+                s.notes[index].edit.focused = true;
+            }
+        })
+        .on_any_press(move |s: &mut State, button, point, tx: &mut Tx| {
+            if inside(&point) && !s.modal() {
+                s.activate(pane, tx);
+            }
+            preview::press(pane.editor(), index, button, point, tx);
+        });
+    let field = preview.decorate(field, theme);
+    if in_use {
+        field.text_highlights(editor_find::highlights(s, index, kit))
+    } else {
+        field
+    }
+}
+
+/// The scrolling column a note's content sits in. `linked` ones scroll with their neighbor.
+fn scroller(
+    s: &State,
+    pane: Pane,
+    index: usize,
+    linked: bool,
+    content: El,
+    theme: &Colors,
+    kit: &Kit,
+) -> El {
+    // One notice is enough in Side-by-side view.
+    let notice = (!linked || pane.part == Part::Source)
+        .then(|| workspace::notice(s, index, theme, kit))
+        .flatten();
+    let place = &s.panes.places[pane.index()];
+    col()
+        .key(pane.scroller())
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .h_full()
+        .fill(color(theme.background))
+        .drawn_rect_into(&place.rect)
+        .on_scroll_offset_state(move |s: &mut State, pos, tx: &mut Tx| {
+            s.scrolled(pane, linked, pos, tx)
+        })
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .items_center()
+        .child(
+            col()
+                .w_full()
+                .max_w(800.0)
+                .px(s.ui.prefs.editor.padding as f32)
+                .py(metrics::SPACE_6)
+                .children(notice)
+                .child(content),
+        )
+}
+
+/// The buttons that switch the active note's view.
+pub fn view_buttons(s: &State, kit: &Kit) -> El {
+    let applies = s.active_note().is_some_and(|i| s.has_views(i));
+    let current = if applies { s.view_mode() } else { View::Source };
+    let button = |key, label, glyph, view: View| {
+        let label = commands::with_shortcut(s, label, view.id());
+        let button = ui::tool(key, &label, glyph, current == view, kit);
+        if applies {
+            button.on_press(move |s: &mut State, tx: &mut Tx| s.show_view(view, tx))
+        } else {
+            button.disabled(true)
+        }
+    };
+    use crate::icons;
+    row()
+        .key("views")
+        .gap(2.0)
+        .center_y()
+        .child(button(
+            "preview-toggle",
+            "Normal view",
+            &icons::FILE_TEXT,
+            View::Normal,
+        ))
+        .child(button(
+            "beside-toggle",
+            "Side-by-side view",
+            &icons::COLUMNS,
+            View::Beside,
+        ))
+        .child(button(
+            "source-toggle",
+            "Source view",
+            &icons::CODE,
+            View::Source,
+        ))
+}
+
+/// Every construct of the preview beside its source.
+pub fn beside_scene(s: &mut State) {
+    s.add(
+        "Live preview.md".into(),
+        crate::session::Origin::Sample,
+        preview::SHOWCASE.into(),
+    );
+    s.set_views(View::Beside);
+}
+
+/// The second sample note beside the first.
+pub fn split_scene(s: &mut State) {
+    s.samples();
+    s.panes.split = Some(Split {
+        tabs: [Tab::Note(0), Tab::Note(1)],
+        side: Side::Left,
+    });
+}
+
+#[cfg(test)]
+#[path = "panes_tests.rs"]
+mod tests;

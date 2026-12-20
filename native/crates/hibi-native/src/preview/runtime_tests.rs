@@ -3,6 +3,7 @@
 use rune::{Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, TextEdit};
 
 use crate::app;
+use crate::panes::View;
 use crate::session::{State, Tab};
 
 const DT: f64 = 1.0 / 60.0;
@@ -91,14 +92,14 @@ fn clicking_a_checkbox_flips_the_marker_in_one_undoable_edit() {
     command(&mut rt, 'z', Mods::NONE);
     assert_eq!(text(&rt), first_done());
     rt.click("source-toggle");
-    assert!(rt.state.source);
+    assert_eq!(rt.state.view_mode(), View::Source);
     rt.click("note-editor");
     command(&mut rt, 'z', Mods::NONE);
     assert_eq!(text(&rt), NOTE);
     command(&mut rt, 'z', Mods::SHIFT);
     assert_eq!(text(&rt), first_done());
     rt.click("preview-toggle");
-    assert!(!rt.state.source);
+    assert_eq!(rt.state.view_mode(), View::Normal);
     rt.click("note-editor");
     command(&mut rt, 'z', Mods::SHIFT);
     assert_eq!(text(&rt), both_flipped());
@@ -202,7 +203,7 @@ fn table_click_reveals_the_cell_source_and_edits_share_undo() {
     assert_eq!(text(&rt), edited);
 
     rt.click("source-toggle");
-    assert!(rt.state.source);
+    assert_eq!(rt.state.view_mode(), View::Source);
     command(&mut rt, 'z', Mods::NONE);
     assert_eq!(text(&rt), source);
     rt.click("preview-toggle");

@@ -28,8 +28,16 @@ edits in closed tabs.
 
 Differences from Electron in the file explorer: **New file** creates the empty
 file at once instead of keeping it in memory until the first save, rows select
-one at a time, rows can't be dragged to move them, there is no right sidebar or
-split view, and renaming a note doesn't rewrite links to it in Obsidian vaults.
+one at a time, rows can't be dragged to move them, there is no right sidebar,
+and renaming a note doesn't rewrite links to it in Obsidian vaults.
+
+Side-by-side view (⌘⇧\) shows a note's source next to its formatted text, or a
+`.typ` file's source next to its pages. Both panes edit the same note, and they
+scroll together by text, not by distance. **Open to the right**, **Split right**
+and ⌘↵ in Quick Open show a second tab beside the first, and each side keeps its
+own view. Compared with Electron, a tab can't be dragged to the right half of the
+page to split it, the other pane doesn't mirror the caret, and changing views
+doesn't animate.
 
 The source and live-preview modes share a Rune text model and its undo history.
 The preview uses the embedded Lezer Markdown grammar with Hibi's Obsidian

@@ -41,21 +41,17 @@ impl Images {
         changed
     }
 
-    pub(super) fn begin(&self) -> ImageView<'_> {
+    pub fn begin(&self) -> ImageView<'_> {
         ImageView {
             images: self,
             previous: self.entries.take(),
         }
     }
-
-    pub fn clear(&self) {
-        self.entries.borrow_mut().clear();
-    }
 }
 
 /// Hold the handles used by the current document, including requests that are still decoding.
 /// Dropping unused handles lets Rune release their pixels and cancel queued decode work.
-pub(super) struct ImageView<'a> {
+pub struct ImageView<'a> {
     images: &'a Images,
     previous: HashMap<LocalImage, Load>,
 }

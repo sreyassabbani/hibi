@@ -245,7 +245,7 @@ pub fn close(s: &mut State, tx: &mut Tx) {
     s.focus_active(tx);
 }
 
-fn accept(s: &mut State, index: usize, tx: &mut Tx) {
+fn accept(s: &mut State, index: usize, right: bool, tx: &mut Tx) {
     let Some(action) = s
         .palette
         .results
@@ -256,6 +256,7 @@ fn accept(s: &mut State, index: usize, tx: &mut Tx) {
     };
     close(s, tx);
     match action {
+        Action::Open(item) if right => s.open_right(|s, tx| open_item(s, &item, tx), tx),
         Action::Open(item) => open_item(s, &item, tx),
         Action::Run(i) => (commands::all()[i].run)(s, tx),
     }
@@ -268,6 +269,10 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Up => s.palette.step(-1),
         Key::Home => s.palette.selected = 0,
         Key::End => s.palette.selected = last,
+        Key::Enter if event.mods.cmd => {
+            accept(s, s.palette.selected, true, tx);
+            return true;
+        }
         Key::Escape => {
             close(s, tx);
             return true;
@@ -389,7 +394,10 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
         .center_y()
         .radius(metrics::RADIUS_CONTROL)
         .preserve_focus_on_press(true)
-        .on_press(move |s: &mut State, tx: &mut Tx| accept(s, position, tx))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            let right = tx.mods().cmd;
+            accept(s, position, right, tx);
+        })
         .on_pointer_move(move |s: &mut State, _| {
             if s.palette.selected != position {
                 s.palette.selected = position;
@@ -455,7 +463,7 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
     .on_edit(|s: &mut State| &mut s.palette.query)
     .on_input_change(|s: &mut State, _| s.palette.refilter())
     .on_input_key(on_key)
-    .on_submit(|s: &mut State, tx: &mut Tx| accept(s, s.palette.selected, tx));
+    .on_submit(|s: &mut State, tx: &mut Tx| accept(s, s.palette.selected, false, tx));
     row()
         .key("palette-search")
         .w_full()
@@ -512,6 +520,10 @@ fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
                 "Open"
             },
         ))
+        .children(
+            (s.palette.mode == Some(Mode::QuickOpen) && s.can_split())
+                .then(|| hint(&["⌘", "↵"], "Open right")),
+        )
         .child(spacer())
         .child(hint(&["esc"], "Close"))
 }

@@ -91,7 +91,13 @@ fn index() -> Vec<Entry> {
             Section::Editor,
             "setting-default-view",
             "Default view",
-            "normal source layout",
+            "normal side-by-side source layout",
+        ),
+        entry(
+            Section::Editor,
+            "setting-sync-preview-scroll",
+            "Sync preview scrolling",
+            "side-by-side source linked layout",
         ),
         entry(
             Section::Editor,

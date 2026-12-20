@@ -1,4 +1,5 @@
 use super::*;
+use crate::EDITOR;
 use crate::{app, session::Tab};
 use rune::{Env, Ime, Runtime};
 
@@ -23,7 +24,9 @@ fn type_text(rt: &mut Runtime<State>, text: &str) {
 
 fn runtime(source: &str, source_view: bool) -> Runtime<State> {
     let mut s = State::load(None).unwrap().with_prefs(None);
-    s.source = source_view;
+    if source_view {
+        s.set_views(crate::panes::View::Source);
+    }
     let mut rt = app(s).headless_runtime((1050.0, 720.0), Env::new(true, 2.0));
     rt.frame(0.0);
     command(&mut rt, 'n');

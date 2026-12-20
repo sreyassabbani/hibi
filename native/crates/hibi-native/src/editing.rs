@@ -5,7 +5,6 @@ use std::ops::Range;
 
 use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
-use crate::EDITOR;
 use crate::session::{Note, State};
 
 /// What a line starts with before its own text.
@@ -213,7 +212,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Tab => (plain || back) && s.ui.prefs.editor.tab_indents,
         _ => false,
     };
-    if !wanted || s.modal() || s.ui.open || !tx.focus_within(EDITOR) {
+    if !wanted || s.modal() || s.ui.open || !tx.focus_within(s.editor()) {
         return false;
     }
     let Some(index) = s.active_note() else {

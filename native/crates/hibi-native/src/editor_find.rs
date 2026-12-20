@@ -8,7 +8,7 @@ use rune_kit::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{EDITOR, State, preview::Preview};
+use crate::{State, preview::Preview};
 
 const LABEL: &str = "Find in document";
 const QUERY: &str = "editor-find-query";
@@ -67,13 +67,13 @@ fn current(matches: &[Match], selected: &Range<usize>) -> Option<usize> {
 
 fn matches(s: &State, i: usize) -> std::cell::Ref<'_, Vec<Match>> {
     let note = &s.notes[i];
-    let key = (i, note.edit.content_revision(), s.source);
+    let key = (i, note.edit.content_revision(), s.in_source(i));
     if s.find.cache.borrow().key != Some(key) {
         let query = &s.find.query.text;
         let source = &note.edit.text;
         let items = if query.is_empty() {
             Vec::new()
-        } else if s.source {
+        } else if s.in_source(i) {
             literal_ranges(source, query)
                 .into_iter()
                 .map(|range| Match {
@@ -214,7 +214,7 @@ fn show(s: &mut State, tx: &mut Tx) -> bool {
 
 fn close(s: &mut State, tx: &mut Tx) {
     s.find.hide();
-    tx.focus(EDITOR, false);
+    tx.focus(s.editor(), false);
 }
 
 /// Electron mounts a fresh editor on a tab change, keeping the window's find bar open.
@@ -259,7 +259,7 @@ pub fn view_changed(s: &mut State, tx: &mut Tx) {
     if s.find.open {
         first(s, tx);
     }
-    tx.focus(EDITOR, false);
+    tx.focus(s.editor(), false);
 }
 
 fn query_changed(s: &mut State, tx: &mut Tx) {
@@ -277,7 +277,11 @@ fn first(s: &mut State, tx: &mut Tx) {
 fn select(s: &mut State, i: usize, range: Option<Range<usize>>, tx: &mut Tx) {
     if let Some(range) = range {
         s.notes[i].edit.set_selection(range.start, range.end);
-        tx.scroll_center_highlight_unless_visible_in_instant("document", EDITOR, ACTIVE_MATCH);
+        tx.scroll_center_highlight_unless_visible_in_instant(
+            s.pane().scroller(),
+            s.editor(),
+            ACTIVE_MATCH,
+        );
     }
 }
 

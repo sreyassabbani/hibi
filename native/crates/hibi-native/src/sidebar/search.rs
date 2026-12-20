@@ -20,7 +20,7 @@ use rune_kit::{Kit, TextInput, glyphs, shell::SidebarRow};
 
 use super::{SELECTION, View, message};
 use crate::session::{Origin, State};
-use crate::{EDITOR, UI, color, icons, ui};
+use crate::{UI, color, icons, ui};
 
 const QUERY: &str = "workspace-search-query";
 const RESULTS: &str = "workspace-search-results";
@@ -385,7 +385,7 @@ fn activate(s: &mut State, path: &str, line: usize, tx: &mut Tx) {
     }
     s.search.selected = Some((path.into(), line));
     s.focus_active(tx);
-    tx.focus_when_shown(EDITOR, false);
+    tx.focus_when_shown(s.editor(), false);
 }
 
 fn row_key(path: &str, line: usize) -> String {

@@ -106,7 +106,11 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
     let quick = commands::with_shortcut(s, "Quick open", "quick-open");
     let settings = commands::with_shortcut(s, "Settings", "settings");
     bar.child(tabs(s, cx, k))
-        .children(s.active_note().is_some().then(|| views(s, k)))
+        .children(
+            s.active_note()
+                .is_some()
+                .then(|| crate::panes::view_buttons(s, k)),
+        )
         .child(
             row()
                 .key("app-controls")
@@ -145,32 +149,11 @@ pub fn zen_bar(theme: &Colors, k: &Kit) -> El {
         )
 }
 
-fn views(s: &State, k: &Kit) -> El {
-    let normal = commands::with_shortcut(s, "Normal view", "normal");
-    let source = commands::with_shortcut(s, "Source view", "markdown");
-    row()
-        .key("views")
-        .gap(2.0)
-        .center_y()
-        .child(
-            tool("preview-toggle", &normal, &icons::FILE_TEXT, !s.source, k)
-                .on_press(|s: &mut State, tx: &mut Tx| s.show_source(false, tx)),
-        )
-        .child(
-            tool("source-toggle", &source, &icons::CODE, s.source, k)
-                .on_press(|s: &mut State, tx: &mut Tx| s.show_source(true, tx)),
-        )
-}
-
 fn tabs(s: &State, cx: &Cx<State>, k: &Kit) -> El {
     let active = s.active.map(Tab::key);
-    let other_names: Vec<String> = s.others.iter().map(|path| folder_name(path)).collect();
-    let items = s.tabs.iter().map(|&tab| {
-        let (title, changed) = match tab {
-            Tab::Note(i) => (s.notes[i].title.as_str(), s.notes[i].changed()),
-            Tab::Blank(_) => ("New tab", false),
-            Tab::Other(i) => (other_names[i].as_str(), false),
-        };
+    let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
+    let items = titles.iter().map(|(tab, (title, changed))| {
+        let tab = *tab;
         TabItem::new(tab.key(), title)
             .icon(&icons::FILE_TEXT)
             .status(changed.then_some(TabItemStatus::Unread))

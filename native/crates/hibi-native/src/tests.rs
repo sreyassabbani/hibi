@@ -1,7 +1,10 @@
 mod workspace;
 
 use super::*;
+use crate::panes::View;
+use crate::preview::Preview;
 use crate::session::{DEMO, READING, Tab};
+use hibi_theme::metrics;
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 use std::time::Instant;
 
@@ -250,12 +253,12 @@ fn edits_follow_the_selected_note_across_source_and_preview() {
     );
 
     rt.click("source-toggle");
-    assert!(rt.state.source);
+    assert_eq!(rt.state.view_mode(), View::Source);
     rt.click("file-0");
     assert_eq!(rt.state.active_note(), Some(0));
     rt.click("t-note-1");
     rt.click("preview-toggle");
-    assert!(!rt.state.source);
+    assert_eq!(rt.state.view_mode(), View::Normal);
     assert_eq!(rt.state.notes[1].edit.text, edited);
 
     rt.key(KeyEvent {
@@ -460,7 +463,13 @@ fn editing_cost_breakdown() {
         drop(state.parser.edit(&edited));
     });
     time("preview", &mut || {
-        drop(Preview::document(&state, 0, &scheme.colors))
+        drop(Preview::document(
+            &state,
+            0,
+            true,
+            &mut state.images.begin(),
+            &scheme.colors,
+        ))
     });
     let mut counter = status::Counter::default();
     time("count", &mut || {
@@ -488,9 +497,10 @@ fn editing_cost_breakdown() {
             rt.frame(DT);
         });
     };
-    variant("  source view", |s| s.source = true);
+    variant("  source view", |s| s.set_views(View::Source));
+    variant("  side by side", |s| s.set_views(View::Beside));
     variant("  no spell check", |s| {
-        s.source = false;
+        s.set_views(View::Normal);
         s.ui.prefs.editor.spell_check = false;
     });
     variant("  plain text", |s| {

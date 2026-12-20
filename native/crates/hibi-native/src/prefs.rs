@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme, colorscheme_for};
 use serde_json::{Map, Value};
 
-use crate::DEFAULT_THEME;
+use crate::{DEFAULT_THEME, panes::View};
 
 const KEY: &str = "colorscheme";
 const HOTKEYS: &str = "hotkeys";
@@ -79,8 +79,10 @@ pub struct Editor {
     pub spell_check: bool,
     /// Show Markdown syntax on the line being edited in the formatted view.
     pub markers: bool,
-    /// Start in the source view instead of the formatted one.
-    pub source: bool,
+    /// How notes open.
+    pub view: View,
+    /// The panes of Side-by-side view scroll together.
+    pub sync_scroll: bool,
     /// The cursor fades instead of blinking.
     pub smooth_cursor: bool,
     /// Tab indents. Off, it moves the keyboard to the next control.
@@ -101,7 +103,8 @@ impl Default for Editor {
         Self {
             spell_check: true,
             markers: true,
-            source: false,
+            view: View::Normal,
+            sync_scroll: true,
             smooth_cursor: false,
             tab_indents: true,
             indent: Indent::default(),
@@ -249,7 +252,16 @@ impl Prefs {
         let editor = Editor {
             spell_check: flag(EDITOR, "spellCheck", defaults.spell_check),
             markers: flag(EDITOR, "markdownMarkers", defaults.markers),
-            source: flag(EDITOR, "sourceView", defaults.source),
+            view: prefs
+                .root
+                .get(EDITOR)
+                .and_then(|t| t.get("defaultView"))
+                .and_then(Value::as_str)
+                .and_then(View::from_id)
+                // How it was kept before Side-by-side view.
+                .or(flag(EDITOR, "sourceView", false).then_some(View::Source))
+                .unwrap_or_default(),
+            sync_scroll: flag(EDITOR, "syncPreviewScrolling", defaults.sync_scroll),
             smooth_cursor: flag(EDITOR, "smoothCursor", defaults.smooth_cursor),
             tab_indents: flag(EDITOR, "tabIndents", defaults.tab_indents),
             indent: prefs
@@ -342,7 +354,12 @@ impl Prefs {
         let table = object(&mut root, EDITOR);
         table.insert("spellCheck".into(), self.editor.spell_check.into());
         table.insert("markdownMarkers".into(), self.editor.markers.into());
-        table.insert("sourceView".into(), self.editor.source.into());
+        table.remove("sourceView");
+        table.insert("defaultView".into(), self.editor.view.id().into());
+        table.insert(
+            "syncPreviewScrolling".into(),
+            self.editor.sync_scroll.into(),
+        );
         table.insert("smoothCursor".into(), self.editor.smooth_cursor.into());
         table.insert("tabIndents".into(), self.editor.tab_indents.into());
         table.insert("indent".into(), self.editor.indent.text().into());

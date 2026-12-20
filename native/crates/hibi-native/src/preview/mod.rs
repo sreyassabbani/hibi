@@ -26,7 +26,7 @@ use rune::{
 
 use crate::color;
 use crate::session::State;
-pub use images::{Images, picture};
+pub use images::{ImageView, Images, picture};
 
 /// The editor's font size, which every `em` below is relative to.
 pub const EM: f32 = hibi_theme::type_scale::EDITOR;
@@ -265,16 +265,21 @@ impl Preview {
 
     /// The preview of an open note, with its tables and local images drawn as widgets. They
     /// decorate the same input, which keeps owning the selection, edits and undo history.
-    pub fn document(s: &State, index: usize, theme: &Colors) -> Self {
+    /// `caret` is whether the syntax around the caret shows.
+    pub fn document(
+        s: &State,
+        index: usize,
+        caret: bool,
+        images: &mut ImageView<'_>,
+        theme: &Colors,
+    ) -> Self {
         let note = &s.notes[index];
-        let active = if s.ui.prefs.editor.markers {
+        let active = if caret && s.ui.prefs.editor.markers {
             note.active_lines()
         } else {
             usize::MAX..usize::MAX
         };
         let mut cx = Ctx::new(&note.edit.text, &note.nodes, active, theme);
-        let mut images = s.images.begin();
-        s.typeset.begin();
         let mut drawn_to = 0;
         for i in 0..cx.nodes.len() {
             // Nodes inside a widget are already part of it.
@@ -283,7 +288,7 @@ impl Preview {
             }
             let drawn = match cx.kind(i) {
                 "Table" => cx.table(i, index),
-                "Image" => cx.image(i, s, index, &mut images),
+                "Image" => cx.image(i, s, index, images),
                 "BlockMath" => cx.block_math(i, s, index),
                 "FencedCode" => cx.typst_block(i, s, index),
                 _ => false,
@@ -330,7 +335,7 @@ impl Preview {
 fn reveal_source(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
     if s.active_note() == Some(index) {
         s.notes[index].edit.set_caret(at);
-        tx.focus(crate::EDITOR, false);
+        tx.focus(s.editor(), false);
     }
 }
 
@@ -368,14 +373,20 @@ pub fn gap_widget(gap: &Gap, theme: &Colors) -> El {
 
 /// A press on the editor, seen without taking it from the text field. A checkbox flips with a
 /// plain click; links and wikilinks open with ⌘, so a plain click still places the caret in them.
-pub fn press(index: usize, button: PointerButton, point: PointerEvent, tx: &mut Tx) {
+pub fn press(
+    editor: &'static str,
+    index: usize,
+    button: PointerButton,
+    point: PointerEvent,
+    tx: &mut Tx,
+) {
     let inside = (0.0..=point.w).contains(&point.x) && (0.0..=point.h).contains(&point.y);
     if button != PointerButton::Primary || !inside {
         return;
     }
     let command = tx.mods().cmd;
     tx.text_offset_at(
-        crate::EDITOR,
+        editor,
         point.window_x,
         point.window_y,
         move |s: &mut State, offset, tx| {
@@ -446,7 +457,7 @@ fn toggle(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
     note.edit.replace_text_recorded(next);
     note.edit.set_selection(anchor, focus);
     note.reparse(&s.parser);
-    tx.focus(crate::EDITOR, false);
+    tx.focus(s.editor(), false);
 }
 
 /// A note that uses every construct the preview renders, for the `preview` scenes.

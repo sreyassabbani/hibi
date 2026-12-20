@@ -154,7 +154,7 @@ pub struct Typesetter {
     /// Counts the previews built, to tell which drawings are still in use.
     turn: std::cell::Cell<u64>,
     /// The last pages of the Typst document on screen, shown while the next version compiles.
-    pages: RefCell<Option<(Project, Rc<[Sheet]>)>>,
+    pages: RefCell<Vec<(Project, Rc<[Sheet]>)>>,
 }
 
 impl Typesetter {
@@ -224,7 +224,7 @@ impl Typesetter {
     }
 
     /// Starts a new preview, letting go of drawings that no recent one used.
-    pub(super) fn begin(&self) {
+    pub fn begin(&self) {
         let turn = self.turn.get() + 1;
         self.turn.set(turn);
         let mut entries = self.entries.borrow_mut();
@@ -629,7 +629,6 @@ pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
         return setup("typst-setup".into(), theme);
     };
     let project = project(s, index);
-    s.typeset.begin();
     let status = s.typeset.get(Job::Typst {
         source: s.notes[index].edit.text.clone(),
         block: false,
@@ -639,9 +638,14 @@ pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
     });
     let mut last = s.typeset.pages.borrow_mut();
     if let Status::Ready(sheets) = &status {
-        *last = Some((project.clone(), sheets.clone()));
+        last.retain(|(of, _)| *of != project);
+        last.push((project.clone(), sheets.clone()));
+        // A split shows two documents at most.
+        if last.len() > 2 {
+            last.remove(0);
+        }
     }
-    let sheets = last.as_ref().filter(|(of, _)| *of == project);
+    let sheets = last.iter().find(|(of, _)| *of == project);
     if sheets.is_none() && matches!(status, Status::Pending) {
         return text("Typesetting…")
             .key("typst-progress")

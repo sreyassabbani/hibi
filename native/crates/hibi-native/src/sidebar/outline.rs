@@ -5,7 +5,7 @@ use rune::{El, Family, TextStyle, Tx, col, text};
 use rune_kit::{Kit, shell::SidebarRow};
 
 use super::{SELECTION, message};
-use crate::{EDITOR, State, color, icons, note_index, ui};
+use crate::{State, color, icons, note_index, ui};
 
 pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
     let Some(index) = s.active_note() else {
@@ -50,7 +50,7 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
             .on_select(move |s: &mut State, tx: &mut Tx| {
                 if s.active_note() == Some(index) {
                     s.notes[index].edit.set_caret(offset);
-                    tx.focus(EDITOR, false);
+                    tx.focus(s.editor(), false);
                 }
             })
             .build(k)

@@ -244,7 +244,13 @@ fn tab_menus_close_the_right_tabs() {
     right_click(&mut rt, &format!("t-{}", tabs[1].key()));
     assert_eq!(
         menu_items(&rt),
-        ["close", "close-others", "close-right", "close-left"]
+        [
+            "close",
+            "close-others",
+            "close-right",
+            "close-left",
+            "split-right"
+        ]
     );
     choose(&mut rt, "close-right");
     assert_eq!(rt.state.tabs, tabs[..2]);

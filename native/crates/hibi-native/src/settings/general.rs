@@ -7,6 +7,7 @@ use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
+use crate::panes::View;
 use crate::prefs::{Autosave, Editor, Indent};
 use crate::session::State;
 
@@ -55,22 +56,20 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         "default-view",
         [
             SelectOption::new("normal", "Normal"),
-            SelectOption::new("source", "Source view"),
+            SelectOption::new("side-by-side", "Side-by-side"),
+            SelectOption::new("markdown", "Source view"),
         ],
     )
     .label("Default view")
-    .current(Some(if prefs.editor.source {
-        "source"
-    } else {
-        "normal"
-    }))
+    .current(Some(prefs.editor.view.id()))
     .appearance(SelectAppearance::Field)
     .width(160.0)
     .open_state(&s.ui.view_select, |s: &mut State| &mut s.ui.view_select)
     .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
-        let source = id == "source";
-        if change(s, |prefs| prefs.editor.source = source) {
-            s.source = source;
+        if let Some(view) = View::from_id(id)
+            && change(s, |prefs| prefs.editor.view = view)
+        {
+            s.set_views(view);
         }
     })
     .build(k, overlays);
@@ -153,6 +152,15 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     "Default view",
                     String::new(),
                     view,
+                ),
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "sync-preview-scroll",
+                    "Sync preview scrolling",
+                    "Keep the source and preview aligned while scrolling in Side-by-side view. Turn off to scroll each pane independently. Typing and clicking in either pane still align the other pane.",
+                    |p| &mut p.editor.sync_scroll,
                 ),
                 setting(
                     theme,

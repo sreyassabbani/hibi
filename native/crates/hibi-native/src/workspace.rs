@@ -204,10 +204,9 @@ impl State {
         let Some(ws) = &self.workspace else { return };
         let path = ws.root.join(rel);
         match self.open_file(&path) {
-            Ok(()) => self.error = None,
+            Ok(()) => self.focus_active(tx),
             Err(err) => self.error = Some(format!("Couldn’t open {}. {err}", path.display())),
         }
-        self.focus_active(tx);
     }
 
     pub fn active_relative(&self) -> Option<String> {

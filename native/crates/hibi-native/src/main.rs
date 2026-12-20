@@ -10,6 +10,7 @@ mod menus;
 mod note_index;
 mod other_file;
 mod palette;
+mod panes;
 mod prefs;
 mod preview;
 mod session;
@@ -26,15 +27,12 @@ mod workspace;
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
 
-use hibi_theme::{Colors, DEFAULT_DARK, DEFAULT_LIGHT, Mode, Rgba8, metrics, type_scale};
+use hibi_theme::{DEFAULT_DARK, DEFAULT_LIGHT, Mode, Rgba8, type_scale};
 use rune::{
-    App, AppSpec, CaretStyle, CloseResponse, Color, Cx, El, Family, FontSmoothing, QuitResponse,
-    ScrollSpec, TextStyle, Tx, col, text_input,
+    App, AppSpec, CloseResponse, Color, Cx, El, Family, FontSmoothing, QuitResponse, TextStyle, col,
 };
 
-use preview::Preview;
 use session::State;
 
 const GEIST: &[u8] = include_bytes!("../../../assets/fonts/Geist-Variable.ttf");
@@ -44,90 +42,13 @@ const UI: TextStyle = TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0
 const BODY: TextStyle = TextStyle::new(type_scale::EDITOR, 400.0)
     .family(SANS)
     .lh(type_scale::EDITOR * preview::LEADING);
+#[cfg(test)]
 const EDITOR: &str = "note-editor";
 const DEFAULT_THEME: &str = "catppuccin-frappe";
 const TITLEBAR_HEIGHT: f32 = 36.0;
 
 fn color(value: Rgba8) -> Color {
     Color::srgba_u8(value.r, value.g, value.b, value.a)
-}
-
-fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El {
-    let note = &s.notes[index];
-    let preview = if s.source || !note.is_formatted() {
-        s.images.clear();
-        Preview::default()
-    } else {
-        Preview::document(s, index, theme)
-    };
-    let editor = text_input(&note.edit, BODY)
-        .key(EDITOR)
-        .label("Note")
-        .reveal_caret_on_focus(true)
-        .spellcheck(s.ui.prefs.editor.spell_check && !s.source)
-        .w_full()
-        .color(color(theme.ink))
-        .caret_color(color(theme.caret))
-        .selection_color(color(theme.selection))
-        .caret_style(if s.ui.prefs.editor.smooth_cursor {
-            CaretStyle::new().pulse(Duration::from_millis(1200))
-        } else {
-            CaretStyle::new()
-        })
-        .return_inserts_newline(true)
-        .on_edit(move |s: &mut State| &mut s.notes[index].edit)
-        .on_input_change(move |s: &mut State, tx: &mut Tx| {
-            s.notes[index].reparse(&s.parser);
-            s.edited(index, tx);
-        })
-        .on_input_selection(|_: &mut State, _| {})
-        .on_any_press(move |_: &mut State, button, point, tx: &mut Tx| {
-            preview::press(index, button, point, tx);
-        });
-    let editor = preview
-        .decorate(editor, theme)
-        .text_highlights(editor_find::highlights(s, index, kit));
-
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .children(editor_find::bar(s, index, kit))
-        .child(page(s, index, editor, theme, kit))
-}
-
-/// A Typst document's typeset pages. ⌘⇧] switches to its source.
-fn typst_document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El {
-    page(
-        s,
-        index,
-        preview::typeset::pages(s, index, theme),
-        theme,
-        kit,
-    )
-}
-
-/// The scrolling column a note's content sits in.
-fn page(s: &State, index: usize, content: El, theme: &Colors, kit: &rune_kit::Kit) -> El {
-    col()
-        .key("document")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(color(theme.background))
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .items_center()
-        .child(
-            col()
-                .w_full()
-                .max_w(800.0)
-                .px(s.ui.prefs.editor.padding as f32)
-                .py(metrics::SPACE_6)
-                .children(workspace::notice(s, index, theme, kit))
-                .child(content),
-        )
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -145,14 +66,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let body = if s.ui.open {
         settings::screen(s, scheme, &kit, &mut overlays)
     } else {
-        match s.active_note() {
-            Some(i) if s.notes[i].is_typst() && !s.source => typst_document(s, i, theme, &kit),
-            Some(i) => document(s, i, theme, &kit),
-            None => match s.active {
-                Some(session::Tab::Other(i)) => other_file::page(s, i, theme, &kit),
-                _ => shell::welcome(s, theme, &kit),
-            },
-        }
+        panes::pages(s, theme, &kit)
     };
 
     let base = col()
@@ -282,6 +196,8 @@ fn app(state: State) -> App<State> {
                 s.active = Some(session::Tab::Blank(0));
                 s.tabs = vec![session::Tab::Blank(0)];
             }),
+            ("side-by-side", panes::beside_scene),
+            ("split", panes::split_scene),
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
             ("outline", sidebar::outline_scene),

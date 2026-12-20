@@ -111,6 +111,13 @@ fn entry_items(s: &State, path: &str) -> Vec<Item> {
         move |s: &mut State, tx: &mut Tx| run(s, &path, tx)
     };
     let mut items = Vec::new();
+    if !folder && s.can_split() {
+        items.push(item(
+            "open-to-right",
+            "Open to the right",
+            own(State::open_file_right),
+        ));
+    }
     if folder {
         items.push(item(
             "new-file",
@@ -190,6 +197,11 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
             close(|i, at| i >= at),
         )
         .disabled(index == 0),
+        item("split-right", "Split right", move |s, tx| {
+            s.split_right(tab, tx)
+        })
+        .separated()
+        .disabled(!s.can_split()),
     ]
 }
 
@@ -197,13 +209,18 @@ fn note_items(s: &State, index: usize) -> Vec<Item> {
     let Some(note) = s.notes.get(index) else {
         return Vec::new();
     };
-    let mut items = vec![
-        item("open", "Open", move |s, tx| {
-            s.open_note(index);
-            s.focus_active(tx);
-        }),
-        item("save-as", "Save as…", move |s, tx| s.save_as(index, tx)),
-    ];
+    let mut items = vec![item("open", "Open", move |s, tx| {
+        s.open_note(index);
+        s.focus_active(tx);
+    })];
+    if s.can_split() {
+        items.push(item("open-to-right", "Open to the right", move |s, tx| {
+            s.split_right(Tab::Note(index), tx)
+        }));
+    }
+    items.push(item("save-as", "Save as…", move |s, tx| {
+        s.save_as(index, tx)
+    }));
     if let Origin::File(path) = &note.origin {
         let (copied, shown) = (path.clone(), path.clone());
         items.push(item("copy-absolute-path", "Copy path", move |_, tx| {

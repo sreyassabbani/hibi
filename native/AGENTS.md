@@ -47,6 +47,17 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
 - Pipe-filtered output hides failures. Check Cargo's exit status or the
   `test result:` line, not just the absence of errors.
 
+## Editors and panes
+
+`panes.rs` owns which editors a page shows. A page can hold two fields over one
+note, and a split has two pages, so never assume there is one editor:
+
+- Use `s.editor()` for the key of the field in use and `s.pane().scroller()` for
+  the column it scrolls in. Don't write `"note-editor"` in feature code.
+- Use `s.in_source(index)` to ask whether the pane in use shows source.
+- Rune records which field has the keyboard in the `TextEdit`. Only the pane in
+  use may be given the live buffer's `focused` flag; `panes::editor` handles it.
+
 ## Use Rune and Rune Kit first
 
 Rune is pinned, but its source is at `/Users/sreysus/workflow/hibi-perf/spike/rune`.

@@ -1,0 +1,261 @@
+use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
+
+use super::*;
+use crate::app;
+use crate::session::Origin;
+
+const DT: f64 = 1.0 / 60.0;
+const SIZE: (f32, f32) = (1400.0, 720.0);
+
+/// Sections whose formatted text is shorter than their source in some and taller in others.
+fn long_note() -> String {
+    (0..40)
+        .map(|i| {
+            format!(
+                "# Section {i}\n\nSome **bold** text and a [link](https://example.org/{i}/{}) here.\n\n| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n\n> Quote {i}\n\n",
+                "long/".repeat(i % 5 * 12)
+            )
+        })
+        .collect()
+}
+
+fn runtime(notes: &[(&str, &str)], view: View) -> Runtime<State> {
+    let mut state = State::load(None).unwrap();
+    for (title, text) in notes {
+        state.add((*title).into(), Origin::Draft, (*text).into());
+    }
+    state.set_views(view);
+    let mut rt = app(state).headless_runtime(SIZE, Env::new(true, 2.0));
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(DT);
+    rt.frame(DT);
+}
+
+fn offset(rt: &Runtime<State>, key: &str) -> f64 {
+    rt.scroll_offset_f64(key).unwrap().1
+}
+
+fn top_of(rt: &Runtime<State>, editor: &str, text: &str) -> f32 {
+    let at = rt.state.notes[0].edit.text.find(text).unwrap();
+    rt.text_line(editor, at).unwrap().rect[1]
+}
+
+fn wheel(rt: &mut Runtime<State>, over: &str, dy: f32) {
+    let [x, y, w, h] = rt.state.panes.places[if over == "document" { 0 } else { 1 }]
+        .rect
+        .get();
+    rt.wheel(x + w / 2.0, y + h / 2.0, -dy);
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+/// Clicks the text at byte `at`.
+fn press(rt: &mut Runtime<State>, editor: &str, at: usize) {
+    let [x, y, _, h] = rt.text_line(editor, at).unwrap().rect;
+    rt.pointer_down(x + 20.0, y + h / 2.0);
+    rt.frame(DT);
+    rt.pointer_up(x + 20.0, y + h / 2.0);
+    rt.frame(DT);
+}
+
+#[test]
+fn both_panes_edit_one_note_and_only_the_one_in_use_shows_syntax() {
+    let mut rt = runtime(&[("a.md", "# One\n\ntwo **three**\n")], View::Beside);
+    assert!(rt.find("note-source").is_some() && rt.find("note-editor").is_some());
+    let source = rt.text_line("note-source", 0).unwrap().rect;
+    let formatted = rt.text_line("note-editor", 0).unwrap().rect;
+    assert!(
+        source[0] < formatted[0],
+        "source is on the left, as in Electron"
+    );
+
+    press(&mut rt, "note-source", 8);
+    assert_eq!(rt.state.editor(), "note-source");
+    rt.state.notes[0].edit.set_caret(5);
+    rt.ime(Ime::Commit(" more".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.starts_with("# One more\n"));
+
+    press(&mut rt, "note-editor", 8);
+    assert_eq!(rt.state.editor(), "note-editor");
+    rt.state.notes[0].edit.set_caret(10);
+    rt.ime(Ime::Commit("!".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.starts_with("# One more!\n"));
+
+    // The keyboard can move between them too.
+    rt.update(|_: &mut State, tx| tx.focus("note-source", false));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.editor(), "note-source");
+    rt.ime(Ime::Commit("?".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.starts_with("# One more!?\n"));
+
+    // One undo history.
+    key(&mut rt, Key::Command('z'), Mods::CMD);
+    key(&mut rt, Key::Command('z'), Mods::CMD);
+    key(&mut rt, Key::Command('z'), Mods::CMD);
+    assert!(rt.state.notes[0].edit.text.starts_with("# One\n"));
+}
+
+#[test]
+fn scrolling_either_pane_keeps_the_other_on_the_same_text() {
+    let note = long_note();
+    let mut rt = runtime(&[("a.md", &note)], View::Beside);
+    for (lead, other, editor, follower) in [
+        ("document-source", "document", "note-source", "note-editor"),
+        ("document", "document-source", "note-editor", "note-source"),
+    ] {
+        for _ in 0..6 {
+            wheel(&mut rt, lead, 700.0);
+            let place = &rt.state.panes.places[usize::from(lead == "document-source")];
+            let ([_, y, _, h], scroll) = (place.rect.get(), place.scroll.get());
+            let probe = y + h * scroll.offset[1] / scroll.max[1];
+            // The heading nearest the compared height is as near to it in the other pane.
+            let i = (0..40)
+                .min_by_key(|i| {
+                    let top = top_of(&rt, editor, &format!("# Section {i}\n"));
+                    (top - probe).abs() as u32
+                })
+                .unwrap();
+            let heading = format!("# Section {i}\n");
+            let (a, b) = (
+                top_of(&rt, editor, &heading) - probe,
+                top_of(&rt, follower, &heading) - probe,
+            );
+            assert!(
+                a.abs() < 400.0 && (a - b).abs() < 120.0 && offset(&rt, other) > 0.0,
+                "{lead}: section {i} is {a} from the middle, and {b} in the other pane"
+            );
+        }
+        // Both reach their ends together.
+        for end in [100_000.0, -100_000.0] {
+            wheel(&mut rt, lead, end);
+            wheel(&mut rt, lead, end);
+            for pane in 0..2 {
+                let scroll = rt.state.panes.places[pane].scroll.get();
+                let want = if end > 0.0 { scroll.max[1] } else { 0.0 };
+                assert!(
+                    (scroll.offset[1] - want).abs() < 2.0,
+                    "{lead} {end} {scroll:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unsynced_panes_scroll_apart_but_follow_the_caret() {
+    let note = long_note();
+    let mut rt = runtime(&[("a.md", &note)], View::Beside);
+    rt.state.ui.prefs.editor.sync_scroll = false;
+    wheel(&mut rt, "document-source", 2000.0);
+    assert!(offset(&rt, "document-source") > 1000.0);
+    assert_eq!(offset(&rt, "document"), 0.0);
+
+    rt.click("note-source");
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    let at = rt.state.notes[0].edit.focus;
+    let line = rt.text_line("note-editor", at).unwrap().rect;
+    let [_, y, _, h] = rt.state.panes.places[0].rect.get();
+    assert!((y..y + h).contains(&line[1]), "{line:?} in {y}..{}", y + h);
+}
+
+#[test]
+fn a_tab_opens_to_the_right_and_each_side_keeps_its_view() {
+    let notes = [("a.md", "# A"), ("b.md", "# B"), ("c.md", "# C")];
+    let mut rt = runtime(&notes, View::Normal);
+    rt.click("t-note-0");
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    rt.frame(DT);
+    rt.frame(DT);
+    assert_eq!(rt.state.side(), Side::Right);
+    rt.ime(Ime::Commit("right ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[1].edit.text.contains("right "));
+
+    rt.click("source-toggle");
+    rt.frame(DT);
+    rt.click("note-editor");
+    rt.frame(DT);
+    assert_eq!(
+        rt.state.active,
+        Some(Tab::Note(0)),
+        "a click picks the side"
+    );
+    assert_eq!(rt.state.view_mode(), View::Normal);
+    rt.ime(Ime::Commit("left ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.contains("left "));
+
+    // A third tab takes the place of the side in use, and a tab that shows is only focused.
+    rt.click("t-note-2");
+    let split = rt.state.panes.split.unwrap();
+    assert_eq!(split.tabs, [Tab::Note(2), Tab::Note(1)]);
+    rt.click("t-note-1");
+    assert_eq!(rt.state.side(), Side::Right);
+    assert_eq!(rt.state.view_mode(), View::Source);
+
+    // Closing a side leaves the other with its own view.
+    rt.update(|s: &mut State, tx| s.close_tab("note-2", tx));
+    rt.frame(DT);
+    assert!(rt.state.panes.split.is_none());
+    assert_eq!(rt.state.active, Some(Tab::Note(1)));
+    assert_eq!(rt.state.view_mode(), View::Source);
+}
+
+#[test]
+fn closing_the_split_keeps_the_left_note() {
+    let mut rt = runtime(&[("a.md", "# A"), ("b.md", "# B")], View::Normal);
+    rt.click("t-note-0");
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    rt.frame(DT);
+    rt.click("close-split");
+    rt.frame(DT);
+    assert!(rt.state.panes.split.is_none());
+    assert_eq!(rt.state.active, Some(Tab::Note(0)));
+    assert!(rt.find("note-editor-right").is_none());
+}
+
+#[test]
+fn command_return_in_quick_open_opens_to_the_right() {
+    let mut rt = runtime(&[("a.md", "# A"), ("b.md", "# B")], View::Normal);
+    rt.click("t-note-0");
+    key(&mut rt, Key::Command('p'), Mods::CMD);
+    rt.ime(Ime::Commit("b.md".into()));
+    rt.frame(DT);
+    key(&mut rt, Key::Enter, Mods::CMD);
+    let split = rt.state.panes.split.expect("a split");
+    assert_eq!(split.tabs, [Tab::Note(0), Tab::Note(1)]);
+    assert!(!rt.state.palette.is_open());
+}
+
+#[test]
+fn a_drag_that_starts_in_the_other_pane_selects_text() {
+    let mut rt = runtime(&[("a.md", "# One\n\ntwo three four five\n")], View::Beside);
+    press(&mut rt, "note-editor", 8);
+    let [x, y, _, h] = rt.text_line("note-source", 8).unwrap().rect;
+    rt.pointer_down(x + 2.0, y + h / 2.0);
+    rt.frame(DT);
+    for step in 1..6 {
+        rt.pointer_move(x + 2.0 + step as f32 * 12.0, y + h / 2.0);
+        rt.frame(DT);
+    }
+    rt.pointer_up(x + 62.0, y + h / 2.0);
+    rt.frame(DT);
+    let edit = &rt.state.notes[0].edit;
+    assert_eq!(edit.anchor, 7);
+    assert!(edit.focus > 11, "{}..{}", edit.anchor, edit.focus);
+    assert_eq!(rt.state.editor(), "note-source");
+}

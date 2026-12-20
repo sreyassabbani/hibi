@@ -6,7 +6,7 @@ use rune::{
 
 use rune_kit::{Keybind, Kit};
 
-use crate::{State, palette, sidebar};
+use crate::{State, palette, panes::View, sidebar};
 
 pub fn open(_: &mut State, tx: &mut Tx) {
     let options = FileDialogOptions {
@@ -205,7 +205,16 @@ static COMMANDS: &[Command] = &{
             "view",
             "Normal view",
             "mod+shift+[",
-            guarded!(|s: &mut State, tx: &mut Tx| s.show_source(false, tx)),
+            guarded!(|s: &mut State, tx: &mut Tx| s.show_view(View::Normal, tx)),
+        ),
+        command(
+            "side-by-side",
+            "View",
+            "Side-by-Side View",
+            "view",
+            "Side-by-side view",
+            "mod+shift+\\",
+            guarded!(|s: &mut State, tx: &mut Tx| s.show_view(View::Beside, tx)),
         ),
         command(
             "markdown",
@@ -214,7 +223,20 @@ static COMMANDS: &[Command] = &{
             "view",
             "Source view",
             "mod+shift+]",
-            guarded!(|s: &mut State, tx: &mut Tx| s.show_source(true, tx)),
+            guarded!(|s: &mut State, tx: &mut Tx| s.show_view(View::Source, tx)),
+        ),
+        command(
+            "split-right",
+            "View",
+            "Split Right",
+            "view",
+            "Split right",
+            "",
+            guarded!(|s: &mut State, tx: &mut Tx| {
+                if let Some(tab) = s.active {
+                    s.split_right(tab, tx);
+                }
+            }),
         ),
         command(
             "workspace-search",
@@ -536,7 +558,7 @@ fn fallback(event: &KeyEvent) -> Option<usize> {
 /// Shift+Enter with the caret in a link follows it, in both views.
 fn follow_link(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let shift_enter = event.key == Key::Enter && event.mods == Mods::SHIFT;
-    if !shift_enter || s.modal() || s.ui.open || !tx.focus_within(crate::EDITOR) {
+    if !shift_enter || s.modal() || s.ui.open || !tx.focus_within(s.editor()) {
         return false;
     }
     s.active_note()

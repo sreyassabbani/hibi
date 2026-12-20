@@ -8,7 +8,6 @@ use hibi_workspace::Recents;
 use rune::{TextEdit, Tx, Waker};
 use rune_kit::shell::{TabDragState, TabReorder};
 
-use crate::EDITOR;
 use crate::menus::Menus;
 use crate::palette::Palette;
 use crate::prefs::Prefs;
@@ -158,7 +157,7 @@ pub struct State {
     pub sidebar: bool,
     /// What the sidebar shows.
     pub view: View,
-    pub source: bool,
+    pub panes: crate::panes::Panes,
     /// Only the note shows: no sidebar, tabs or status bar.
     pub zen: bool,
     pub ui: Ui,
@@ -194,7 +193,7 @@ impl State {
             here: 0,
             sidebar: true,
             view: View::default(),
-            source: false,
+            panes: Default::default(),
             zen: false,
             ui: Ui::new(Prefs::default()),
             error: None,
@@ -233,11 +232,16 @@ impl State {
         self.focus_active(tx);
     }
 
-    /// Shows the active note's Markdown source, or its formatted view.
-    pub fn show_source(&mut self, source: bool, tx: &mut Tx) {
-        if self.active_note().is_some() {
-            self.source = source;
-            crate::editor_find::view_changed(self, tx);
+    /// A tab's title, and whether it has changes that aren't saved.
+    pub fn tab_title(&self, tab: Tab) -> (String, bool) {
+        match tab {
+            Tab::Note(i) => (self.notes[i].title.clone(), self.notes[i].changed()),
+            Tab::Blank(_) => ("New tab".into(), false),
+            Tab::Other(i) => {
+                let path = &self.others[i];
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                (name.to_string_lossy().into_owned(), false)
+            }
         }
     }
 
@@ -327,7 +331,7 @@ impl State {
         self.open_tab(Tab::Note(i));
     }
 
-    fn open_tab(&mut self, tab: Tab) {
+    pub fn open_tab(&mut self, tab: Tab) {
         // Open into the current blank, or jump to an existing tab without duplicating it.
         if let Some(blank @ Tab::Blank(_)) = self.active {
             let index = self.tabs.iter().position(|t| *t == blank).unwrap();
@@ -349,7 +353,7 @@ impl State {
     }
 
     pub fn use_prefs(&mut self, prefs: Prefs) {
-        self.source = prefs.editor.source;
+        self.set_views(prefs.editor.view);
         self.ui = Ui::new(prefs);
     }
 
@@ -407,23 +411,28 @@ impl State {
     }
 
     pub fn focus_active(&mut self, tx: &mut Tx) {
-        self.visit();
+        self.settle_split();
         self.error = None;
+        self.side_changed(tx);
+        let focus_find = crate::editor_find::reset_on_tab_change(self, self.active_note(), tx);
+        if self.active_note().is_none() {
+            tx.blur();
+        } else if !focus_find {
+            tx.focus(self.editor(), false);
+        }
+    }
+
+    /// Follows the active tab with the history, the tab strip and the sidebar.
+    pub fn side_changed(&mut self, tx: &mut Tx) {
+        self.visit();
         // Going anywhere in the notes leaves Settings.
         self.ui.open = false;
         if let Some(tab) = self.active {
             tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
         }
         self.reveal_active(tx);
-        let note = self.active_note();
-        let focus_find = crate::editor_find::reset_on_tab_change(self, note, tx);
-        if let Some(i) = note {
+        if let Some(i) = self.active_note() {
             tx.scroll_into_view_in("files", format!("file-{i}"));
-            if !focus_find {
-                tx.focus(EDITOR, false);
-            }
-        } else {
-            tx.blur();
         }
     }
 
