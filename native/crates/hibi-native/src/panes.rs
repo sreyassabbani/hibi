@@ -157,7 +157,7 @@ impl State {
 
     /// The views that apply to a note. Files that are only text have just their source.
     pub fn has_views(&self, index: usize) -> bool {
-        self.notes[index].is_formatted() || self.notes[index].is_typst()
+        self.notes[index].is_formatted() || self.notes[index].engine().is_some()
     }
 
     fn view_of(&self, side: Side, index: usize) -> View {
@@ -175,8 +175,8 @@ impl State {
             .active_note()
             .filter(|&i| self.view_of(side, i) == View::Beside);
         let part = match beside {
-            // A Typst document's pages can't be typed in.
-            Some(i) if self.notes[i].is_typst() => Part::Source,
+            // A typeset document's pages can't be typed in.
+            Some(i) if self.notes[i].engine().is_some() => Part::Source,
             Some(_) => self.panes.parts[side as usize],
             None => Part::Main,
         };
@@ -360,7 +360,7 @@ fn line_up(s: &State, lead: Pane, tx: &mut Tx) {
     // Typeset pages have no text to compare.
     let pages = s
         .active_note_of(lead.side)
-        .is_some_and(|i| s.notes[i].is_typst());
+        .is_some_and(|i| s.notes[i].engine().is_some());
     if pages || part == 0.0 || part == 1.0 {
         let max = s.panes.places[follower.index()].scroll.get().max[1];
         tx.scroll_to_instant(follower.scroller(), 0.0, part * max);
@@ -535,18 +535,18 @@ fn note(
     kit: &Kit,
 ) -> El {
     let view = s.view_of(side, index);
-    let typst = s.notes[index].is_typst();
+    let engine = s.notes[index].engine();
     let main = Pane {
         side,
         part: Part::Main,
     };
     let source = main.other();
     let formatted = |images: &mut preview::ImageView<'_>| {
-        let content = if typst {
+        let content = if let Some(engine) = engine {
             col()
                 .w_full()
                 .px(s.ui.prefs.editor.padding as f32)
-                .child(preview::typeset::pages(s, index, theme))
+                .child(preview::typeset::pages(s, index, engine, theme))
         } else {
             editor(s, main, index, Some(images), theme, kit)
         };
@@ -643,7 +643,7 @@ fn editor(
         })
         .on_input_selection(move |s: &mut State, tx: &mut Tx| {
             crate::slash::changed(s);
-            if s.view_of(pane.side, index) == View::Beside && !s.notes[index].is_typst() {
+            if s.view_of(pane.side, index) == View::Beside && s.notes[index].engine().is_none() {
                 show_caret(s, pane, tx);
             }
         })

@@ -6,19 +6,19 @@ use rune::{El, FileDialogOptions, Tx, col, row, text};
 use rune_kit::{Button, Kit};
 
 use super::{change, group, setting};
-use crate::preview::typeset::compiler;
+use crate::preview::typeset::{Engine, compiler};
 use crate::session::State;
 use crate::{UI, color};
 
-fn choose(_: &mut State, tx: &mut Tx) {
+fn choose(tx: &mut Tx, engine: Engine) {
     let options = FileDialogOptions {
-        title: "Choose the Typst program".into(),
+        title: format!("Choose the {} program", engine.label()),
         ..Default::default()
     };
-    tx.open_files(options, |s: &mut State, result, _| match result {
+    tx.open_files(options, move |s: &mut State, result, _| match result {
         Ok(Some(paths)) => {
             let path = paths.into_iter().next();
-            change(s, |prefs| prefs.typst = path);
+            change(s, |prefs| *engine.pref(prefs) = path);
             s.typeset.look_again();
         }
         Ok(None) => {}
@@ -26,9 +26,11 @@ fn choose(_: &mut State, tx: &mut Tx) {
     });
 }
 
-pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
-    let found = compiler(s, s.active_note());
-    let chosen = s.ui.prefs.typst.is_some();
+fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
+    let label = engine.label();
+    let key = engine.command();
+    let found = compiler(s, s.active_note(), engine);
+    let chosen = engine.chosen(&s.ui.prefs).is_some();
     let status = match &found {
         Some(tool) => {
             let origin = match tool.origin {
@@ -39,23 +41,35 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
             format!("{origin}: {}", tool.path.display())
         }
         None if chosen => "There is no program at the path you chose.".into(),
-        None => "Not found. Install Typst, then check again, or choose the program.".into(),
-    };
-    let button = |key: &'static str, label: &str, run: fn(&mut State, &mut Tx)| {
-        Button::new(label).on_press(run).build(k).key(key)
+        None => format!("Install {label}, then check again, or choose the program."),
     };
     let buttons = row()
         .gap(metrics::SPACE_2)
         .children(chosen.then(|| {
-            button("typst-automatic", "Find automatically", |s, _| {
-                change(s, |prefs| prefs.typst = None);
-                s.typeset.look_again();
-            })
+            Button::new("Find automatically")
+                .on_press(move |s: &mut State, _: &mut Tx| {
+                    change(s, |prefs| *engine.pref(prefs) = None);
+                    s.typeset.look_again();
+                })
+                .build(k)
+                .key(format!("{key}-automatic"))
         }))
-        .children(
-            (!chosen).then(|| button("typst-check", "Check again", |s, _| s.typeset.look_again())),
-        )
-        .child(button("typst-choose", "Choose…", choose));
+        .children((!chosen).then(|| {
+            Button::new("Check again")
+                .on_press(|s: &mut State, _: &mut Tx| s.typeset.look_again())
+                .build(k)
+                .key(format!("{key}-check"))
+        }))
+        .child(
+            Button::new("Choose…")
+                .on_press(move |_: &mut State, tx: &mut Tx| choose(tx, engine))
+                .build(k)
+                .key(format!("{key}-choose")),
+        );
+    setting(theme, &format!("setting-{key}"), label, status, buttons)
+}
+
+pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
     col()
         .key("dependencies")
         .w_full()
@@ -71,6 +85,9 @@ pub fn page(s: &State, theme: &Colors, k: &Kit) -> El {
         .child(group(
             theme,
             "dependencies-group",
-            vec![setting(theme, "setting-typst", "Typst", status, buttons)],
+            vec![
+                dependency(s, theme, k, Engine::Typst),
+                dependency(s, theme, k, Engine::Latex),
+            ],
         ))
 }

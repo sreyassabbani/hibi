@@ -329,16 +329,24 @@ fn every_file_is_listed_and_one_that_is_not_text_says_so() {
 }
 
 #[test]
-fn typst_without_a_compiler_leads_to_settings() {
-    let dir = fixture();
-    dir.file("workspace/Desk.typ", "= Desk\n");
-    let mut rt = open(&dir, false);
-    rt.state.ui.prefs.typst = Some(dir.0.join("nowhere/typst"));
-    rt.click("Desk.typ");
-    settle(&mut rt);
-    rt.click("set-up-typst");
-    settle(&mut rt);
-    assert!(rt.find("setting-typst").is_some());
-    rt.click("typst-automatic");
-    assert_eq!(rt.state.ui.prefs.typst, None);
+fn typeset_documents_without_a_compiler_lead_to_settings() {
+    use crate::preview::typeset::Engine;
+
+    for (title, body, engine) in [
+        ("Desk.typ", "= Desk\n", Engine::Typst),
+        ("Desk.tex", "\\documentclass{article}\n", Engine::Latex),
+    ] {
+        let dir = fixture();
+        dir.file(&format!("workspace/{title}"), body);
+        let mut rt = open(&dir, false);
+        let program = engine.command();
+        *engine.pref(&mut rt.state.ui.prefs) = Some(dir.0.join("nowhere").join(program));
+        rt.click(title);
+        settle(&mut rt);
+        rt.click(&format!("set-up-{program}"));
+        settle(&mut rt);
+        assert!(rt.find(&format!("setting-{program}")).is_some());
+        rt.click(&format!("{program}-automatic"));
+        assert_eq!(engine.chosen(&rt.state.ui.prefs), None);
+    }
 }

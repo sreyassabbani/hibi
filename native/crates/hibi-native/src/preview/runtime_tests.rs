@@ -382,20 +382,27 @@ fn typst_fences_and_documents_are_typeset_and_errors_say_why() {
 }
 
 #[test]
-#[ignore = "manual check of a real document: set HIBI_NOTE to a .typ file"]
-fn a_real_typst_document_is_typeset() {
+#[ignore = "manual check of a real document: set HIBI_NOTE to a .typ or .tex file"]
+fn a_real_document_is_typeset() {
     let path = std::env::var_os("HIBI_NOTE").expect("HIBI_NOTE");
     let state = State::load(Some(std::path::Path::new(&path))).unwrap();
+    let program = state.notes[state.active_note().unwrap()]
+        .engine()
+        .unwrap()
+        .command();
+    let first = format!("{program}-page-0");
+    let prefix = format!("{program}-page-");
+    let error = format!("{program}-error");
     let mut rt = app(state).headless_runtime((1050.0, 900.0), Env::new(true, 2.0));
     let started = std::time::Instant::now();
-    while !has_element(&rt, "typst-page-0") {
+    while !has_element(&rt, &first) {
         rt.frame(DT);
         let shown: Vec<_> = rt
             .elements()
             .iter()
             .filter_map(|e| e.text.clone())
             .collect();
-        assert!(!has_element(&rt, "typst-error"), "{shown:?}");
+        assert!(!has_element(&rt, &error), "{shown:?}");
         assert!(started.elapsed().as_secs() < 60, "timed out");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -404,7 +411,7 @@ fn a_real_typst_document_is_typeset() {
         .iter()
         .filter(|e| {
             let key = e.key.as_deref().unwrap_or("");
-            key.starts_with("typst-page-")
+            key.starts_with(&prefix)
         })
         .count();
     println!("{pages} pages in {:.2?}", started.elapsed());

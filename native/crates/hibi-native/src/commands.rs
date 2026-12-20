@@ -14,7 +14,7 @@ pub fn open(_: &mut State, tx: &mut Tx) {
         title: "Open notes".into(),
         ..Default::default()
     }
-    .filter("Markdown and text", &["md", "markdown", "txt", "typ"]);
+    .filter("Documents", &["md", "markdown", "txt", "typ", "tex"]);
     tx.open_files(options, |s: &mut State, result, tx| match result {
         Ok(Some(paths)) => {
             let mut error = None;

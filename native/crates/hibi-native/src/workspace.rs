@@ -339,7 +339,7 @@ impl State {
             file_name: Some(self.notes[i].title.clone()),
             ..Default::default()
         }
-        .filter("Markdown and text", &["md", "markdown", "txt", "typ"]);
+        .filter("Documents", &["md", "markdown", "txt", "typ", "tex"]);
         tx.save_file(options, move |s: &mut State, result, tx| match result {
             Ok(Some(path)) => s.finish_save_as(i, path, tx),
             Ok(None) => {}

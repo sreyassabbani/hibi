@@ -1,11 +1,14 @@
-//! Turns LaTeX math and Typst source into drawings. Nothing here knows about the interface, and
-//! both functions are meant to run off its thread.
+//! Typesets math and documents off the UI thread.
 
+mod external;
+mod latex;
 mod math;
 mod typst;
 
+pub use external::{MAX_PAGES, Project};
+pub use latex::latex_pdf;
 pub use math::{Style, formula};
-pub use typst::{Project, typst};
+pub use typst::typst;
 
 /// An opaque sRGB color.
 pub type Rgb = [u8; 3];

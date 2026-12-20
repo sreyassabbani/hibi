@@ -19,8 +19,9 @@ open a folder at startup, or `HIBI_THEME` to override the bundled theme by ID.
 The buttons over the sidebar switch between the workspace tree, known
 workspaces, the headings on this page, backlinks and workspace search (⌘⇧F).
 Right-click a file, folder, tab, session note or workspace for its actions.
-⌘P opens Quick Open and ⌘K the command palette. ⌘T adds a blank tab, ⌘⌥← and
-⌘⌥→ switch tabs, ⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a closed
+⌘P opens Quick Open and ⌘K the command palette. ⌘T adds a blank tab,
+Ctrl+Tab and Ctrl+Shift+Tab cycle tabs, and ⌘⌥← and ⌘⌥→ also switch tabs.
+⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a closed
 note restores its edits and undo history. ⌘S saves a note. Autosave checks the
 file against the last saved copy before writing. Change shortcuts in
 **Settings → Hotkeys**. Quitting with edits asks for confirmation, including
@@ -31,9 +32,9 @@ file at once instead of keeping it in memory until the first save, rows select
 one at a time, rows can't be dragged to move them, there is no right sidebar,
 and renaming a note doesn't rewrite links to it in Obsidian vaults.
 
-Side-by-side view (⌘⇧\) shows a note's source next to its formatted text, or a
-`.typ` file's source next to its pages. Both panes edit the same note, and they
-scroll together by text, not by distance. **Open to the right**, **Split right**
+Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
+`.typ` or `.tex` file's source next to its pages. The Markdown panes share
+one note and synchronize scrolling by text. **Open to the right**, **Split right**
 and ⌘↵ in Quick Open show a second tab beside the first, and each side keeps its
 own view. Compared with Electron, a tab can't be dragged to the right half of the
 page to split it, the other pane doesn't mirror the caret, and changing views
@@ -64,11 +65,16 @@ reads both as Markdown source, because Rune presents a text field as text only.
 math grammar, and ```` ```typst ```` fences by the installed Typst. A paragraph
 with inline math is drawn whole, so the caret brings back its full source rather
 than one formula's. Normal view shows a `.typ` document's typeset pages and Source
-view edits it. Both run on worker threads. Typst compiles a staged copy of links to
-the project, so unsaved text previews and nothing is written beside the note. `.tex` documents, which need Tectonic, aren't supported.
+view edits it. LaTeX documents use the installed Tectonic compiler and render
+its PDF pages with Core Graphics. Both compilers run on a worker and use
+staged copies of project files, so the preview includes unsaved text and
+build output stays out of the original project. **Settings → Dependencies**
+shows the compiler paths and lets you choose them.
 In formatted Markdown, **Properties** reveals the note's YAML frontmatter for
 editing. **Add frontmatter** and `/frontmatter` insert a mapping as one undo
-step. The typed property fields from Electron are still pending. HTML and
+step. The typed property fields from Electron are still pending. Shift-click
+an inline hashtag or choose **View → Tags** to find notes with that exact tag,
+including unsaved edits. HTML and
 footnotes show as source. What a Rune text input can't express,
 and so differs from Electron:
 list text hangs in its indent but quote text can't; a code block's padding is drawn outside its text
@@ -124,6 +130,31 @@ reproduce, set `HIBI_NOTE` and run this, or `editing_cost_breakdown` for the par
 devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release -p hibi-native typing_cpu_sample -- --ignored --nocapture
 ```
 
+### Architecture audit
+
+- **The formatted viewport is the performance bottleneck.** Both panes share
+  `Note.edit`, a Rune `TextEdit`. The versioned rope in `hibi-doc` is still
+  separate. A large note rebuilds its formatted widgets and text layout
+  across the document. The source pane bypasses those widgets. Profile
+  `editing_cost_breakdown` before changing parsers or buffer representations.
+  Virtualizing the formatted viewport is the change most directly supported
+  by that profile. Keep shared undo, IME, and accessibility in its acceptance
+  tests.
+- **Edits now have one notification path.** `State::edited` updates parsed
+  spans, open views, workspace search, backlinks and autosave after mutating
+  the text model. Typing and programmatic actions use the same path, including
+  task checkbox clicks. The panes continue to share the same undo stack.
+- **Typesetting runs outside the UI thread.** Compile cancellation follows the
+  document, so typing in one pane leaves the other document's job eligible to
+  complete. The external compiler worker processes jobs serially. The drawing
+  cache counts entries, while each entry can own several raster pages. Track
+  total pixel bytes as well as entry count before enabling previews in more
+  document formats.
+- **Port status.** PDF and HTML export, document history, Vim, typed
+  frontmatter fields, and a browsable tag inventory are still open.
+  The frontmatter and tag features above cover direct editing and exact tag
+  search.
+
 ## Decisions (2026-12-19)
 
 - **Framework:** Rune. **Platform:** macOS first.
@@ -158,7 +189,7 @@ Sources: `spike/RESULTS.md` and the research reports (`~/workflow/hibi-perf/rese
    the app is 40 MB smaller. `hibi_workspace::tools` looks at the path chosen in
    **Settings → Dependencies**, then the project's environment, then `PATH` and the
    usual package managers' folders. It never runs a program stored in the workspace.
-   Tectonic or `latexmk` for `.tex` documents can use the same lookup.
+   Tectonic for `.tex` documents uses the same lookup.
 7. **Binary size:** prune Rune's default features to what Hibi uses. The spike's 42 MB stripped binary includes media, PDF preview and spellcheck.
 
 ## Pixel parity: how "not a pixel changes" is enforced
@@ -185,7 +216,12 @@ Sources: `spike/RESULTS.md` and the research reports (`~/workflow/hibi-perf/rese
   - formatted commands; live-preview rules; chunked incremental markdown parsing.
   CodeMirror supplies the view: viewport virtualization, selection and caret drawing, input/IME, and decorations. Port the logic 1:1 to Rust against the fixture vectors. Rebuild the view on Rune text layout, with viewport-only layout, Hibi's custom caret, and IME through Rune's bridges. The document stays in our own rope, so Rune never sees one huge string.
 - **KaTeX.** To keep output identical, run real KaTeX inside an embedded JS engine (QuickJS via `rquickjs`). Same version, same macros, same LaTeX package support. Translate its HTML+CSS span tree (em offsets and vlists) into Rune elements drawn with the bundled KaTeX fonts. This matches today's output by construction. A pure-Rust port of KaTeX's layout is a later optimization, behind the same oracle.
-- **Typst.** Use the `typst` crate natively, pinned to the version bundled in `@myriaddreamin/typst-ts-node-compiler`, so output is identical. Render with `typst-svg` and draw the SVG with `resvg`/vello. This also drops the Node compiler bridge.
+- **Typst.** The preview worker runs the configured or detected compiler as a
+  child process. It compiles from a staged project with the editor's current
+  source and loads the resulting PNG pages. The compiler resolves dependencies
+  and manages its package cache.
+- **LaTeX documents.** The same worker runs Tectonic in untrusted mode and uses
+  Rune's macOS PDF rasterizer with a pixel budget for the page sequence.
 - **Mermaid:** not ported.
 
 ### Which Rust libraries the editor core uses

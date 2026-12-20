@@ -88,16 +88,16 @@ impl Note {
             .blocks(&self.edit.text, &self.nodes)
     }
 
-    /// Whether this is a Typst document, which is typeset as pages rather than styled in place.
-    pub fn is_typst(&self) -> bool {
-        self.title.to_ascii_lowercase().ends_with(".typ")
+    /// The compiler for a document that is typeset as pages.
+    pub fn engine(&self) -> Option<crate::preview::typeset::Engine> {
+        crate::preview::typeset::Engine::for_title(&self.title)
     }
 
     /// Whether the formatted view applies. Other text files show as they are.
     pub fn is_formatted(&self) -> bool {
         match &self.origin {
             Origin::File(path) => {
-                hibi_workspace::is_document_name(&path.to_string_lossy()) && !self.is_typst()
+                hibi_workspace::is_document_name(&path.to_string_lossy()) && self.engine().is_none()
             }
             Origin::Sample | Origin::Draft => true,
         }

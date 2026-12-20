@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use hibi_theme::{Rgba8, metrics, type_scale};
 use hibi_typeset::{Drawing, Project, Rgb, Style};
 use hibi_workspace::tools::{self, Tool};
+use rune::image::PdfPreview;
 use rune::{El, Family, InlineImage, Pixels, TextStyle, Tx, Waker, col, el, row, text};
 
 use super::{Ctx, EM, Widget, heading_level, reveal_source};
@@ -21,6 +22,90 @@ use crate::{BODY, UI, color};
 
 /// Drawings kept beyond those on screen, so scrolling and undo don't typeset again.
 const KEPT: usize = 400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Engine {
+    Typst,
+    Latex,
+}
+
+impl Engine {
+    pub fn for_title(title: &str) -> Option<Self> {
+        let (_, ext) = title.rsplit_once('.')?;
+        if ext.eq_ignore_ascii_case("typ") {
+            Some(Self::Typst)
+        } else if ext.eq_ignore_ascii_case("tex") {
+            Some(Self::Latex)
+        } else {
+            None
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Typst => "Typst",
+            Self::Latex => "Tectonic",
+        }
+    }
+
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::Typst => "typst",
+            Self::Latex => "tectonic",
+        }
+    }
+
+    pub fn pref(self, prefs: &mut crate::prefs::Prefs) -> &mut Option<PathBuf> {
+        match self {
+            Self::Typst => &mut prefs.typst,
+            Self::Latex => &mut prefs.tectonic,
+        }
+    }
+
+    pub fn chosen(self, prefs: &crate::prefs::Prefs) -> Option<&Path> {
+        match self {
+            Self::Typst => prefs.typst.as_deref(),
+            Self::Latex => prefs.tectonic.as_deref(),
+        }
+    }
+}
+
+fn latex_pages(
+    program: &Path,
+    source: &str,
+    project: &Project,
+    moot: &dyn Fn() -> bool,
+) -> Result<Vec<Drawing>, String> {
+    let bytes =
+        hibi_typeset::latex_pdf(program, source, project, PdfPreview::MAX_INPUT_BYTES, moot)?;
+    let document = PdfPreview::open(bytes.into()).map_err(|err| err.to_string())?;
+    let count = document.page_count();
+    if count > hibi_typeset::MAX_PAGES {
+        return Err(format!(
+            "Previews support up to {} pages.",
+            hibi_typeset::MAX_PAGES
+        ));
+    }
+    // Keep the sequence within a fixed pixel budget, scaling down long documents.
+    let edge = (24_000_000.0 / count as f64).sqrt().min(1684.0) as u32;
+    (0..count)
+        .map(|index| {
+            if moot() {
+                return Err(String::new());
+            }
+            let image = document
+                .rasterize(index, edge)
+                .map_err(|err| err.to_string())?;
+            Ok(Drawing {
+                rgba: image.rgba,
+                pixels: [image.width, image.height],
+                width: image.width as f32 / 2.0,
+                ascent: image.height as f32 / 2.0,
+                descent: 0.0,
+            })
+        })
+        .collect()
+}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Job {
@@ -31,7 +116,8 @@ pub enum Job {
         size: u32,
         ink: Rgb,
     },
-    Typst {
+    External {
+        engine: Engine,
         source: String,
         block: bool,
         project: Project,
@@ -51,13 +137,17 @@ impl Job {
                 size,
                 ink,
             } => hibi_typeset::formula(latex, *style, *size as f32 / 10.0, *ink).map(|d| vec![d]),
-            Self::Typst {
+            Self::External {
+                engine,
                 source,
                 block,
                 project,
                 program,
                 ..
-            } => hibi_typeset::typst(program, source, *block, project, moot),
+            } => match engine {
+                Engine::Typst => hibi_typeset::typst(program, source, *block, project, moot),
+                Engine::Latex => latex_pages(program, source, project, moot),
+            },
         }
     }
 
@@ -65,26 +155,28 @@ impl Job {
     fn same_source(&self, other: &Self) -> bool {
         match (self, other) {
             (
-                Self::Typst {
+                Self::External {
+                    engine: e,
                     source: a,
                     block: x,
                     project: p,
                     ..
                 },
-                Self::Typst {
+                Self::External {
+                    engine: f,
                     source: b,
                     block: y,
                     project: q,
                     ..
                 },
-            ) => a == b && x == y && p == q,
+            ) => e == f && a == b && x == y && p == q,
             _ => self == other,
         }
     }
 
     fn document(&self) -> Option<&Project> {
         match self {
-            Self::Typst {
+            Self::External {
                 block: false,
                 project,
                 ..
@@ -134,8 +226,8 @@ impl Request {
 
 struct Worker {
     math: Sender<Request>,
-    /// Typst has its own thread: the first compile of a document may download packages.
-    typst: Sender<Request>,
+    /// External compilers can download packages while math jobs continue.
+    external: Sender<Request>,
     results: Receiver<(Job, Output)>,
 }
 
@@ -158,11 +250,11 @@ pub struct Typesetter {
     versions: RefCell<HashMap<Project, Arc<AtomicU64>>>,
     entries: RefCell<HashMap<Job, (Status, u64)>>,
     revision: std::cell::Cell<u64>,
-    /// Where Typst was found for each folder asked about.
-    programs: RefCell<HashMap<Option<PathBuf>, Option<Tool>>>,
+    /// Where each compiler was found for each folder asked about.
+    programs: RefCell<HashMap<(Engine, Option<PathBuf>), Option<Tool>>>,
     /// Counts the previews built, to tell which drawings are still in use.
     turn: std::cell::Cell<u64>,
-    /// The last pages of the Typst document on screen, shown while the next version compiles.
+    /// The last pages of the documents on screen, shown while the next version compiles.
     pages: RefCell<Vec<(Project, Rc<[Sheet]>)>>,
 }
 
@@ -177,7 +269,7 @@ impl Typesetter {
         };
         self.worker = Some(Worker {
             math: spawn(),
-            typst: spawn(),
+            external: spawn(),
             results,
         });
     }
@@ -260,7 +352,7 @@ impl Typesetter {
         };
         let queue = match &job {
             Job::Math { .. } => &worker.math,
-            Job::Typst { .. } => &worker.typst,
+            Job::External { .. } => &worker.external,
         };
         let status = before.unwrap_or(Status::Pending);
         if queue.send(self.request(job.clone())).is_ok() {
@@ -314,20 +406,20 @@ fn project(s: &State, index: usize) -> Project {
     }
 }
 
-/// The Typst compiler for a note, or for the open workspace without one.
-pub fn compiler(s: &State, index: Option<usize>) -> Option<Tool> {
+/// The compiler for a note, or for the open workspace without one.
+pub fn compiler(s: &State, index: Option<usize>, engine: Engine) -> Option<Tool> {
     let workspace = s.workspace.as_ref().map(|ws| ws.root.clone());
     let (folder, root) = match index.map(|i| &s.notes[i].origin) {
         Some(Origin::File(path)) => (path.parent().map(Path::to_owned), root(s, path)),
         _ => (workspace.clone(), workspace),
     };
-    let key = folder.clone();
+    let key = (engine, folder.clone());
     if let Some(found) = s.typeset.programs.borrow().get(&key) {
         return found.clone();
     }
     let found = tools::find(
-        "typst",
-        s.ui.prefs.typst.as_deref(),
+        engine.command(),
+        engine.chosen(&s.ui.prefs),
         folder.as_deref(),
         root.as_deref(),
     );
@@ -341,8 +433,9 @@ fn open_setup(s: &mut State, _: &mut Tx) {
 }
 
 /// Says that there is no compiler, with a way to set one up.
-fn setup(key: String, theme: &hibi_theme::Colors) -> El {
-    let chosen = "Install Typst, or choose where it is in Settings.";
+fn setup(key: String, engine: Engine, theme: &hibi_theme::Colors) -> El {
+    let label = engine.label();
+    let button = format!("Set up {label}");
     col()
         .key(key)
         .w_full()
@@ -353,7 +446,7 @@ fn setup(key: String, theme: &hibi_theme::Colors) -> El {
         .border(1.0, color(theme.border))
         .items_start()
         .child(
-            text("Typst isn’t set up")
+            text(format!("{label} isn’t set up"))
                 .font(TextStyle {
                     weight: 500.0,
                     ..UI
@@ -361,16 +454,18 @@ fn setup(key: String, theme: &hibi_theme::Colors) -> El {
                 .color(color(theme.ink)),
         )
         .child(
-            text(format!("Hibi couldn’t find it on this computer. {chosen}"))
-                .font(UI)
-                .color(color(theme.muted))
-                .wrap(),
+            text(format!(
+                "Install {label} or choose where it is in Settings."
+            ))
+            .font(UI)
+            .color(color(theme.muted))
+            .wrap(),
         )
         .child(
             row()
-                .key("set-up-typst")
+                .key(format!("set-up-{}", engine.command()))
                 .role("button")
-                .label("Set up Typst")
+                .label(button.clone())
                 .focusable(true)
                 .h(metrics::CONTROL_HEIGHT)
                 .px(metrics::SPACE_3)
@@ -380,7 +475,7 @@ fn setup(key: String, theme: &hibi_theme::Colors) -> El {
                 .fill(color(theme.background))
                 .hover_fill(color(theme.active))
                 .on_press(open_setup)
-                .child(text("Set up Typst").font(UI).color(color(theme.ink))),
+                .child(text(button).font(UI).color(color(theme.ink))),
         )
 }
 
@@ -485,12 +580,17 @@ impl Ctx<'_> {
         let at = self
             .child(i, "CodeText")
             .map_or(range.start, |k| self.range(k).start);
-        let Some(tool) = compiler(s, Some(index)) else {
-            let note = setup(format!("typst-setup-{}", range.start), self.theme);
+        let Some(tool) = compiler(s, Some(index), Engine::Typst) else {
+            let note = setup(
+                format!("typst-setup-{}", range.start),
+                Engine::Typst,
+                self.theme,
+            );
             self.out.widgets.push(Widget::below(range.end, note));
             return false;
         };
-        let status = s.typeset.get(Job::Typst {
+        let status = s.typeset.get(Job::External {
+            engine: Engine::Typst,
             source: source.clone(),
             block: true,
             project: project(s, index),
@@ -636,13 +736,15 @@ impl Ctx<'_> {
     }
 }
 
-/// A `.typ` file's pages, in place of the editor. Source view edits it.
-pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
-    let Some(tool) = compiler(s, Some(index)) else {
-        return setup("typst-setup".into(), theme);
+/// Typeset pages in the formatted pane. The source pane edits the document.
+pub fn pages(s: &State, index: usize, engine: Engine, theme: &hibi_theme::Colors) -> El {
+    let key = engine.command();
+    let Some(tool) = compiler(s, Some(index), engine) else {
+        return setup(format!("{key}-setup"), engine, theme);
     };
     let project = project(s, index);
-    let status = s.typeset.get(Job::Typst {
+    let status = s.typeset.get(Job::External {
+        engine,
         source: s.notes[index].edit.text.clone(),
         block: false,
         project: project.clone(),
@@ -661,16 +763,19 @@ pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
     let sheets = last.iter().find(|(of, _)| *of == project);
     if sheets.is_none() && matches!(status, Status::Pending) {
         return text("Typesetting…")
-            .key("typst-progress")
+            .key(format!("{key}-progress"))
             .role("status")
             .font(UI)
             .color(color(theme.muted));
     }
-    let mut view = col().key("typst-pages").w_full().gap(metrics::SPACE_4);
+    let mut view = col()
+        .key(format!("{key}-pages"))
+        .w_full()
+        .gap(metrics::SPACE_4);
     if let Status::Failed(err) = &status {
         view = view.child(
             col()
-                .key("typst-error")
+                .key(format!("{key}-error"))
                 .role("alert")
                 .w_full()
                 .padding(metrics::SPACE_3)
@@ -690,7 +795,7 @@ pub fn pages(s: &State, index: usize, theme: &hibi_theme::Colors) -> El {
         .flat_map(|(_, sheets)| sheets.iter().enumerate())
     {
         view = view.child(
-            el().key(format!("typst-page-{i}"))
+            el().key(format!("{key}-page-{i}"))
                 .pixels(&sheet.pixels)
                 .w_full()
                 .aspect_ratio(sheet.width / sheet.height())
@@ -712,7 +817,8 @@ mod tests {
     fn newer_edits_only_cancel_previews_of_the_same_typst_document() {
         let typesetter = Typesetter::default();
         let request = |entry: &str, source: &str| {
-            typesetter.request(Job::Typst {
+            typesetter.request(Job::External {
+                engine: Engine::Typst,
                 source: source.into(),
                 block: false,
                 project: Project {

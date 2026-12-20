@@ -17,7 +17,7 @@ pub fn is_document_name(name: &str) -> bool {
     let Some((_, extension)) = name.rsplit_once('.') else {
         return false;
     };
-    ["md", "markdown", "txt", "typ"]
+    ["md", "markdown", "txt", "typ", "tex"]
         .iter()
         .any(|known| extension.eq_ignore_ascii_case(known))
 }
@@ -189,7 +189,15 @@ mod tests {
 
     #[test]
     fn document_names() {
-        for name in ["a.md", "a.MD", "a.markdown", "a.txt", "x.y.md"] {
+        for name in [
+            "a.md",
+            "a.MD",
+            "a.markdown",
+            "a.txt",
+            "a.typ",
+            "a.TEX",
+            "x.y.md",
+        ] {
             assert!(is_document_name(name), "{name}");
         }
         for name in ["a", "md", "a.png", "a.mdx", ".md.bak"] {
