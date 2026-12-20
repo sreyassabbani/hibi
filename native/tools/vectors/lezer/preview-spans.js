@@ -12,16 +12,50 @@ import {
   readFrontmatter,
 } from '../../../../src/shared/frontmatter.ts'
 
+// Same characters and boundaries as the workspace tag syntax. Lezer consumes code, URLs,
+// escapes and other opaque spans before the tag parser can see their contents.
+const tagName = /[\p{L}\p{N}_-]+(?:\/[\p{L}\p{N}_-]+)*/uy
+const tagStart = /[\s([{]/u
+const tagSyntax = {
+  defineNodes: ['Hashtag'],
+  parseInline: [
+    {
+      name: 'Hashtag',
+      parse(cx, next, pos) {
+        if (next !== 35) return -1
+        const at = pos - cx.offset
+        if (at && !tagStart.test(cx.text[at - 1])) return -1
+        tagName.lastIndex = at + 1
+        const match = tagName.exec(cx.text)
+        if (!match || !/[\p{L}_]/u.test(match[0])) return -1
+        return cx.addElement(cx.elt('Hashtag', pos, pos + 1 + match[0].length))
+      },
+    },
+  ],
+}
+
 const markdown = parser.configure([
   GFM,
   obsidianSyntax,
   inlineMathSyntax,
   blockMathSyntax,
+  tagSyntax,
 ])
 
 // The kinds arrive as indexes into this list, so a note's thousands of nodes cross into Rust as
 // numbers instead of strings.
 const kindNames = markdown.nodeSet.types.map((type) => type.name)
+const tagKind = kindNames.indexOf('Hashtag')
+const opaqueKinds = new Set(
+  markdown.nodeSet.types
+    .filter(
+      ({ name }) =>
+        /^(?:ATX|Setext)Heading/.test(name) ||
+        name === 'Link' ||
+        name === 'Image',
+    )
+    .map(({ id }) => id),
+)
 const frontmatterKind = kindNames.length
 kindNames.push('Frontmatter')
 globalThis.previewKinds = () => kindNames
@@ -56,8 +90,11 @@ function withoutFrontmatter(source, end) {
 
 function spans(tree, end) {
   const out = []
+  let opaque = 0
   tree.iterate({
     enter({ type, from, to }) {
+      if (opaqueKinds.has(type.id)) opaque = Math.max(opaque, to)
+      if (type.id === tagKind && from < opaque) return
       out.push(type.id, from, to)
       if (out.length === 3 && end) out.push(frontmatterKind, 0, end)
     },

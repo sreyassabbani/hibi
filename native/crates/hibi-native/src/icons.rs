@@ -18,6 +18,7 @@ macro_rules! lucide {
 }
 
 lucide! {
+    TAG = "tag" r#"<path d="M20 13.5 13.5 20a2.1 2.1 0 0 1-3 0L3 12.5V3h9.5l7.5 7.5a2.1 2.1 0 0 1 0 3z"/><circle cx="7.5" cy="7.5" r="1"/>"#
     BOLD = "bold" r#"<path d="M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z"/>"#
     UNDO = "undo" r#"<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>"#
     REDO = "redo" r#"<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>"#

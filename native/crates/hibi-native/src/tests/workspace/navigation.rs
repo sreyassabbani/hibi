@@ -295,3 +295,38 @@ fn paths(rt: &Runtime<State>) -> Vec<String> {
         .filter_map(|el| el.label)
         .collect()
 }
+
+#[test]
+fn tag_search_uses_markdown_syntax_and_tracks_unsaved_notes() {
+    let dir = fixture();
+    dir.file(
+        "workspace/Alpha.md",
+        "See #Ideas/Native and #ideas/native.\n",
+    );
+    dir.file("workspace/notes/Beta.md", "# Heading #ideas/native\n\n`#ideas/native`\n\n[#ideas/native](note.md)\n\n#ideas/native-extra\n");
+    let mut rt = open(&dir, false);
+    rt.click("view-search");
+    settle(&mut rt);
+    rt.click("view-tags");
+    settle(&mut rt);
+    type_text(&mut rt, "#ideas/native");
+    wait_for(&mut rt, "matching tag", |rt| {
+        rt.find("workspace-hit:Alpha.md:1").is_some()
+    });
+    assert!(rt.elements().iter().all(|el| {
+        !el.key
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("workspace-hit:notes/Beta.md")
+    }));
+    rt.click("workspace-hit:Alpha.md:1");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].title, "Alpha.md");
+    command(&mut rt, 'a');
+    rt.key(KeyEvent::from(Key::Backspace));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "");
+    wait_for(&mut rt, "results to include the unsaved removal", |rt| {
+        rt.find("workspace-hit:Alpha.md:1").is_none()
+    });
+}

@@ -394,8 +394,10 @@ impl State {
         }
     }
 
-    /// Called after every text change of note `i`.
+    /// Refresh syntax and workspace indexes, and schedule autosave after a user edit.
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
+        self.notes[i].reparse(&self.parser);
+        crate::slash::changed(self);
         self.text_changed(i, tx.clock());
         let note = &mut self.notes[i];
         note.edited_at = Some(tx.clock());
@@ -460,7 +462,7 @@ impl State {
         }
         self.search.invalidate();
         // The search view refreshes its results on the next poll.
-        let mut visible = self.showing(View::Search);
+        let mut visible = self.showing(View::Search) || self.showing(View::Tags);
         if changes.rescan {
             visible |= self.rescan();
         }

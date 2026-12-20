@@ -365,6 +365,15 @@ static COMMANDS: &[Command] = &{
             Format::Heading(6)
         ),
         command(
+            "show-tags",
+            "View",
+            "Tags",
+            "view",
+            "Show tags",
+            "",
+            guarded!(sidebar::show_tags),
+        ),
+        command(
             "workspace-search",
             "View",
             "Search in Workspace…",

@@ -395,6 +395,11 @@ impl Ctx<'_> {
             "Blockquote" => self.blockquote(i),
             "FencedCode" | "CodeBlock" => self.code_block(i),
             "HorizontalRule" => self.rule(i),
+            "Hashtag" => {
+                let node = &self.nodes[i];
+                self.style(Span::new(node.from, node.to).color(color(self.theme.accent)));
+            }
+
             _ => {}
         }
     }
@@ -424,16 +429,28 @@ pub fn press(
         return;
     }
     let command = tx.mods().cmd;
+    let tag_click = tx.mods().shift && !command;
     tx.text_offset_at(
         editor,
         point.window_x,
         point.window_y,
         move |s: &mut State, offset, tx| {
             if let Some(offset) = offset {
-                activate(s, index, offset, command, tx);
+                if tag_click && let Some(tag) = tag_at(&s.notes[index], offset) {
+                    crate::sidebar::show_tag(s, &tag, tx);
+                } else {
+                    activate(s, index, offset, command, tx);
+                }
             }
         },
     );
+}
+
+fn tag_at(note: &crate::session::Note, offset: usize) -> Option<String> {
+    note.nodes
+        .iter()
+        .find(|node| node.kind == "Hashtag" && node.from <= offset && offset <= node.to)
+        .map(|node| note.edit.text[node.from..node.to].to_owned())
 }
 
 /// What a click at byte `offset` of note `index` does, run with ⌘ held or not.
@@ -495,7 +512,7 @@ fn toggle(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
     let (anchor, focus) = (note.edit.anchor, note.edit.focus);
     note.edit.replace_text_recorded(next);
     note.edit.set_selection(anchor, focus);
-    note.reparse(&s.parser);
+    s.edited(index, tx);
     tx.focus(s.editor(), false);
 }
 

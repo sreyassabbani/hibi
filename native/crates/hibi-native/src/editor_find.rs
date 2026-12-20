@@ -347,7 +347,6 @@ fn replace(s: &mut State, all: bool, tx: &mut Tx) {
     if text != note.edit.text {
         let note = &mut s.notes[i];
         note.edit.replace_text_recorded(text);
-        note.reparse(&s.parser);
         s.edited(i, tx);
     }
     s.notes[i].edit.set_caret(caret);

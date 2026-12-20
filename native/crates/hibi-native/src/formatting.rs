@@ -234,9 +234,7 @@ pub fn write(note: &mut Note, change: Change) {
 }
 
 pub fn finish(s: &mut State, index: usize, tx: &mut Tx) {
-    s.notes[index].reparse(&s.parser);
     s.edited(index, tx);
-    crate::slash::changed(s);
     tx.focus(s.editor(), false);
 }
 

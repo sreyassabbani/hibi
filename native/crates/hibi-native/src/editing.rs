@@ -228,7 +228,6 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     } else if !enter(note) {
         return false;
     }
-    note.reparse(&s.parser);
     s.edited(index, tx);
     true
 }

@@ -308,7 +308,6 @@ fn apply(s: &mut State, pane: Pane, index: usize, moved: Move, tx: &mut Tx) {
         edit.insert(&moved.text);
         edit.set_selection(moved.anchor, moved.focus);
     });
-    note.reparse(&s.parser);
     s.edited(index, tx);
     s.block_drag = Ui::default();
     s.activate(pane, tx);

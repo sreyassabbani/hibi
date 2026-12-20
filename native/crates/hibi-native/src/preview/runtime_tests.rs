@@ -80,6 +80,10 @@ fn clicking_a_checkbox_flips_the_marker_in_one_undoable_edit() {
     let mut rt = runtime(NOTE);
     press(&mut rt, first, first + 3, Mods::NONE);
     assert_eq!(text(&rt), first_done());
+    assert!(
+        rt.state.notes[0].edited_at.is_some(),
+        "the widget uses the normal edit path"
+    );
     press(&mut rt, second, second + 3, Mods::NONE);
     assert_eq!(text(&rt), both_flipped());
     // The parse follows, so the markers stay clickable.
@@ -404,4 +408,21 @@ fn a_real_typst_document_is_typeset() {
         })
         .count();
     println!("{pages} pages in {:.2?}", started.elapsed());
+}
+
+#[test]
+fn shift_click_opens_the_clicked_tag_in_the_sidebar() {
+    let source = "Track #ideas/native in this note.";
+    let mut rt = runtime(source);
+    let at = source.find('#').unwrap();
+    press(&mut rt, at + 2, at + 10, Mods::SHIFT);
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.view, crate::sidebar::View::Tags);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("#ideas/native"))
+    );
 }

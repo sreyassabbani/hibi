@@ -11,12 +11,14 @@ use std::sync::{
     mpsc::{self, Receiver, TryRecvError},
 };
 
+use hibi_lezer_md::Parser;
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{
     El, Family, Key, KeyEvent, Mods, ScrollSpec, TextEdit, TextHighlight, TextStyle, Tx, col, icon,
     row, text,
 };
 use rune_kit::{Kit, TextInput, glyphs, shell::SidebarRow};
+use unicode_normalization::UnicodeNormalization;
 
 use super::{SELECTION, View, message};
 use crate::session::{Origin, State};
@@ -34,6 +36,8 @@ const MAX_LINE_BYTES: u64 = 2 * 1024 * 1024;
 #[derive(Default)]
 pub struct Search {
     edit: TextEdit,
+    other_query: TextEdit,
+    tags: bool,
     due: Option<f64>,
     job: Option<Job>,
     results: Results,
@@ -118,11 +122,22 @@ fn changed(s: &mut State, tx: &mut Tx) {
 }
 
 /// The view was just shown, by its button or ⌘⇧F: search afresh and take the keyboard.
-pub(super) fn shown(s: &mut State, tx: &mut Tx) {
+pub(super) fn shown(s: &mut State, tags: bool, tx: &mut Tx) {
+    if s.search.tags != tags {
+        std::mem::swap(&mut s.search.edit, &mut s.search.other_query);
+        s.search.tags = tags;
+        s.search.workspace_changed();
+    }
     s.search.invalidate();
     let end = s.search.edit.text.len();
     s.search.edit.set_selection(0, end);
     tx.focus_when_shown(QUERY, false);
+}
+
+pub(super) fn select_tag(s: &mut State, tag: &str, tx: &mut Tx) {
+    s.search.edit.replace_text(tag);
+    s.search.results = Results::default();
+    changed(s, tx);
 }
 
 fn clear(s: &mut State, tx: &mut Tx) {
@@ -132,7 +147,7 @@ fn clear(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let visible = s.showing(View::Search);
+    let visible = s.showing(View::Search) || s.showing(View::Tags);
     let search = &mut s.search;
     if let Some(job) = &search.job {
         if !visible {
@@ -167,7 +182,11 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if let Some(ws) = &s.workspace
             && !needle.is_empty()
         {
-            let needle = fold(needle);
+            let query = if search.tags {
+                Query::Tag(tag_key(needle))
+            } else {
+                Query::Text(fold(needle))
+            };
             let root = ws.root.clone();
             let files = s.workspace_files();
             let drafts = drafts(s, &root);
@@ -176,7 +195,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             let cancelled = Arc::new(AtomicBool::new(false));
             let stop = Arc::clone(&cancelled);
             std::thread::spawn(move || {
-                let results = find(&root, files, drafts, &needle, &stop);
+                let results = find(&root, files, drafts, &query, &stop);
                 if send.send(results).is_ok()
                     && let Some(wake) = wake
                 {
@@ -280,22 +299,68 @@ fn snippet(line: &str, found: Range<usize>, number: usize) -> Hit {
     }
 }
 
+enum Query {
+    Text(String),
+    Tag(String),
+}
+
+fn tag_key(tag: &str) -> String {
+    fold(&tag.trim_start_matches('#').nfc().collect::<String>())
+}
+
 fn find(
     root: &Path,
     files: Vec<String>,
     mut drafts: HashMap<PathBuf, String>,
-    needle: &str,
+    query: &Query,
     cancelled: &AtomicBool,
 ) -> Results {
     let mut results = Results::default();
+    let parser = if matches!(query, Query::Tag(_)) {
+        match Parser::new() {
+            Ok(parser) => Some(parser),
+            Err(_) => {
+                return Results {
+                    incomplete: true,
+                    ..results
+                };
+            }
+        }
+    } else {
+        None
+    };
     for path in files {
         if cancelled.load(Relaxed) {
             break;
         }
         let limit = MAX_HITS - results.count;
-        let matches = checked_file(root, &path).and_then(|full| match drafts.remove(&full) {
-            Some(draft) => find_lines(Cursor::new(draft), needle, limit, cancelled),
-            None => find_lines(BufReader::new(File::open(full)?), needle, limit, cancelled),
+        let matches = checked_file(root, &path).and_then(|full| {
+            let draft = drafts.remove(&full);
+            if let (Query::Tag(tag), Some(parser)) = (query, &parser) {
+                let text = match draft {
+                    Some(draft) => draft,
+                    None => {
+                        let mut text = String::new();
+                        File::open(full)?
+                            .take(MAX_LINE_BYTES + 1)
+                            .read_to_string(&mut text)?;
+                        text
+                    }
+                };
+                if text.len() as u64 > MAX_LINE_BYTES {
+                    return Err(io::Error::other(
+                        "The note is too large to search for tags.",
+                    ));
+                }
+                return tag_lines(parser, &text, tag, limit);
+            }
+            let Query::Text(needle) = query else {
+                unreachable!("tag searches have a parser")
+            };
+            match draft {
+                Some(draft) => find_lines(Cursor::new(draft), needle, limit, cancelled),
+                None => find_lines(BufReader::new(File::open(full)?), needle, limit, cancelled),
+            }
         });
         match matches {
             Ok((lines, more)) => {
@@ -317,6 +382,36 @@ fn find(
         }
     }
     results
+}
+
+fn tag_lines(parser: &Parser, text: &str, tag: &str, limit: usize) -> io::Result<(Vec<Hit>, bool)> {
+    let mut hits = Vec::new();
+    if !text.contains('#') {
+        return Ok((hits, false));
+    }
+    let mut starts = text.match_indices('\n').map(|(at, _)| at + 1).peekable();
+    let (mut line, mut start) = (1, 0);
+    for node in parser
+        .parse(text)
+        .map_err(io::Error::other)?
+        .into_iter()
+        .filter(|node| node.kind == "Hashtag" && tag_key(&text[node.from..node.to]) == tag)
+    {
+        while starts.peek().is_some_and(|&next| next <= node.from) {
+            start = starts.next().unwrap();
+            line += 1;
+        }
+        if hits.last().is_some_and(|hit: &Hit| hit.line == line) {
+            continue;
+        }
+        if hits.len() == limit {
+            return Ok((hits, true));
+        }
+        let end = starts.peek().map_or(text.len(), |&next| next - 1);
+        let raw = text[start..end].trim_end_matches('\r');
+        hits.push(snippet(raw, node.from - start..node.to - start, line));
+    }
+    Ok((hits, false))
 }
 
 fn find_lines(
@@ -542,9 +637,18 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
     let search = &s.search;
     let query = search.edit.text.trim();
     let has_workspace = s.workspace.is_some();
+    let (label, placeholder, instruction) = if search.tags {
+        ("Find tag", "Find a tag…", "Enter a tag such as #ideas.")
+    } else {
+        (
+            "Search workspace",
+            "Search in workspace…",
+            "Type to find text across all notes.",
+        )
+    };
     let mut input = TextInput::new(&search.edit)
-        .label("Search workspace")
-        .placeholder("Search in workspace…")
+        .label(label)
+        .placeholder(placeholder)
         .width(None)
         .max_len(256 * 1024)
         .autocorrect(false)
@@ -574,12 +678,7 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
             k,
         ));
     } else if query.is_empty() {
-        result = result.child(message(
-            &icons::SEARCH,
-            "Search workspace",
-            "Type to find text across all notes.",
-            k,
-        ));
+        result = result.child(message(&icons::SEARCH, label, instruction, k));
     } else if !search.searching() && search.results.files.is_empty() {
         result = result.child(message(
             &icons::SEARCH,
@@ -637,7 +736,27 @@ pub fn scene(s: &mut State) {
         &ws.root,
         s.workspace_files(),
         HashMap::new(),
-        "the",
+        &Query::Text("the".into()),
+        &AtomicBool::new(false),
+    );
+}
+
+pub fn tags_scene(s: &mut State) {
+    s.workspace_scene(false);
+    let Some(index) = s.active_note() else { return };
+    let note = &mut s.notes[index];
+    note.edit
+        .replace_text("# Roadmap\n\nCollect #ideas/native for the next release.");
+    note.reparse(&s.parser);
+    let Some(ws) = &s.workspace else { return };
+    s.view = View::Tags;
+    s.search.tags = true;
+    s.search.edit.replace_text("#ideas/native");
+    s.search.results = find(
+        &ws.root,
+        s.workspace_files(),
+        drafts(s, &ws.root),
+        &Query::Tag("ideas/native".into()),
         &AtomicBool::new(false),
     );
 }

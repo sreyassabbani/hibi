@@ -34,6 +34,7 @@ pub enum View {
     Outline,
     Backlinks,
     Search,
+    Tags,
 }
 
 impl View {
@@ -52,6 +53,7 @@ impl View {
             Self::Outline => "On this page",
             Self::Backlinks => "Backlinks",
             Self::Search => "Search",
+            Self::Tags => "Tags",
         }
     }
 
@@ -62,6 +64,7 @@ impl View {
             Self::Outline => "view-outline",
             Self::Backlinks => "view-backlinks",
             Self::Search => "view-search",
+            Self::Tags => "view-tags",
         }
     }
 
@@ -72,6 +75,7 @@ impl View {
             Self::Outline => &icons::LIST_TREE,
             Self::Backlinks => &icons::LINK,
             Self::Search => &icons::SEARCH,
+            Self::Tags => &icons::TAG,
         }
     }
 }
@@ -89,13 +93,22 @@ pub fn show(s: &mut State, view: View, tx: &mut Tx) {
     s.zen = false;
     s.sidebar = true;
     s.view = view;
-    if view == View::Search {
-        search::shown(s, tx);
+    if matches!(view, View::Search | View::Tags) {
+        search::shown(s, view == View::Tags, tx);
     }
 }
 
 pub fn show_search(s: &mut State, tx: &mut Tx) {
     show(s, View::Search, tx);
+}
+
+pub fn show_tags(s: &mut State, tx: &mut Tx) {
+    show(s, View::Tags, tx);
+}
+
+pub fn show_tag(s: &mut State, tag: &str, tx: &mut Tx) {
+    show_tags(s, tx);
+    search::select_tag(s, tag, tx);
 }
 
 pub fn toggle_backlinks(s: &mut State, tx: &mut Tx) {
@@ -164,7 +177,16 @@ pub fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
             Vec::new(),
             scroll(backlinks::view(s, k)),
         ),
-        View::Search => ("Search".into(), Vec::new(), search::view(s, theme, k)),
+        View::Search | View::Tags => (
+            s.view.label().into(),
+            (s.view == View::Search)
+                .then(|| {
+                    tool(View::Tags.key(), "Tags", View::Tags.icon(), false, k).on_press(show_tags)
+                })
+                .into_iter()
+                .collect(),
+            search::view(s, theme, k),
+        ),
     };
     // The moving clip reveals a full-size pane. Never fade a new subtree over the window clear colour.
     let mut pane = Sidebar::new()

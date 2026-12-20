@@ -210,6 +210,7 @@ fn app(state: State) -> App<State> {
             ("outline", sidebar::outline_scene),
             ("backlinks", sidebar::backlinks_scene),
             ("search", sidebar::search::scene),
+            ("tags", sidebar::search::tags_scene),
             ("file-menu", menus::scene),
             ("move-prompt", menus::prompt_scene),
             ("palette", |s| {

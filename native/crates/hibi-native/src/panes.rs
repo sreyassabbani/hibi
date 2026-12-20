@@ -639,9 +639,7 @@ fn editor(
         .return_inserts_newline(true)
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
-            s.notes[index].reparse(&s.parser);
             s.edited(index, tx);
-            crate::slash::changed(s);
         })
         .on_input_selection(move |s: &mut State, tx: &mut Tx| {
             crate::slash::changed(s);
