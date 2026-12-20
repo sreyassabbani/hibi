@@ -118,6 +118,11 @@ pub fn show(s: &mut State, view: View, tx: &mut Tx) {
     }
 }
 
+pub fn show_workspace(s: &mut State, tx: &mut Tx) {
+    show(s, View::Workspace, tx);
+    tx.focus("files", false);
+}
+
 pub fn show_search(s: &mut State, tx: &mut Tx) {
     if s.showing(View::Search) && s.right_view == Some(View::Search) {
         search::shown(s, false, tx);
@@ -185,6 +190,7 @@ pub fn controls(s: &State, k: &Kit) -> El {
         .center_y()
         .children(View::ALL.map(|view| {
             let label = match view {
+                View::Workspace => commands::with_shortcut(s, view.label(), "show-files"),
                 View::Search | View::Backlinks => {
                     let id = if view == View::Search {
                         "workspace-search"
@@ -240,11 +246,12 @@ pub fn sidebar(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
         ),
     };
     // The moving clip reveals a full-size pane. Never fade a new subtree over the window clear colour.
+    let lower = s.ui.prefs.lowercase_ui;
     let mut pane = Sidebar::new()
-        .label(s.view.label())
+        .label(ui::case(lower, s.view.label()))
         .inset(0.0)
         .header_padding(metrics::SPACE_2, metrics::SPACE_1)
-        .header(heading(&title, buttons, k))
+        .header(heading(&ui::case(lower, title), buttons, k))
         .body(body)
         .build(k)
         .key("files")

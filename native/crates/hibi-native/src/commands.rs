@@ -410,6 +410,15 @@ static COMMANDS: &[Command] = &{
             guarded!(sidebar::show_tags),
         ),
         command(
+            "show-files",
+            "View",
+            "File Explorer",
+            "view",
+            "Show file explorer",
+            "mod+shift+e",
+            guarded!(sidebar::show_workspace),
+        ),
+        command(
             "workspace-search",
             "View",
             "Search in Workspace…",

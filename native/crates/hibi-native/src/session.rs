@@ -50,6 +50,9 @@ pub struct Note {
     pub hits: OnceCell<Vec<crate::preview::Hit>>,
     /// Read from `nodes` when the outline first needs them.
     pub headings: OnceCell<Vec<crate::note_index::Heading>>,
+    /// Active lines frozen during a pointer press/drag so revealing syntax can't shift text
+    /// under the cursor and trigger accidental selections.
+    pub frozen_reveal: Option<std::ops::Range<usize>>,
     pub conflict: Option<Conflict>,
     /// Clock time of the latest edit not yet saved. Autosave waits a delay after it.
     pub edited_at: Option<f64>,
@@ -73,6 +76,7 @@ impl Note {
             syntax_tree: OnceCell::new(),
             hits: OnceCell::new(),
             headings: OnceCell::new(),
+            frozen_reveal: None,
             conflict: None,
             edited_at: None,
             save_failed: false,
@@ -86,6 +90,7 @@ impl Note {
         self.block_tree.take();
         self.syntax_tree.take();
         self.hits.take();
+        self.frozen_reveal = None;
         if !self.is_formatted() {
             self.nodes.clear();
             return;

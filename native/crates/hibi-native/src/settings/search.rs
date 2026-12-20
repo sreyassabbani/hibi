@@ -203,6 +203,12 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Appearance,
+            "setting-lowercase-interface",
+            "Lowercase interface",
+            "interface text casing lowercase sentence",
+        ),
+        entry(
+            Section::Appearance,
             "setting-status-bar",
             "Status bar",
             "window words characters",
@@ -322,7 +328,7 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
     for (section, hits) in found {
         // The page itself is a row too, so a match on its name still reaches it.
         out.push(
-            nav_row(section, false, k)
+            nav_row(section, false, s.ui.prefs.lowercase_ui, k)
                 .key(format!("search-section-{}", section.key()))
                 .opacity(0.7),
         );

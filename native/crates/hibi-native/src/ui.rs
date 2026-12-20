@@ -177,6 +177,7 @@ pub fn kit(scheme: &Colorscheme) -> Kit {
         ..PopupRowMetrics::kit(&k)
     });
     k.metrics.dialog = Some(DialogMetrics {
+        radius: metrics::RADIUS_POPOVER,
         border_width: 1.0,
         border_color: Some(border),
         ..DialogMetrics::kit(&k)
@@ -184,10 +185,25 @@ pub fn kit(scheme: &Colorscheme) -> Kit {
     k
 }
 
+/// A copy of `k` for floating menus so their outer frame is concentric with their padded rows:
+/// `RADIUS_POPOVER (11) = RADIUS_CONTROL (6) + MENU_PADDING (4) + border (1)`.
+pub fn menu_kit(k: &Kit) -> Kit {
+    let mut menu = k.clone();
+    menu.radius.md = metrics::RADIUS_POPOVER;
+    menu.radius.lg = metrics::RADIUS_POPOVER;
+    menu
+}
+
+/// Transforms interface copy to lowercase when the **Lowercase interface** setting is on.
+pub fn case(lower: bool, text: impl Into<String>) -> String {
+    let text = text.into();
+    if lower { text.to_lowercase() } else { text }
+}
+
 /// How a highlight moves: a CSS transition. An interrupted one starts again from where it is.
 /// Rune's default adds each new glide to the unfinished ones, so under a wiggling pointer the
 /// highlight keeps leaning the old way and feels like it's on a spring.
-fn glide() -> Anim {
+pub fn glide() -> Anim {
     Anim {
         velocity: Velocity::Zero,
         blend: Blend::Proportional,

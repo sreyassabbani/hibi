@@ -357,7 +357,9 @@ impl Preview {
     ) -> Self {
         let note = &s.notes[index];
         let active = if caret && s.ui.prefs.editor.markers {
-            note.active_lines()
+            note.frozen_reveal
+                .clone()
+                .unwrap_or_else(|| note.active_lines())
         } else {
             usize::MAX..usize::MAX
         };
@@ -536,6 +538,7 @@ impl Preview {
 
 fn reveal_source(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
     if s.active_note() == Some(index) {
+        s.notes[index].frozen_reveal = None;
         s.notes[index].edit.set_caret(at);
         tx.focus(s.editor(), false);
     }

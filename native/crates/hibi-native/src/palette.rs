@@ -22,6 +22,8 @@ const MAX_FILE_RESULTS: usize = 60;
 const WIDTH: f32 = 560.0;
 const LIST_HEIGHT: f32 = 368.0;
 const ROW_HEIGHT: f32 = 38.0;
+/// Two-line quick-open row (`py(7) * 2 + lh(20) + lh(16)`).
+const TWO_LINE_HEIGHT: f32 = 50.0;
 /// `.command-search` padding in Electron: 12px 14px.
 const SEARCH_PAD: (f32, f32) = (12.0, 14.0);
 
@@ -359,6 +361,14 @@ fn sentence_case(word: &str) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
+fn row_height(dir: &str) -> f32 {
+    if dir.is_empty() {
+        ROW_HEIGHT
+    } else {
+        TWO_LINE_HEIGHT
+    }
+}
+
 fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let palette = &s.palette;
     let (index, m) = &palette.results[position];
@@ -368,13 +378,21 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let (ink, muted, accent) = (color(theme.ink), color(theme.muted), color(theme.accent));
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
     let selected = position == palette.selected;
+    let lower = s.ui.prefs.lowercase_ui;
+    let is_command = matches!(&entry.action, Action::Run(_));
+    let shown_name = if is_command {
+        ui::case(lower, name)
+    } else {
+        name.to_owned()
+    };
     let glyph = match &entry.action {
         Action::Open(_) => &icons::FILE_TEXT,
         Action::Run(i) => category_icon(commands::all()[*i].category),
     };
 
     let mut copy = col().grow(1.0).min_w(0.0).child(
-        marked(name, &name_marks, UI.lh(20.0), ink, accent).key(format!("palette-name-{position}")),
+        marked(&shown_name, &name_marks, UI.lh(20.0), ink, accent)
+            .key(format!("palette-name-{position}")),
     );
     if !dir.is_empty() {
         copy = copy.child(
@@ -384,10 +402,14 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let mut line = row()
         .key(row_key(position))
         .role("option")
-        .label(entry.path.clone())
+        .label(if is_command {
+            ui::case(lower, &entry.path)
+        } else {
+            entry.path.clone()
+        })
         .a11y_selected(selected)
         .w_full()
-        .min_h(ROW_HEIGHT)
+        .h(row_height(dir))
         .px(10.0)
         .py(7.0)
         .gap(10.0)
@@ -398,8 +420,10 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             let right = tx.mods().cmd;
             accept(s, position, right, tx);
         })
-        .on_pointer_move(move |s: &mut State, _| {
-            if s.palette.selected != position {
+        .on_pointer_move_local(move |s: &mut State, _, tx: &mut Tx| {
+            if s.palette.selected == position {
+                tx.live_only();
+            } else {
                 s.palette.selected = position;
             }
         })
@@ -407,12 +431,12 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
         .child(copy);
     match &entry.action {
         Action::Open(item) if item.open => {
-            line = line.child(text("Open").font(small).color(muted));
+            line = line.child(text(ui::case(lower, "Open")).font(small).color(muted));
         }
         Action::Run(i) => {
             let command = &commands::all()[i.to_owned()];
             line = line.child(
-                text(sentence_case(command.category))
+                text(ui::case(lower, sentence_case(command.category)))
                     .font(small)
                     .color(muted),
             );
@@ -424,14 +448,6 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             }
         }
         Action::Open(_) => {}
-    }
-    if selected {
-        line = ui::selected(
-            line,
-            "palette-selection",
-            color(theme.active),
-            metrics::RADIUS_CONTROL,
-        );
     }
     line
 }
@@ -445,6 +461,8 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
         ),
         _ => ("Search files", "Open file…", "Close quick open"),
     };
+    let lower = s.ui.prefs.lowercase_ui;
+    let placeholder = ui::case(lower, placeholder);
     let muted = color(theme.muted);
     let field = text_input(
         &s.palette.query,
@@ -492,6 +510,7 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
 
 fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
+    let lower = s.ui.prefs.lowercase_ui;
     let hint = |keys: &[&str], label: &str| {
         row()
             .gap(metrics::SPACE_1)
@@ -501,7 +520,11 @@ fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
                     .gap(3.0)
                     .children(keys.iter().map(|key| keycaps(&[*key], k))),
             )
-            .child(text(label.to_owned()).font(small).color(color(theme.muted)))
+            .child(
+                text(ui::case(lower, label))
+                    .font(small)
+                    .color(color(theme.muted)),
+            )
     };
     row()
         .key("palette-footer")
@@ -531,12 +554,42 @@ fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
 /// Pushes the palette's scrim and panel into `overlays` while it is open.
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     let Some(mode) = s.palette.mode else { return };
+    let lower = s.ui.prefs.lowercase_ui;
+    // Track the selected row's exact bounds inside `palette-list` so one persistent highlight
+    // glides continuously like Electron's `.command-selection` instead of re-parenting per row.
+    let mut y = metrics::MENU_PADDING;
+    let mut marker: Option<(f32, f32)> = None;
     let mut list = col()
         .key("palette-list")
         .w_full()
         .padding(metrics::MENU_PADDING);
     for position in 0..s.palette.results.len() {
+        let (index, _) = &s.palette.results[position];
+        let (dir, _) = split_path(&s.palette.entries[*index].path);
+        let h = row_height(dir);
+        if position == s.palette.selected {
+            marker = Some((y, h));
+        }
+        y += h;
         list = list.child(result_row(s, position, theme, k));
+    }
+    if let Some((top, height)) = marker {
+        list = list.child(
+            el().key("palette-selection")
+                .pin(
+                    Some(metrics::MENU_PADDING),
+                    Some(top),
+                    Some(metrics::MENU_PADDING),
+                    None,
+                )
+                .h(height)
+                .paint_order(-1)
+                .radius(metrics::RADIUS_CONTROL)
+                .fill(color(theme.active))
+                .frame_motion(ui::glide())
+                .a11y_hidden()
+                .inert(),
+        );
     }
     let results = col()
         .key(RESULTS)
@@ -557,11 +610,16 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
 
     let muted = color(theme.muted);
     let empty = s.palette.results.is_empty().then(|| {
-        text(match mode {
-            Mode::Commands => "No commands found.",
-            Mode::QuickOpen if s.palette.entries.is_empty() => "Open a workspace to search files.",
-            Mode::QuickOpen => "No files found.",
-        })
+        text(ui::case(
+            lower,
+            match mode {
+                Mode::Commands => "No commands found.",
+                Mode::QuickOpen if s.palette.entries.is_empty() => {
+                    "Open a workspace to search files."
+                }
+                Mode::QuickOpen => "No files found.",
+            },
+        ))
         .font(UI)
         .color(muted)
         .key("palette-empty")

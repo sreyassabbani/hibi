@@ -202,12 +202,11 @@ fn command_palette_filters_and_runs_toggle_sidebar() {
 
 #[test]
 fn one_highlight_glides_between_results_and_honors_reduced_motion() {
-    // The highlight inside the selected result. Reduce Motion fades the old one out in place.
+    // The persistent highlight gliding inside `palette-list`.
     let highlight = |rt: &Runtime<State>| {
-        let path = format!("{}/palette-selection", row_key(rt.state.palette.selected));
         rt.elements()
             .iter()
-            .find(|e| e.path.ends_with(&path))
+            .find(|e| e.key.as_deref() == Some("palette-selection"))
             .expect("a highlighted result")
             .rect
     };
@@ -248,9 +247,10 @@ fn a_wiggling_pointer_turns_the_highlight_around_at_once() {
     let points = [2, 6].map(|i| rt.find(&row_key(i)).unwrap());
     let rows = [2, 6].map(|i| rt.presented(&row_key(i)).unwrap().0[1]);
     let highlight = |rt: &Runtime<State>| {
-        let path = format!("{}/palette-selection", row_key(rt.state.palette.selected));
         let elements = rt.elements();
-        let one = elements.iter().find(|e| e.path.ends_with(&path));
+        let one = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("palette-selection"));
         one.expect("a highlighted result").rect[1]
     };
     rt.pointer_move(points[0].0, points[0].1);
@@ -270,4 +270,60 @@ fn a_wiggling_pointer_turns_the_highlight_around_at_once() {
         let left = (highlight(&rt) - rows[to]).abs();
         assert!(left < start * 0.4, "turn {turn}: {left} of {start} to go");
     }
+}
+
+#[test]
+fn cmd_shift_e_opens_file_explorer_from_search_and_settings() {
+    let mut rt = samples();
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    assert_eq!(rt.state.view, crate::sidebar::View::Search);
+    assert!(rt.state.sidebar);
+
+    press(&mut rt, Key::Command(','), Mods::CMD);
+    assert!(rt.state.ui.open);
+
+    press(&mut rt, Key::Command('e'), Mods::CMD | Mods::SHIFT);
+    assert!(!rt.state.ui.open);
+    assert!(rt.state.sidebar);
+    assert_eq!(rt.state.view, crate::sidebar::View::Workspace);
+}
+
+#[test]
+fn lowercase_ui_transforms_chrome_and_menu_radii_are_concentric() {
+    let mut rt = samples();
+    let kit = crate::ui::kit(rt.state.ui.scheme(true));
+    let menu_k = crate::ui::menu_kit(&kit);
+    let menu_m = kit.metrics.menu.unwrap();
+    let row_m = kit.metrics.popup_row.unwrap();
+    assert_eq!(
+        menu_k.radius.md,
+        row_m.radius + menu_m.padding + menu_m.border_width
+    );
+    assert_eq!(
+        kit.metrics.dialog.unwrap().radius,
+        hibi_theme::metrics::RADIUS_POPOVER
+    );
+
+    rt.state.ui.prefs.lowercase_ui = true;
+    command(&mut rt, 'k');
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("open settings"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("navigate"))
+    );
+    // Quick open keeps file names verbatim while lowercasing UI labels.
+    press(&mut rt, Key::Escape, Mods::default());
+    rt.settle_all();
+    command(&mut rt, 'p');
+    assert_eq!(names(&rt), ["Field notes.md", "Reading list.md"]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("open"))
+    );
 }

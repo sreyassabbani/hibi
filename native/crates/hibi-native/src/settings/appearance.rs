@@ -6,7 +6,7 @@ use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Sw
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::session::State;
-use crate::{SANS, color};
+use crate::{SANS, color, ui};
 
 fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
     if change(s, |prefs| prefs.mode = mode) {
@@ -82,20 +82,28 @@ fn scheme_select(s: &State, k: &Kit, overlays: &mut Vec<El>, appearance: Appeara
 
 pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &active.colors;
-    let modes = Mode::ALL.map(Mode::label);
-    let mode = SegmentedControl::new(&modes, Mode::ALL.iter().position(|m| *m == s.ui.prefs.mode))
-        .label("Appearance")
-        .width(Some(240.0))
-        .segment_key(0, "mode-system")
-        .segment_key(1, "mode-light")
-        .segment_key(2, "mode-dark")
-        .on_pick(|s: &mut State, i: usize, tx: &mut Tx| set_mode(s, Mode::ALL[i], tx))
-        .build(k)
-        .key("mode");
+    let lower = s.ui.prefs.lowercase_ui;
+    let modes = Mode::ALL.map(|m| ui::case(lower, m.label()));
+    let mode_labels: Vec<&str> = modes.iter().map(String::as_str).collect();
+    let mode = SegmentedControl::new(
+        &mode_labels,
+        Mode::ALL.iter().position(|m| *m == s.ui.prefs.mode),
+    )
+    .label(ui::case(lower, "Appearance"))
+    .width(Some(240.0))
+    .segment_key(0, "mode-system")
+    .segment_key(1, "mode-light")
+    .segment_key(2, "mode-dark")
+    .on_pick(|s: &mut State, i: usize, tx: &mut Tx| set_mode(s, Mode::ALL[i], tx))
+    .build(k)
+    .key("mode");
 
     let scheme_row = |appearance: Appearance, overlays: &mut Vec<El>| {
         let selected = s.ui.prefs.scheme_for(appearance);
-        let label = format!("{} colorscheme", Mode::from(appearance).label());
+        let label = ui::case(
+            lower,
+            format!("{} colorscheme", Mode::from(appearance).label()),
+        );
         setting(
             theme,
             &format!("{}-row", appearance.id()),
@@ -108,8 +116,11 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
         setting(
             theme,
             "mode-row",
-            "Appearance",
-            "Match your computer’s appearance or choose light or dark.".into(),
+            &ui::case(lower, "Appearance"),
+            ui::case(
+                lower,
+                "Match your computer’s appearance or choose light or dark.",
+            ),
             mode,
         ),
         scheme_row(Appearance::Light, overlays),
@@ -122,13 +133,32 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
         .on_toggle(|s: &mut State| s.zen = !s.zen)
         .build(k)
         .key("zen-mode");
+    let lower = s.ui.prefs.lowercase_ui;
+    let row = |label: &str| ui::case(lower, label);
     col()
         .key("appearance")
         .w_full()
-        .child(subheading(theme, "Colors"))
+        .child(subheading(theme, &row("Interface text")))
+        .child(
+            group(
+                theme,
+                "interface-text-group",
+                vec![toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "lowercase-interface",
+                    "Lowercase interface",
+                    "Show buttons, menus, and settings in lowercase. Note content keeps its casing.",
+                    |p| &mut p.lowercase_ui,
+                )],
+            )
+            .mb(metrics::SPACE_5),
+        )
+        .child(subheading(theme, &row("Colors")))
         .child(group(theme, "appearance-group", rows))
         .child(license(s, active, k))
-        .child(subheading(theme, "Window"))
+        .child(subheading(theme, &row("Window")))
         .child(group(
             theme,
             "window-group",
@@ -163,8 +193,8 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
                 setting(
                     theme,
                     "setting-zen-mode",
-                    "Zen mode",
-                    zen_description.into(),
+                    &row("Zen mode"),
+                    row(zen_description),
                     zen,
                 ),
             ],

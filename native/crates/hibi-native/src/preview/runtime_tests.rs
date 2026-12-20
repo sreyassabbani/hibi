@@ -433,3 +433,66 @@ fn shift_click_opens_the_clicked_tag_in_the_sidebar() {
             .any(|el| el.text.as_deref() == Some("#ideas/native"))
     );
 }
+
+#[test]
+fn clicking_a_revealed_wikilink_or_heading_keeps_the_caret_collapsed() {
+    let source = "\
+1. First achievement at competition\n\
+2. Second achievement at competition with a longer title line\n\
+3. Third achievement at competition with a longer title line\n\
+4. Fourth achievement at competition\n\
+5. Fifth achievement at competition\n\
+\n\
+### Extracurriculars\n\
+\n\
+[[ECs|See Detail]]\n\
+\n\
+### Recommendation Letters\n\
+\n\
+- Mr. Alpha (teacher; club sponsor)\n\
+- Mr. Beta (teacher; seminar advisor)\n\
+  Lots of good notes about both.\n";
+    let mut rt = runtime(source);
+    let alpha = source.find("Alpha").unwrap();
+    press(&mut rt, alpha, alpha + 5, Mods::NONE);
+    assert_eq!(
+        rt.state.notes[0].edit.anchor,
+        rt.state.notes[0].edit.focus,
+        "clicking Alpha selected text: {:?}",
+        (rt.state.notes[0].edit.anchor, rt.state.notes[0].edit.focus)
+    );
+
+    // Click See Detail with a tiny 2px trackpad jitter before pointer_up.
+    let detail = source.find("See Detail").unwrap();
+    let (x, y) = point_in(&rt, detail, detail + 10);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_move(x + 2.0, y);
+    rt.frame(DT);
+    rt.pointer_up(x + 2.0, y);
+    rt.frame(DT);
+    let (a, f) = (rt.state.notes[0].edit.anchor, rt.state.notes[0].edit.focus);
+    let len = a.abs_diff(f);
+    eprintln!(
+        "After clicking See Detail with 2px jitter: anchor={a} focus={f} len={len} text={:?}",
+        &source[a.min(f)..a.max(f)]
+    );
+    assert_eq!(
+        a,
+        f,
+        "clicking See Detail with 2px jitter selected {:?}",
+        &source[a.min(f)..a.max(f)]
+    );
+
+    // Click See Detail cleanly and check no multi-line selection forms.
+    press(&mut rt, detail, detail + 10, Mods::NONE);
+    let (a, f) = (rt.state.notes[0].edit.anchor, rt.state.notes[0].edit.focus);
+    eprintln!("After clean click on See Detail: anchor={a} focus={f}");
+    assert_eq!(
+        a,
+        f,
+        "clean click selected {:?}",
+        &source[a.min(f)..a.max(f)]
+    );
+}

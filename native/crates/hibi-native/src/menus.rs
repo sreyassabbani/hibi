@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, TextInput, context_
 
 use crate::moves::{Queue, leaf, selected_roots};
 use crate::session::{Origin, State, Tab};
-use crate::{UI, editing, formatting};
+use crate::{UI, editing, formatting, ui};
 
 const DESTINATION: &str = "destination-path";
 const LINK_ADDRESS: &str = "link-address";
@@ -495,10 +495,11 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
 
 /// Pushes the open menu or dialog into `overlays`.
 pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
+    let lower = s.ui.prefs.lowercase_ui;
     if let Some((target, at)) = &s.menus.menu {
         let (label, items) = items(s, target);
         let mut menu = context_menu("context", rune::el(), Some(*at))
-            .label(label)
+            .label(ui::case(lower, label))
             .min_width(176.0)
             .max_width(320.0)
             .on_close(|s: &mut State| s.menus.menu = None);
@@ -515,7 +516,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                 menu = menu.separator_keyed(format!("{key}-separator"));
             }
             menu = menu.item(
-                MenuItem::new(label)
+                MenuItem::new(ui::case(lower, label))
                     .key(format!("menu-{key}"))
                     .danger(danger)
                     .aria_disabled(disabled)
@@ -525,7 +526,8 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                     }),
             );
         }
-        menu.build_overlay(k, overlays);
+        let menu_k = ui::menu_kit(k);
+        menu.build_overlay(&menu_k, overlays);
     }
     match &s.menus.prompt {
         Some(Prompt::Link(prompt)) => link_dialog(prompt, k, overlays),

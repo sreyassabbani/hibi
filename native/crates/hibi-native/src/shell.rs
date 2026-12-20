@@ -226,11 +226,13 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
 /// The page of a new tab, and of a window with no tabs (`BlankTabPage.tsx`). Known workspaces
 /// follow in a list of their own.
 pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
+    let lower = s.ui.prefs.lowercase_ui;
     let action = |key: &str, title: &str, command: &str, glyph: &'static Icon| {
+        let shown = ui::case(lower, title);
         row()
             .key(key)
             .role("button")
-            .label(title)
+            .label(shown.clone())
             .focusable(true)
             .w_full()
             .h(36.0)
@@ -242,7 +244,7 @@ pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
             .press_fill(k.c.pressed)
             .child(icon(glyph, metrics::ICON_SIZE).color(color(theme.muted)))
             .child(
-                text(title)
+                text(shown)
                     .font(UI)
                     .color(color(theme.ink))
                     .truncate()
@@ -313,7 +315,7 @@ pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
                 stick_bottom: false,
             })
             .child(
-                text("Recent workspaces")
+                text(ui::case(lower, "Recent workspaces"))
                     .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
                     .color(color(theme.muted))
                     .pl(metrics::SPACE_3)

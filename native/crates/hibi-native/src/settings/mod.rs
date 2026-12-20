@@ -314,7 +314,8 @@ pub fn screen(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) 
 }
 
 fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
-    let back = SidebarRow::new("Back to app")
+    let lower = s.ui.prefs.lowercase_ui;
+    let back = SidebarRow::new(ui::case(lower, "Back to app"))
         .icon(&icons::ARROW_LEFT)
         .height(metrics::SIDEBAR_ROW_HEIGHT)
         .on_select(toggle)
@@ -347,9 +348,9 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
     } else {
         for section in Section::ALL {
             if let Some(title) = section.divider() {
-                list = list.child(nav_divider(title, theme));
+                list = list.child(nav_divider(&ui::case(lower, title), theme));
             }
-            list = list.child(nav_row(section, s.ui.section == section, k));
+            list = list.child(nav_row(section, s.ui.section == section, lower, k));
         }
         list = list.footer(about::versions(theme));
     }
@@ -380,8 +381,8 @@ fn nav_divider(title: &str, theme: &Colors) -> El {
     )
 }
 
-fn nav_row(section: Section, selected: bool, k: &Kit) -> El {
-    let mut row = SidebarRow::new(section.label())
+fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
+    let mut row = SidebarRow::new(ui::case(lower, section.label()))
         .icon(section.icon())
         .height(metrics::SIDEBAR_ROW_HEIGHT)
         .selected(selected)
@@ -399,11 +400,12 @@ fn nav_row(section: Section, selected: bool, k: &Kit) -> El {
 
 fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &scheme.colors;
+    let lower = s.ui.prefs.lowercase_ui;
     let page = col()
         .key("settings-page")
         .w_full()
         .child(
-            text(s.ui.section.label())
+            text(ui::case(lower, s.ui.section.label()))
                 .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
                 .color(color(theme.ink))
                 .mb(metrics::SPACE_4),
@@ -483,9 +485,10 @@ fn toggle_row(
     description: &str,
     field: fn(&mut Prefs) -> &mut bool,
 ) -> El {
+    let lower = s.ui.prefs.lowercase_ui;
     let on = *field(&mut s.ui.prefs.clone());
     let switch = Switch::new(on)
-        .label(label)
+        .label(ui::case(lower, label))
         .hide_label()
         .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
             change(s, |prefs| {
@@ -498,8 +501,8 @@ fn toggle_row(
     setting(
         theme,
         &format!("setting-{key}"),
-        label,
-        description.into(),
+        &ui::case(lower, label),
+        ui::case(lower, description),
         switch,
     )
 }

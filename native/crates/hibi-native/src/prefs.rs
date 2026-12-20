@@ -186,6 +186,8 @@ pub struct Prefs {
     pub status_bar: bool,
     /// Outline the control that has keyboard focus.
     pub focus_outlines: bool,
+    /// Show interface chrome in lowercase while keeping note content verbatim.
+    pub lowercase_ui: bool,
     /// Reopen the most recent workspace at launch.
     pub reopen_workspace: bool,
     /// Saved width of the left sidebar, or `None` for the default width.
@@ -219,6 +221,7 @@ impl Default for Prefs {
             pandoc: None,
             status_bar: true,
             focus_outlines: true,
+            lowercase_ui: false,
             reopen_workspace: true,
             sidebar_width: None,
             right_sidebar_width: None,
@@ -363,9 +366,10 @@ impl Prefs {
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
         };
-        let (status_bar, focus_outlines) = (
+        let (status_bar, focus_outlines, lowercase_ui) = (
             flag(WINDOW, "statusBar", true),
             flag(WINDOW, "focusOutlines", true),
+            flag(WINDOW, "lowercaseUi", false),
         );
         let sidebar_width = |key: &str| {
             prefs
@@ -386,6 +390,7 @@ impl Prefs {
         prefs.all_files = all_files;
         prefs.status_bar = status_bar;
         prefs.focus_outlines = focus_outlines;
+        prefs.lowercase_ui = lowercase_ui;
         prefs
     }
 
@@ -484,6 +489,7 @@ impl Prefs {
         let table = object(&mut root, WINDOW);
         table.insert("statusBar".into(), self.status_bar.into());
         table.insert("focusOutlines".into(), self.focus_outlines.into());
+        table.insert("lowercaseUi".into(), self.lowercase_ui.into());
         for (key, value) in [
             ("sidebarWidth", self.sidebar_width),
             ("rightSidebarWidth", self.right_sidebar_width),

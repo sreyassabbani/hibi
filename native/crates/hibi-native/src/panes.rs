@@ -753,13 +753,24 @@ fn editor(
                 s.activate(pane, tx);
                 // The field that lost the keyboard may have cleared this last.
                 s.notes[index].edit.focused = true;
+            } else {
+                s.notes[index].frozen_reveal = None;
             }
         })
         .on_any_press(move |s: &mut State, button, point, tx: &mut Tx| {
             if inside(&point) && !s.modal() {
+                if formatted && button == rune::PointerButton::Primary {
+                    let active = s.notes[index].active_lines();
+                    s.notes[index].frozen_reveal.get_or_insert(active);
+                }
                 s.activate(pane, tx);
             }
             preview::press(pane.editor(), index, button, point, tx);
+        })
+        .on_pressing_change(move |s: &mut State, pressing, _| {
+            if !pressing && s.notes[index].frozen_reveal.is_some() {
+                s.notes[index].frozen_reveal = None;
+            }
         });
     let view = formatted.then(|| (pane.index(), s.viewports.pane(pane.index())));
     let mut field = preview.decorate_in(field, theme, view);
