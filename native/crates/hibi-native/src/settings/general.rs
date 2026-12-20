@@ -205,8 +205,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                         let keep = !s.ui.prefs.editor.keep_undo;
                         if change(s, |prefs| prefs.editor.keep_undo = keep)
                             && !keep
-                            && let Some(root) = &s.history.folder
-                            && let Err(error) = crate::undo_history::clear_all(root)
+                            && let Err(error) = s.history.clear_undo()
                         {
                             s.error = Some(format!("Couldn’t remove saved undo history. {error}"));
                         }

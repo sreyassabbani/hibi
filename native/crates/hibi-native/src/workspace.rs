@@ -304,11 +304,12 @@ impl State {
         // Only an explicit save after the notice can replace a version we did not write.
         let expected = match (automatic, note.conflict) {
             (false, Some(Conflict::Missing)) => None,
-            _ => Some(note.original.as_str()),
+            _ => Some(note.original.clone()),
         };
+        let expected = expected.as_deref();
         let archive = expected
             .filter(|previous| *previous != text)
-            .map_or(Ok(()), |previous| self.history.before(path, previous));
+            .map_or(Ok(None), |previous| self.history.before(path, previous));
         let result = write_atomic_if_unchanged(path, &text, expected);
         match result {
             Ok(true) => {
@@ -317,10 +318,11 @@ impl State {
                 note.edited_at = None;
                 note.save_failed = false;
                 self.error = archive
-                    .and_then(|()| self.history.after(path, &note.original, automatic))
-                    .and_then(|()| {
+                    .and_then(|before| {
+                        let after = self.history.after(path, &note.original, automatic)?;
+                        note.tree.saved_as(expected.zip(before), after);
                         self.history
-                            .save_undo(path, &note.edit, self.ui.prefs.editor.keep_undo)
+                            .save_undo(path, &note.tree, self.ui.prefs.editor.keep_undo)
                     })
                     .err()
                     .map(|err| {
@@ -399,9 +401,10 @@ impl State {
             return;
         }
         let path = path.canonicalize().unwrap_or(path);
-        let history = self.history.after(&path, &text, false).and_then(|()| {
+        let history = self.history.after(&path, &text, false).and_then(|version| {
+            self.notes[i].tree.saved_as(None, version);
             self.history
-                .save_undo(&path, &self.notes[i].edit, self.ui.prefs.editor.keep_undo)
+                .save_undo(&path, &self.notes[i].tree, self.ui.prefs.editor.keep_undo)
         });
         let note = &mut self.notes[i];
         note.title = path
@@ -434,7 +437,10 @@ impl State {
 
     /// Refresh syntax and workspace indexes, and schedule autosave after a user edit.
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
-        self.notes[i].reparse(&self.parser);
+        let now = self.history.now();
+        let note = &mut self.notes[i];
+        note.tree.observe(&note.edit, now);
+        note.reparse(&self.parser);
         crate::slash::changed(self);
         self.text_changed(i, tx.clock());
         let note = &mut self.notes[i];
@@ -455,6 +461,10 @@ impl State {
             .map(Watcher::drain);
         let mut visible = changes.is_some_and(|c| !c.is_empty() && self.apply_changes(c));
         visible |= self.autosave_tick(now, tx);
+        if let Some(error) = self.history.writer.take_error() {
+            self.error = Some(error);
+            visible = true;
+        }
         visible
     }
 
@@ -561,6 +571,9 @@ impl Note {
         self.original = text.clone();
         self.edit.replace_text(text);
         self.edit.set_caret(caret);
+        // Another app's text ends the history, as its steps no longer fit.
+        self.edit.clear_history();
+        self.tree = crate::undo_tree::Tree::new(&self.edit.text);
         self.conflict = None;
         self.edited_at = None;
         self.reparse(parser);

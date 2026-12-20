@@ -104,6 +104,7 @@ impl State {
     /// unsaved edits under the new path, and open folders stay open.
     fn moved(&mut self, root: &Path, from: &str, to: &str) {
         let (old, new) = (root.join(from), root.join(to));
+        self.history.moved(old.clone(), new.clone());
         for note in &mut self.notes {
             let Origin::File(path) = &mut note.origin else {
                 continue;
@@ -193,6 +194,7 @@ impl State {
         if let Err(err) = (self.trash)(&path) {
             return self.report(&format!("move {rel} to trash"), &err);
         }
+        self.history.trashed(path.clone());
         let closing: Vec<Tab> = self
             .notes_under(&path)
             .filter(|(_, note)| !note.changed())

@@ -1,6 +1,7 @@
 mod block_drag;
 mod blocks;
 mod commands;
+mod disk;
 #[cfg(target_os = "macos")]
 mod control_tab;
 mod editing;
@@ -11,6 +12,7 @@ mod formatting;
 mod frontmatter;
 mod frontmatter_panel;
 mod history;
+mod history_points;
 mod icons;
 mod links;
 mod menus;
@@ -32,6 +34,7 @@ mod status;
 mod tests;
 mod ui;
 mod undo_history;
+mod undo_tree;
 mod vim;
 mod workspace;
 
@@ -117,7 +120,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
     } else if s.history.open() {
-        history::overlay(s, &kit, &mut overlays);
+        history::overlay(s, cx.window_size(), &kit, &mut overlays);
     } else if s.properties.is_some() {
         frontmatter_panel::overlay(s, &kit, &mut overlays);
     } else if s.vim.command_open() {

@@ -1,4 +1,5 @@
-//! Local, path-scoped snapshots of saved documents.
+//! Local, path-scoped snapshots of saved documents, and the History dialog over them and the
+//! note's undo tree. As `History.tsx` in Electron.
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
@@ -6,12 +7,15 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hibi_theme::{Colors, metrics};
-use rune::{El, ScrollSpec, Span, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, shell::SidebarRow};
-use sha2::{Digest, Sha256};
+use hibi_theme::{Colors, metrics, type_scale};
+use rune::{
+    El, Family, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, row, text,
+};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
-use crate::{State, UI, color, editing, session::Origin};
+use crate::history_points::{self as points, Lines};
+use crate::undo_tree::{Change, Tree};
+use crate::{State, UI, color, editing, session::Origin, ui, undo_history};
 
 const LIMIT: usize = 100;
 const MAX_TOTAL: u64 = 64 * 1024 * 1024;
@@ -22,21 +26,38 @@ const GAP_MS: u128 = 180_000;
 pub struct History {
     pub folder: Option<PathBuf>,
     panel: Option<Panel>,
+    /// Writes undo trees off the UI thread.
+    pub writer: crate::disk::Writer,
+    /// Milliseconds tests move the clock ahead by.
+    pub skew: u64,
 }
 
 struct Panel {
     note: usize,
     versions: Vec<Version>,
-    steps: Option<Steps>,
-    chosen: Option<(usize, String)>,
+    all_steps: bool,
+    entries: Vec<Entry>,
+    selected: Option<usize>,
+    preview: Vec<Lines>,
+    /// The note as the entries were read.
+    revision: u64,
     error: Option<String>,
 }
 
-struct Steps {
-    snapshot: TextEdit,
-    undo: usize,
-    redo: usize,
-    chosen: Option<(isize, String)>,
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    /// A step taken along undo and redo, from All steps.
+    Step(Option<usize>),
+    /// A point, returned to as one new edit.
+    Point(Option<usize>),
+    Version(usize),
+}
+
+struct Entry {
+    target: Target,
+    label: String,
+    /// Depth in the tree of steps, from 1.
+    level: usize,
 }
 
 struct Version {
@@ -46,11 +67,11 @@ struct Version {
     size: u64,
 }
 
-fn now() -> u128 {
+fn clock() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis()
+        .as_millis() as u64
 }
 
 fn entries(dir: &Path) -> io::Result<Vec<Version>> {
@@ -98,18 +119,64 @@ fn read(version: &Version) -> io::Result<String> {
 
 impl History {
     fn directory(&self, path: &Path) -> Option<PathBuf> {
-        let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
-        Some(self.folder.as_ref()?.join(format!("{key:x}")))
+        Some(undo_history::directory(self.folder.as_ref()?, path))
     }
 
-    pub fn save_undo(&self, path: &Path, edit: &TextEdit, enabled: bool) -> io::Result<()> {
-        self.directory(path)
-            .map_or(Ok(()), |dir| crate::undo_history::save(&dir, edit, enabled))
+    pub fn now(&self) -> u64 {
+        clock() + self.skew
     }
 
-    pub fn load_undo(&self, path: &Path, edit: &mut TextEdit) {
+    /// Keeps the note's undo tree as of this save, or removes it when that's turned off.
+    pub fn save_undo(&mut self, path: &Path, tree: &Tree, enabled: bool) -> io::Result<()> {
+        let Some(root) = self.folder.clone() else {
+            return Ok(());
+        };
+        if !enabled {
+            self.writer.flush();
+            return undo_history::forget(&undo_history::directory(&root, path));
+        }
+        let (path, tree) = (path.to_owned(), tree.clone());
+        self.writer.run("Couldn’t keep undo history.".into(), move || {
+            undo_history::save(&root, &path, &tree)
+        });
+        Ok(())
+    }
+
+    pub fn load_undo(&self, path: &Path, edit: &mut TextEdit, tree: &mut Tree) {
+        self.writer.flush();
         if let Some(dir) = self.directory(path) {
-            crate::undo_history::load(&dir, edit);
+            undo_history::load(&dir, edit, tree);
+        }
+    }
+
+    /// Removes every note's kept undo steps.
+    pub fn clear_undo(&self) -> io::Result<()> {
+        self.writer.flush();
+        self.folder.as_deref().map_or(Ok(()), undo_history::clear_all)
+    }
+
+    pub fn moved(&mut self, from: PathBuf, to: PathBuf) {
+        if let Some(root) = self.folder.clone() {
+            self.writer.run("Couldn’t move undo history.".into(), move || {
+                undo_history::relocate(&root, &from, &to)
+            });
+        }
+    }
+
+    pub fn trashed(&mut self, path: PathBuf) {
+        if let Some(root) = self.folder.clone() {
+            self.writer.run("Couldn’t remove undo history.".into(), move || {
+                undo_history::trashed(&root, &path)
+            });
+        }
+    }
+
+    pub fn prune_missing(&mut self) {
+        if let Some(root) = self.folder.clone() {
+            let now = self.now();
+            self.writer.run("Couldn’t tidy undo history.".into(), move || {
+                undo_history::prune_missing(&root, now)
+            });
         }
     }
 
@@ -117,34 +184,41 @@ impl History {
         self.panel.is_some()
     }
 
-    /// Record the old bytes before replacing a file.
-    pub fn before(&self, path: &Path, source: &str) -> io::Result<()> {
+    /// Record the old bytes before replacing a file. Returns when the version holding them
+    /// was kept.
+    pub fn before(&self, path: &Path, source: &str) -> io::Result<Option<u64>> {
         self.keep(path, source, true, true)
     }
 
-    pub fn after(&self, path: &Path, source: &str, automatic: bool) -> io::Result<()> {
+    pub fn after(&self, path: &Path, source: &str, automatic: bool) -> io::Result<Option<u64>> {
         self.keep(path, source, automatic, false)
     }
 
-    fn keep(&self, path: &Path, source: &str, automatic: bool, before: bool) -> io::Result<()> {
+    fn keep(
+        &self,
+        path: &Path,
+        source: &str,
+        automatic: bool,
+        before: bool,
+    ) -> io::Result<Option<u64>> {
         let Some(dir) = self.directory(path) else {
-            return Ok(());
+            return Ok(None);
         };
         if source.len() as u64 > MAX_COPY {
-            return Ok(());
+            return Ok(None);
         }
         let mut versions = entries(&dir)?;
-        let time = now();
+        let time = u128::from(self.now());
         if let Some(last) = versions.first() {
             if last.size == source.len() as u64 && read(last)? == source {
                 // A manual save promotes a matching autosave so it survives automatic pruning.
                 if !automatic && last.automatic {
                     fs::rename(&last.path, dir.join(format!("{}-manual.txt", last.time)))?;
                 }
-                return Ok(());
+                return Ok(Some(last.time as u64));
             }
             if !before && automatic && time.saturating_sub(last.time) < GAP_MS {
-                return Ok(());
+                return Ok(None);
             }
         }
         fs::DirBuilder::new()
@@ -178,7 +252,7 @@ impl History {
             fs::remove_file(old.path)?;
             size -= old.size;
         }
-        Ok(())
+        Ok(Some(time as u64))
     }
 }
 
@@ -196,75 +270,144 @@ fn interval(now: u128, time: u128) -> (u128, u128) {
     (width, time / width)
 }
 
-fn steps(s: &mut State, _: &mut Tx) {
+/// The steps as a tree, oldest first. A step undo replaced sits one level in, under the step
+/// it left from.
+fn step_entries(tree: &Tree, now: u64) -> Vec<Entry> {
+    if tree.steps.is_empty() {
+        return Vec::new();
+    }
+    let children = points::children(tree);
+    let current = |step| {
+        if step == tree.current {
+            " · Current"
+        } else {
+            ""
+        }
+    };
+    let mut entries = vec![Entry {
+        target: Target::Step(None),
+        label: format!("{}{}", points::Reason::Oldest.label(), current(None)),
+        level: 1,
+    }];
+    // Depth first without recursion: a line of steps can be long.
+    let top = &children[0];
+    let mut walk: Vec<(usize, usize)> = top
+        .iter()
+        .rev()
+        .map(|&i| (i, if Some(&i) == top.last() { 2 } else { 3 }))
+        .collect();
+    while let Some((i, level)) = walk.pop() {
+        let step = &tree.steps[i];
+        entries.push(Entry {
+            target: Target::Step(Some(i)),
+            label: format!(
+                "{} · {}{}",
+                points::step_time(step.time, now),
+                points::summary(tree, step.parent, Some(i)),
+                current(Some(i))
+            ),
+            level,
+        });
+        let next = &children[i + 1];
+        walk.extend(next.iter().rev().map(|&child| {
+            let branch = usize::from(Some(&child) != next.last());
+            (child, level + branch)
+        }));
+    }
+    entries
+}
+
+/// Points to return to and saved versions, newest first.
+fn point_entries(tree: &Tree, versions: &[Version], now: u64) -> Vec<Entry> {
+    let oldest = versions.last().map_or(u64::MAX, |v| v.time as u64);
+    let found = points::points(tree, now, oldest);
+    let listed: HashSet<Option<usize>> = found.iter().map(|p| p.step).collect();
+    // A point's summary covers the edits since the point before it.
+    let previous = |step: usize| {
+        let mut parent = tree.steps[step].parent;
+        while let Some(i) = parent.filter(|_| !listed.contains(&parent)) {
+            parent = tree.steps[i].parent;
+        }
+        parent
+    };
+    let mut entries: Vec<(u64, Entry)> = found
+        .iter()
+        .map(|point| {
+            let mut label = format!(
+                "{} · {}",
+                points::date_time(point.time),
+                point.reason.label()
+            );
+            if let Some(i) = point.step {
+                label = format!("{label} · {}", points::summary(tree, previous(i), point.step));
+            }
+            let entry = Entry {
+                target: Target::Point(point.step),
+                label,
+                level: 1,
+            };
+            (point.time, entry)
+        })
+        .collect();
+    let saved: Vec<points::Saved> = versions
+        .iter()
+        .map(|v| points::Saved {
+            time: v.time as u64,
+            automatic: v.automatic,
+        })
+        .collect();
+    let times: Vec<u64> = found.iter().map(|p| p.time).collect();
+    for (i, show) in points::shown(&saved, now, tree, &times).into_iter().enumerate() {
+        if show {
+            let time = saved[i].time;
+            let entry = Entry {
+                target: Target::Version(i),
+                label: format!("{} · Saved version", points::date_time(time)),
+                level: 1,
+            };
+            entries.push((time, entry));
+        }
+    }
+    entries.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+    entries.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// Reads the entries of the list shown, choosing the current step in All steps.
+fn list(s: &mut State, all_steps: bool) {
+    let now = s.history.now();
     let Some(panel) = &mut s.history.panel else {
         return;
     };
-    let edit = &s.notes[panel.note].edit;
-    let (undo, redo) = edit.history_len();
-    panel.steps = Some(Steps {
-        snapshot: edit.clone(),
-        undo,
-        redo,
-        chosen: None,
-    });
-}
-
-fn points(s: &mut State, _: &mut Tx) {
-    if let Some(panel) = &mut s.history.panel {
-        panel.steps = None;
-    }
-}
-
-fn move_steps(edit: &mut TextEdit, count: isize) {
-    for _ in 0..count.unsigned_abs() {
-        if count < 0 {
-            edit.undo();
-        } else {
-            edit.redo();
-        }
-    }
-}
-
-fn choose_step(s: &mut State, step: isize) {
-    let Some(steps) = s
-        .history
-        .panel
-        .as_mut()
-        .and_then(|panel| panel.steps.as_mut())
-    else {
-        return;
+    let tree = &s.notes[panel.note].tree;
+    panel.all_steps = all_steps;
+    panel.selected = None;
+    panel.preview.clear();
+    panel.revision = tree.revision;
+    panel.entries = if all_steps {
+        step_entries(tree, now)
+    } else {
+        point_entries(tree, &panel.versions, now)
     };
-    let mut preview = steps.snapshot.clone();
-    move_steps(&mut preview, step);
-    steps.chosen = Some((step, std::mem::take(&mut preview.text)));
-}
-
-fn go_to_step(s: &mut State, tx: &mut Tx) {
-    let Some(panel) = s.history.panel.take() else {
-        return;
-    };
-    if let Some(steps) = panel.steps
-        && let Some((step, _)) = steps.chosen
+    if all_steps
+        && let Some(i) = panel
+            .entries
+            .iter()
+            .position(|e| e.target == Target::Step(tree.current))
     {
-        let edit = &mut s.notes[panel.note].edit;
-        if edit.text == steps.snapshot.text && edit.history_len() == (steps.undo, steps.redo) {
-            move_steps(edit, step);
-            s.edited(panel.note, tx);
-        } else {
-            s.error = Some("This note changed. Reopen History to load the latest steps.".into());
-        }
+        select(s, i);
     }
-    s.focus_active(tx);
 }
 
-pub fn show(s: &mut State, _: &mut Tx) {
+pub fn show(s: &mut State, tx: &mut Tx) {
     let Some(index) = s.active_note() else { return };
     let mut panel = Panel {
         note: index,
         versions: Vec::new(),
-        steps: None,
-        chosen: None,
+        all_steps: false,
+        entries: Vec::new(),
+        selected: None,
+        preview: Vec::new(),
+        revision: 0,
         error: None,
     };
     if let Origin::File(path) = &s.notes[index].origin
@@ -276,6 +419,8 @@ pub fn show(s: &mut State, _: &mut Tx) {
         }
     }
     s.history.panel = Some(panel);
+    list(s, false);
+    tx.focus(LIST, false);
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
@@ -287,215 +432,334 @@ fn select(s: &mut State, i: usize) {
     let Some(panel) = &mut s.history.panel else {
         return;
     };
-    match read(&panel.versions[i]) {
-        Ok(source) => {
-            panel.chosen = Some((i, source));
+    let note = &s.notes[panel.note];
+    let Some(entry) = panel.entries.get(i) else {
+        return;
+    };
+    let current = &note.edit.text;
+    let hunks = match entry.target {
+        Target::Step(step) | Target::Point(step) => Ok(note.tree.hunks(note.tree.current, step)),
+        Target::Version(at) => read(&panel.versions[at]).map(|version| {
+            Change::between(current, &version)
+                .map(|c| crate::undo_tree::Hunk {
+                    from: c.at,
+                    to: c.at + c.removed.len(),
+                    insert: c.inserted,
+                })
+                .into_iter()
+                .collect()
+        }),
+    };
+    match hunks {
+        Ok(hunks) => {
+            panel.selected = Some(i);
+            panel.preview = points::change_lines(current, &hunks);
             panel.error = None;
         }
         Err(err) => {
-            panel.chosen = None;
+            panel.selected = None;
+            panel.preview.clear();
             panel.error = Some(format!("Couldn’t open this version. {err}"));
         }
     }
 }
 
-fn restore(s: &mut State, tx: &mut Tx) {
-    let Some(panel) = s.history.panel.take() else {
-        return;
-    };
-    if let Some((_, source)) = panel.chosen {
-        let edit = &mut s.notes[panel.note].edit;
-        let len = edit.text.len();
-        if edit.text != source {
-            editing::replace(edit, 0..len, &source);
-            s.edited(panel.note, tx);
-        }
-    }
-    s.focus_active(tx);
-}
-
-fn age(time: u128) -> String {
-    let minutes = now().saturating_sub(time) / 60_000;
-    match minutes {
-        0 => "Just now".into(),
-        1 => "1 minute ago".into(),
-        2..60 => format!("{minutes} minutes ago"),
-        60..120 => "1 hour ago".into(),
-        120..1440 => format!("{} hours ago", minutes / 60),
-        1440..2880 => "1 day ago".into(),
-        _ => format!("{} days ago", minutes / 1440),
-    }
-}
-
-/// Shows the changed text with surrounding line context. Keep the
-/// preview bounded even when undo replaces an entire document.
-fn changes(current: &str, target: &str, theme: &Colors) -> El {
-    if current == target {
-        return text("The text is the same as now.").font(UI).wrap();
-    }
-    let start: usize = current
-        .chars()
-        .zip(target.chars())
-        .take_while(|(a, b)| a == b)
-        .map(|(ch, _)| ch.len_utf8())
-        .sum();
-    let suffix: usize = current[start..]
-        .chars()
-        .rev()
-        .zip(target[start..].chars().rev())
-        .take_while(|(a, b)| a == b)
-        .map(|(ch, _)| ch.len_utf8())
-        .sum();
-    let old_end = current.len() - suffix;
-    let new_end = target.len() - suffix;
-    let before = &current[..start];
-    let after = &current[old_end..];
-    let before_start = before.rfind('\n').map_or(0, |i| i + 1);
-    let after_end = after.find('\n').unwrap_or(after.len());
-    let before = &before[before_start..];
-    let after = &after[..after_end];
-    let removed = &current[start..old_end];
-    let added = &target[start..new_end];
-    const MAX_PREVIEW: usize = 16 * 1024;
-    if before.len() + after.len() + removed.len() + added.len() > MAX_PREVIEW {
-        return text("This change is too large to preview. You can still restore it.")
-            .font(UI)
-            .wrap();
-    }
-    let summary = format!("{before}{removed}{added}{after}");
-    let old_start = before.len();
-    let new_start = old_start + removed.len();
-    let deleted = color(theme.status_danger);
-    let inserted = color(theme.status_success);
-    let mut addition = Span::new(new_start, new_start + added.len()).color(inserted);
-    addition.underline = Some(inserted);
-    text(summary)
-        .font(UI)
-        .wrap()
-        .spans([Span::new(old_start, new_start).color(deleted), addition])
-        .strike(old_start, new_start, Some(deleted))
-}
-
-pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
+/// Takes the note back to the chosen entry.
+fn act(s: &mut State, tx: &mut Tx) {
     let Some(panel) = &s.history.panel else {
         return;
     };
-    let mut list = col()
-        .w(172.0)
-        .h(280.0)
-        .clip_rounded(0.0)
-        .scroll(ScrollSpec::default());
-    let current = &s.notes[panel.note].edit.text;
-    let theme = &s.ui.scheme(true).colors;
-    let (preview, action) = if let Some(steps) = &panel.steps {
-        for step in -(steps.undo as isize)..=steps.redo as isize {
-            let name = if step == 0 {
-                "Current step".into()
-            } else {
-                format!("Step {}", steps.undo as isize + step)
-            };
-            list = list.child(
-                SidebarRow::new(name)
-                    .selected(steps.chosen.as_ref().is_some_and(|(n, _)| *n == step))
-                    .on_select(move |s: &mut State, _| choose_step(s, step))
-                    .build(k)
-                    .key(format!("history-step-{step}")),
-            );
-        }
-        let preview = steps
-            .chosen
-            .as_ref()
-            .map(|(_, source)| changes(current, source, theme))
-            .unwrap_or_else(|| text("Choose a step to preview it.").font(UI).wrap());
-        let action = Button::new("Go to step")
-            .variant(ButtonVariant::Submit)
-            .disabled(!steps.chosen.as_ref().is_some_and(|(step, _)| *step != 0))
-            .on_press(go_to_step)
-            .build(k)
-            .key("history-go-to-step");
-        (preview, action)
-    } else {
-        for (i, version) in panel.versions.iter().enumerate() {
-            list = list.child(
-                SidebarRow::new(age(version.time))
-                    .subtitle(if version.automatic {
-                        "Autosave"
-                    } else {
-                        "Saved version"
-                    })
-                    .selected(panel.chosen.as_ref().is_some_and(|(at, _)| *at == i))
-                    .on_select(move |s: &mut State, _| select(s, i))
-                    .build(k)
-                    .key(format!("history-version-{i}")),
-            );
-        }
-        let preview = panel
-            .chosen
-            .as_ref()
-            .map(|(_, source)| changes(current, source, theme))
-            .unwrap_or_else(|| {
-                text(
-                    panel
-                        .error
-                        .as_deref()
-                        .unwrap_or(if panel.versions.is_empty() {
-                            "No saved versions yet."
-                        } else {
-                            "Choose a saved version to preview it."
-                        })
-                        .to_owned(),
-                )
-                .font(UI)
-                .wrap()
-            });
-        let action = Button::new("Restore")
-            .variant(ButtonVariant::Submit)
-            .disabled(panel.chosen.is_none())
-            .on_press(restore)
-            .build(k)
-            .key("history-restore");
-        (preview, action)
+    let Some(target) = panel.selected.map(|i| panel.entries[i].target) else {
+        return;
     };
-    let body = col()
+    let index = panel.note;
+    let note = &mut s.notes[index];
+    if target == Target::Step(note.tree.current) {
+        return;
+    }
+    // Offsets and steps read before an edit made since would change other text.
+    let stale = panel.revision != note.tree.revision;
+    let done = !stale
+        && match target {
+            Target::Step(step) => note.tree.go(&mut note.edit, step),
+            Target::Point(step) => {
+                let mut hunks = note.tree.hunks(note.tree.current, step);
+                hunks.retain(|h| note.edit.text.get(h.from..h.to) != Some(&h.insert));
+                // Later changes first, so earlier offsets stay as they are.
+                note.edit.undo_group(|edit| {
+                    for h in hunks.iter().rev() {
+                        editing::replace(edit, h.from..h.to, &h.insert);
+                    }
+                });
+                true
+            }
+            Target::Version(at) => match read(&panel.versions[at]) {
+                Ok(source) => {
+                    if let Some(c) = Change::between(&note.edit.text, &source) {
+                        editing::replace(&mut note.edit, c.at..c.at + c.removed.len(), &c.inserted);
+                    }
+                    true
+                }
+                Err(err) => {
+                    let message = format!("Couldn’t open this version. {err}");
+                    if let Some(panel) = &mut s.history.panel {
+                        panel.error = Some(message);
+                    }
+                    return;
+                }
+            },
+        };
+    if !done {
+        if let Some(panel) = &mut s.history.panel {
+            panel.error = Some("The note changed while History was open. Open it again.".into());
+        }
+        return;
+    }
+    s.history.panel = None;
+    s.edited(index, tx);
+    s.focus_active(tx);
+}
+
+const LIST: &str = "history-entries";
+
+/// Arrows, Home, End and Return in the list, as a listbox and a tree take them.
+pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(panel) = &s.history.panel else {
+        return false;
+    };
+    if panel.entries.is_empty() || !tx.focus_within(LIST) {
+        return false;
+    }
+    let last = panel.entries.len() - 1;
+    let at = panel.selected;
+    let level = |i: usize| panel.entries[i].level;
+    let next = match event.key {
+        Key::Down => Some(at.map_or(0, |i| (i + 1).min(last))),
+        Key::Up => Some(at.map_or(0, |i| i.saturating_sub(1))),
+        Key::Home => Some(0),
+        Key::End => Some(last),
+        // As in a tree, Left goes to the item holding this one, Right to the first it holds.
+        Key::Left if panel.all_steps => at.and_then(|i| (0..i).rev().find(|&j| level(j) < level(i))),
+        Key::Right if panel.all_steps => at
+            .filter(|&i| i < last && level(i + 1) > level(i))
+            .map(|i| i + 1),
+        Key::Enter => {
+            act(s, tx);
+            return true;
+        }
+        _ => return false,
+    };
+    if let Some(next) = next {
+        select(s, next);
+        tx.scroll_into_view_in(LIST, entry_key(s, next));
+    }
+    true
+}
+
+/// The element key of entry `i`.
+fn entry_key(s: &State, i: usize) -> String {
+    let Some(panel) = &s.history.panel else {
+        return String::new();
+    };
+    match panel.entries[i].target {
+        Target::Step(step) => {
+            format!("history-step-{}", step.map_or(-1, |i| i as isize))
+        }
+        Target::Point(step) => {
+            format!("history-point-{}", step.map_or(-1, |i| i as isize))
+        }
+        Target::Version(at) => format!("history-version-{at}"),
+    }
+}
+
+/// The changed text with its surrounding lines, removed text struck and added text underlined.
+fn changes(lines: &[Lines], theme: &Colors) -> El {
+    let mut summary = String::new();
+    let (mut spans, mut struck) = (Vec::new(), Vec::new());
+    let deleted = color(theme.status_danger);
+    let inserted = color(theme.accent);
+    for (i, change) in lines.iter().enumerate() {
+        if i > 0 {
+            summary.push_str("\n…\n");
+        }
+        summary.push_str(&change.before);
+        let start = summary.len();
+        summary.push_str(&change.removed);
+        let middle = summary.len();
+        summary.push_str(&change.added);
+        let end = summary.len();
+        summary.push_str(&change.after);
+        if middle > start {
+            spans.push(Span::new(start, middle).color(deleted));
+            struck.push((start, middle));
+        }
+        if end > middle {
+            let mut added = Span::new(middle, end).color(inserted);
+            added.underline = Some(inserted);
+            spans.push(added);
+        }
+    }
+    let mono = TextStyle::new(type_scale::UI, 400.0)
+        .family(Family::Named(type_scale::FONT_MONO))
+        .lh(type_scale::UI * 1.6);
+    let mut shown = text(summary).font(mono).wrap().spans(spans);
+    for (start, end) in struck {
+        shown = shown.strike(start, end, Some(deleted));
+    }
+    shown
+}
+
+fn note_of_list(message: &str) -> El {
+    text(message.to_owned()).font(UI).wrap()
+}
+
+pub fn overlay(s: &State, window: (f32, f32), k: &Kit, overlays: &mut Vec<El>) {
+    let Some(panel) = &s.history.panel else {
+        return;
+    };
+    let theme = &s.ui.scheme(true).colors;
+    let height = (window.1 * 0.5).clamp(160.0, 440.0);
+    let mode = |label: &'static str, all_steps: bool, key: &'static str| {
+        Button::new(label)
+            .variant(if panel.all_steps == all_steps {
+                ButtonVariant::Submit
+            } else {
+                ButtonVariant::default()
+            })
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                list(s, all_steps);
+                tx.focus(LIST, false);
+            })
+            .build(k)
+            .key(key)
+    };
+    let mut body = col()
         .padding(metrics::SPACE_4)
         .gap(metrics::SPACE_3)
         .child(
             row()
-                .gap(metrics::SPACE_2)
+                .gap(metrics::SPACE_1)
+                .child(mode("Points", false, "history-points"))
+                .child(mode("All steps", true, "history-steps")),
+        );
+    if panel.entries.is_empty() {
+        body = body.child(
+            note_of_list(if panel.all_steps {
+                "This note has no undo steps yet."
+            } else {
+                "Points to return to appear as you edit and save this note."
+            })
+            .key("history-empty"),
+        );
+    } else {
+        let current = s.notes[panel.note].tree.current;
+        let mut rows = col()
+            .key(LIST)
+            .focusable(true)
+            .w(240.0)
+            .h(height)
+            .gap(metrics::SPACE_1)
+            .clip_rounded(0.0)
+            .scroll(ScrollSpec::default());
+        for (i, entry) in panel.entries.iter().enumerate() {
+            let chosen = panel.selected == Some(i);
+            let weight = if entry.target == Target::Step(current) {
+                600.0
+            } else {
+                400.0
+            };
+            let ink = if chosen {
+                theme.selection_ink
+            } else {
+                theme.ink
+            };
+            let item = row()
+                .w_full()
+                .padding(metrics::SPACE_2)
+                .radius(metrics::RADIUS_CONTROL)
+                .hover(color(theme.hover))
+                .preserve_focus_on_press(true)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    select(s, i);
+                    tx.focus(LIST, false);
+                })
+                // Indented by its depth in the tree of steps.
+                .child(row().w((entry.level - 1).min(8) as f32 * metrics::SPACE_3))
                 .child(
-                    Button::new("Points")
-                        .disabled(panel.steps.is_none())
-                        .on_press(points)
-                        .build(k)
-                        .key("history-points"),
+                    text(entry.label.clone())
+                        .font(TextStyle { weight, ..UI })
+                        .color(color(ink))
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
+                );
+            let item = if chosen {
+                ui::selected(
+                    item,
+                    "history-selection",
+                    color(theme.selection),
+                    metrics::RADIUS_CONTROL,
                 )
-                .child(
-                    Button::new("All steps")
-                        .disabled(panel.steps.is_some())
-                        .on_press(steps)
-                        .build(k)
-                        .key("history-steps"),
-                ),
-        )
-        .child(
-            row().w_full().gap(metrics::SPACE_3).child(list).child(
+            } else {
+                item
+            };
+            rows = rows.child(item.key(entry_key(s, i)));
+        }
+        let preview = match panel.selected {
+            None => note_of_list("Choose a point to see what returning to it changes."),
+            Some(_) if panel.preview.is_empty() => note_of_list("The text is the same as now."),
+            Some(_) => changes(&panel.preview, theme),
+        };
+        body = body.child(
+            row().w_full().gap(metrics::SPACE_3).child(rows).child(
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .h(280.0)
-                    .clip_rounded(0.0)
+                    .h(height)
+                    .padding(metrics::SPACE_3)
+                    .radius(metrics::RADIUS_CONTROL)
+                    .fill(color(theme.surface))
+                    .clip_rounded(metrics::RADIUS_CONTROL)
                     .scroll(ScrollSpec::default())
                     .child(preview.key("history-preview")),
             ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(metrics::SPACE_2)
-                .justify_end()
-                .child(Button::new("Close").on_press(close).build(k))
-                .child(action),
         );
+    }
+    if let Some(error) = &panel.error {
+        body = body.child(note_of_list(error).color(color(theme.status_danger)).key("history-error"));
+    }
+    let usable = panel.selected.is_some_and(|i| {
+        panel.entries[i].target != Target::Step(s.notes[panel.note].tree.current)
+    });
+    let action = if panel.all_steps {
+        Button::new("Go to step")
+    } else {
+        Button::new("Restore")
+    };
+    body = body.child(
+        row()
+            .w_full()
+            .gap(metrics::SPACE_2)
+            .justify_end()
+            .child(
+                Button::new("Cancel")
+                    .on_press(close)
+                    .build(k)
+                    .key("history-cancel"),
+            )
+            .child(
+                action
+                    .variant(ButtonVariant::Submit)
+                    .disabled(!usable)
+                    .on_press(act)
+                    .build(k)
+                    .key(if panel.all_steps {
+                        "history-go-to-step"
+                    } else {
+                        "history-restore"
+                    }),
+            ),
+    );
     Dialog::new("note-history", "History")
         .open(true)
         .width(674.0)
