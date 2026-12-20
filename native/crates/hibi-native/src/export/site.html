@@ -1,0 +1,18 @@
+<script>
+(() => {
+  const pages = Array.from(document.querySelectorAll("main > article"));
+  const links = Array.from(document.querySelectorAll("nav > a"));
+  function openPage() {
+    const requested = /^#page=(\d+)$/.exec(location.hash);
+    const page = Math.min(Number(requested?.[1] || 0), pages.length - 1);
+    pages.forEach((article, i) => { article.hidden = i !== page; });
+    links.forEach((link, i) => {
+      if (i === page) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", openPage);
+  openPage();
+})();
+</script>

@@ -18,7 +18,8 @@
       "!!tests/fixtures/frozen",
       "!!tests/obsidian/fixtures/themes",
       "!!tests/obsidian/fixtures/snippets",
-      "!!native/crates/hibi-lezer-md/src/preview.js"
+      "!!native/crates/hibi-lezer-md/src/preview.js",
+      "!!native/crates/hibi-lezer-md/src/export.js"
     ]
   },
   "formatter": {

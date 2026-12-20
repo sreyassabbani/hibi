@@ -182,6 +182,8 @@ pub struct State {
     pub palette: Palette,
     pub find: crate::editor_find::EditorFind,
     pub search: Search,
+    pub export: crate::export::Export,
+    pub history: crate::history::History,
     pub backlinks: Backlinks,
     pub menus: Menus,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
@@ -218,6 +220,8 @@ impl State {
             palette: Palette::default(),
             find: crate::editor_find::EditorFind::default(),
             search: Search::default(),
+            export: Default::default(),
+            history: Default::default(),
             backlinks: Backlinks::default(),
             menus: Menus::default(),
             trash: hibi_workspace::ops::trash,
@@ -237,7 +241,7 @@ impl State {
 
     /// Whether a dialog or the palette owns the keyboard and pointer.
     pub fn modal(&self) -> bool {
-        self.confirm_quit || self.palette.is_open() || self.menus.is_open()
+        self.confirm_quit || self.palette.is_open() || self.menus.is_open() || self.history.open()
     }
 
     pub fn toggle_zen(&mut self, tx: &mut Tx) {

@@ -5,9 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics};
-use hibi_workspace::{
-    Changes, Entry, Recents, Watcher, scan, write_atomic, write_atomic_if_unchanged,
-};
+use hibi_workspace::{Changes, Entry, Recents, Watcher, scan, write_atomic_if_unchanged};
 use rune::{Color, El, FileDialogOptions, Tx, WakeKey, col, row, text};
 use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle, glyphs};
 
@@ -308,6 +306,9 @@ impl State {
             (false, Some(Conflict::Missing)) => None,
             _ => Some(note.original.as_str()),
         };
+        let archive = expected
+            .filter(|previous| *previous != text)
+            .map_or(Ok(()), |previous| self.history.before(path, previous));
         let result = write_atomic_if_unchanged(path, &text, expected);
         match result {
             Ok(true) => {
@@ -315,7 +316,15 @@ impl State {
                 note.conflict = None;
                 note.edited_at = None;
                 note.save_failed = false;
-                self.error = None;
+                self.error = archive
+                    .and_then(|()| self.history.after(path, &note.original, automatic))
+                    .err()
+                    .map(|err| {
+                        format!(
+                            "Saved {}, but couldn’t add this version to history. {err}",
+                            note.title
+                        )
+                    });
                 true
             }
             Ok(false) => self.sync_from_disk(i),
@@ -365,11 +374,28 @@ impl State {
             return;
         }
         let text = self.notes[i].edit.text.clone();
-        if let Err(err) = write_atomic(&path, &text) {
+        let write = (|| {
+            let previous = match std::fs::read_to_string(&path) {
+                Ok(previous) => Some(previous),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err),
+            };
+            if let Some(previous) = &previous
+                && previous != &text
+            {
+                self.history.before(&path, previous)?;
+            }
+            if !write_atomic_if_unchanged(&path, &text, previous.as_deref())? {
+                return Err(io::Error::other("The destination changed while saving."));
+            }
+            Ok(())
+        })();
+        if let Err(err) = write {
             self.error = Some(format!("Couldn’t save {}. {err}", path.display()));
             return;
         }
         let path = path.canonicalize().unwrap_or(path);
+        let history = self.history.after(&path, &text, false);
         let note = &mut self.notes[i];
         note.title = path
             .file_name()
@@ -378,7 +404,12 @@ impl State {
         note.original = text;
         note.conflict = None;
         note.edited_at = None;
-        self.error = None;
+        self.error = history.err().map(|err| {
+            format!(
+                "Saved {}, but couldn’t add this version to history. {err}",
+                note.title
+            )
+        });
         self.rescan();
         self.text_changed(i, tx.clock());
         self.focus_active(tx);

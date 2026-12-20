@@ -394,7 +394,7 @@ fn root(s: &State, path: &Path) -> Option<PathBuf> {
     Some(project.unwrap_or(folder).to_owned())
 }
 
-fn project(s: &State, index: usize) -> Project {
+pub(crate) fn project(s: &State, index: usize) -> Project {
     let Origin::File(path) = &s.notes[index].origin else {
         return Project::default();
     };
@@ -427,7 +427,7 @@ pub fn compiler(s: &State, index: Option<usize>, engine: Engine) -> Option<Tool>
     found
 }
 
-fn open_setup(s: &mut State, _: &mut Tx) {
+pub(crate) fn open_setup(s: &mut State, _: &mut Tx) {
     s.ui.open = true;
     s.ui.section = crate::settings::Section::Dependencies;
 }

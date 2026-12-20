@@ -350,3 +350,33 @@ fn typeset_documents_without_a_compiler_lead_to_settings() {
         assert_eq!(engine.chosen(&rt.state.ui.prefs), None);
     }
 }
+
+#[test]
+fn saved_history_survives_reopening_and_restore_is_undoable() {
+    let dir = fixture();
+    let open_with_history = || {
+        let mut rt = open(&dir, false);
+        rt.state.history.folder = Some(dir.support().join("history"));
+        rt.click("Alpha.md");
+        settle(&mut rt);
+        rt
+    };
+    let mut rt = open_with_history();
+    type_text(&mut rt, "Revised ");
+    command(&mut rt, 's');
+    let saved = dir.read("workspace/Alpha.md");
+    assert_ne!(saved, "# Alpha\n");
+    drop(rt);
+
+    let mut rt = open_with_history();
+    rt.update(crate::history::show);
+    settle(&mut rt);
+    rt.click("history-version-1");
+    settle(&mut rt);
+    rt.click("history-restore");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "# Alpha\n");
+    assert_eq!(dir.read("workspace/Alpha.md"), saved);
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, saved);
+}

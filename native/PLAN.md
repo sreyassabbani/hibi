@@ -73,8 +73,8 @@ shows the compiler paths and lets you choose them.
 In formatted Markdown, **Properties** reveals the note's YAML frontmatter for
 editing. **Add frontmatter** and `/frontmatter` insert a mapping as one undo
 step. The typed property fields from Electron are still pending. Shift-click
-an inline hashtag or choose **View → Tags** to find notes with that exact tag,
-including unsaved edits. HTML and
+an inline hashtag or choose **View → Tags** to browse the workspace's tags and
+find notes with an exact tag, including unsaved edits. HTML and
 footnotes show as source. What a Rune text input can't express,
 and so differs from Electron:
 list text hangs in its indent but quote text can't; a code block's padding is drawn outside its text
@@ -161,10 +161,13 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   cache counts entries, while each entry can own several raster pages. Track
   total pixel bytes as well as entry count before enabling previews in more
   document formats.
-- **Port status.** PDF and HTML export, document history, Vim, typed
-  frontmatter fields, and a browsable tag inventory are still open.
-  The frontmatter and tag features above cover direct editing and exact tag
-  search.
+- **Export and history.** **File → Export as PDF** exports the current
+  Markdown, text, Typst or LaTeX buffer. Workspace HTML packages Markdown and
+  text notes with internal links and local raster images into one file.
+  **File → History** opens saved snapshots from local app storage. Restoring a
+  snapshot is an undoable buffer edit. The Electron history versions can
+  include unsaved edits and branches from its undo tree. Vim and typed
+  frontmatter fields are still open.
 
 ## Decisions (2026-12-19)
 

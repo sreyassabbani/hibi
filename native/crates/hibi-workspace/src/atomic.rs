@@ -9,7 +9,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// are flushed to disk, and then renamed over it. The target keeps its permissions. A failure
 /// leaves the original untouched and removes the temporary file. The parent folder must exist.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    write(path, text, Expect::Any).map(|_| ())
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write(path, bytes, Expect::Any).map(|_| ())
 }
 
 /// Replaces a file only if its bytes still match the saved version, or creates a file that
@@ -19,7 +23,11 @@ pub fn write_atomic_if_unchanged(
     text: &str,
     expected: Option<&str>,
 ) -> io::Result<bool> {
-    write(path, text, expected.map_or(Expect::Missing, Expect::Text))
+    write(
+        path,
+        text.as_bytes(),
+        expected.map_or(Expect::Missing, Expect::Text),
+    )
 }
 
 enum Expect<'a> {
@@ -28,7 +36,7 @@ enum Expect<'a> {
     Text(&'a str),
 }
 
-fn write(path: &Path, text: &str, expected: Expect<'_>) -> io::Result<bool> {
+fn write(path: &Path, bytes: &[u8], expected: Expect<'_>) -> io::Result<bool> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     let parent = parent.unwrap_or(Path::new("."));
@@ -47,7 +55,7 @@ fn write(path: &Path, text: &str, expected: Expect<'_>) -> io::Result<bool> {
         .create_new(true)
         .open(&temporary)?;
     let result = (|| {
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         if let Some(mode) = mode {
             file.set_permissions(mode)?;
         }

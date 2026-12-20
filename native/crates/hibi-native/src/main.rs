@@ -5,9 +5,11 @@ mod commands;
 mod control_tab;
 mod editing;
 mod editor_find;
+mod export;
 mod files;
 mod formatting;
 mod frontmatter;
+mod history;
 mod icons;
 mod links;
 mod menus;
@@ -110,6 +112,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
+    } else if s.history.open() {
+        history::overlay(s, &kit, &mut overlays);
     } else {
         slash::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
@@ -137,6 +141,7 @@ fn main() -> ExitCode {
         state.use_prefs(prefs);
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
+            state.history.folder = Some(dir.join("history"));
         }
     }
     if path.is_none() && !capture {
@@ -194,7 +199,8 @@ fn app(state: State) -> App<State> {
             let synced = settings::poll(s, now, tx);
             let images = s.images.decoded() | s.typeset.receive();
             let workspace = s.poll(now, tx);
-            sidebar::poll(s, now, tx) || workspace || synced || images
+            let exported = export::poll(s, now, tx);
+            sidebar::poll(s, now, tx) || workspace || synced || images || exported
         }),
         scenes: &[
             ("samples", State::samples),

@@ -4,7 +4,7 @@
 //! their fonts, and downloads the packages a document imports.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -32,6 +32,42 @@ fn errors(stderr: &str, skipped_lines: usize) -> String {
     } else {
         out.join("\n")
     }
+}
+
+pub fn typst_pdf(program: &Path, source: &str, project: &Project) -> Result<Vec<u8>, String> {
+    let failed = |err: io::Error| format!("Typst couldn’t export. {err}");
+    let scratch = Scratch::new().map_err(failed)?;
+    let root = scratch.0.join("project");
+    fs::create_dir(&root).map_err(failed)?;
+    let name = Path::new(&project.entry)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("note.typ");
+    let input = stage(&root, project, name, source).map_err(failed)?;
+    let pdf = scratch.0.join("export.pdf");
+    let mut command = Command::new(program);
+    command
+        .args(["compile", "--root"])
+        .arg(&root)
+        .args(["--format", "pdf", "--diagnostic-format", "short"])
+        .arg(input)
+        .arg(&pdf)
+        .current_dir(&scratch.0);
+    let (status, stderr) = run("Typst", &mut command, &|| false)?;
+    if !status.success() {
+        return Err(errors(&stderr, 0));
+    }
+    let limit = 64 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(pdf)
+        .map_err(failed)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    if bytes.len() as u64 > limit {
+        return Err("The resulting PDF is larger than 64 MiB.".into());
+    }
+    Ok(bytes)
 }
 
 /// Typesets `source` with the compiler at `program`. A `block` from a Markdown fence shrinks its

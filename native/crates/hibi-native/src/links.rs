@@ -130,7 +130,7 @@ fn fold(path: &str) -> String {
     path.nfc().collect::<String>().to_lowercase()
 }
 
-fn local_path(from: &str, href: &str) -> Option<String> {
+pub fn local_path(from: &str, href: &str) -> Option<String> {
     let path = href.split(['?', '#']).next()?;
     if path.starts_with("//") || path.split('/').next()?.contains(':') {
         return None;

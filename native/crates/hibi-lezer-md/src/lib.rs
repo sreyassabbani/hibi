@@ -5,6 +5,30 @@ use std::sync::OnceLock;
 
 use rquickjs::{Context, Function, Result, Runtime};
 
+pub struct MarkdownHtml(Context);
+
+impl MarkdownHtml {
+    pub fn new() -> Result<Self> {
+        let runtime = Runtime::new()?;
+        runtime.set_memory_limit(128 * 1024 * 1024);
+        let context = Context::full(&runtime)?;
+        context.with(|ctx| ctx.eval::<(), _>(include_str!("export.js")))?;
+        Ok(Self(context))
+    }
+
+    /// The trusted renderer calls back for every link or image. Note text is always data.
+    pub fn render(
+        &self,
+        source: &str,
+        resolve: impl Fn(String, String) -> String + 'static,
+    ) -> Result<String> {
+        self.0.with(|ctx| {
+            let render: Function = ctx.globals().get("exportMarkdown")?;
+            render.call((source, rquickjs::function::Func::from(resolve)))
+        })
+    }
+}
+
 /// One Lezer node, including markup nodes, in document preorder.
 /// Offsets are half-open UTF-8 byte positions in the original source.
 #[derive(Clone, Debug, PartialEq, Eq)]
