@@ -507,3 +507,99 @@ fn editing_cost_breakdown() {
         s.notes[0].nodes.clear();
     });
 }
+
+#[test]
+fn blocks_move_by_grip_menu_and_drag_then_undo() {
+    let source = "# First\n\nSecond 🌿\n\nThird";
+    let mut state = State::load(None).unwrap();
+    state.add(
+        "Blocks.md".into(),
+        crate::session::Origin::Sample,
+        source.into(),
+    );
+    let mut rt = runtime(state);
+    let locate = |rt: &Runtime<State>, line: &str| {
+        let at = rt.state.notes[0].edit.text.find(line).unwrap();
+        rt.text_line(EDITOR, at).unwrap().rect
+    };
+    let grip = |rt: &mut Runtime<State>| {
+        let [x, y, _, h] = locate(rt, "Second");
+        rt.pointer_move(x + 12.0, y + h / 2.0);
+        for _ in 0..5 {
+            rt.frame(DT);
+            if let Some(grip) = rt.find("block-grip") {
+                return grip;
+            }
+        }
+        panic!("a grip should appear beside the hovered block");
+    };
+    grip(&mut rt);
+    rt.click("block-grip");
+    settle(&mut rt);
+    rt.click("menu-block-up");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "Second 🌿\n\n# First\n\nThird");
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, source);
+
+    let grip = grip(&mut rt);
+    let [drop_x, drop_y, _, drop_h] = locate(&rt, "Third");
+    rt.pointer_move(grip.0, grip.1);
+    rt.frame(DT);
+    rt.pointer_down(grip.0, grip.1);
+    rt.frame(DT);
+    rt.pointer_move(drop_x + 12.0, drop_y + drop_h * 0.75);
+    for _ in 0..5 {
+        rt.frame(DT);
+        if rt.find("block-drop").is_some() {
+            break;
+        }
+    }
+    assert!(
+        rt.find("block-drop").is_some(),
+        "the insertion line appears"
+    );
+    rt.pointer_up(drop_x + 12.0, drop_y + drop_h * 0.75);
+    for _ in 0..5 {
+        rt.frame(DT);
+        if rt.state.notes[0].edit.text != source {
+            break;
+        }
+    }
+    assert_eq!(rt.state.notes[0].edit.text, "# First\n\nThird\n\nSecond 🌿");
+    assert!(rt.find("block-drop").is_none());
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, source);
+
+    rt.click("source-toggle");
+    settle(&mut rt);
+    let [x, y, _, h] = locate(&rt, "Second");
+    rt.pointer_move(x + 12.0, y + h / 2.0);
+    rt.frame(DT);
+    assert!(rt.find("block-grip").is_none());
+}
+
+#[test]
+fn blocks_move_from_the_command_palette_in_the_formatted_pane() {
+    let source = "First\n\nSecond";
+    let mut state = State::load(None).unwrap();
+    state.add(
+        "Blocks.md".into(),
+        crate::session::Origin::Sample,
+        source.into(),
+    );
+    state.set_views(View::Beside);
+    let mut rt = runtime(state);
+    let [x, y, _, h] = rt.text_line(EDITOR, 0).unwrap().rect;
+    rt.pointer_down(x + 5.0, y + h / 2.0);
+    rt.pointer_up(x + 5.0, y + h / 2.0);
+    rt.frame(DT);
+    command(&mut rt, 'k');
+    settle(&mut rt);
+    rt.ime(Ime::Commit("Move block down".into()));
+    settle(&mut rt);
+    rt.key(KeyEvent::from(Key::Enter));
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "Second\n\nFirst");
+    assert_eq!(rt.state.editor(), EDITOR);
+}

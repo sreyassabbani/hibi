@@ -21,6 +21,7 @@ pub enum Target {
     /// The empty space below the workspace tree.
     Root,
     Tab(Tab),
+    Block(crate::block_drag::Block),
     /// A session note, by index.
     Note(usize),
     /// A folder in the list of known workspaces.
@@ -259,6 +260,23 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
                 item("reveal", "Show in Finder", |s, tx| s.reveal_entry("", tx)).separated(),
             ],
         ),
+        Target::Block(block) => {
+            use crate::blocks::Direction;
+            let block = *block;
+            let action = |key, label, direction| {
+                item(key, label, move |s, tx| {
+                    crate::block_drag::step_block(s, block, direction, tx)
+                })
+                .disabled(!crate::block_drag::can_step(s, block, direction))
+            };
+            (
+                "Block actions".into(),
+                vec![
+                    action("block-up", "Move block up", Direction::Up),
+                    action("block-down", "Move block down", Direction::Down),
+                ],
+            )
+        }
         Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
         Target::Note(index) => ("Note actions".into(), note_items(s, *index)),
         Target::Workspace(path) => {

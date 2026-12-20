@@ -40,6 +40,7 @@ pub struct Note {
     pub original: String,
     pub edit: TextEdit,
     pub nodes: Vec<Node>,
+    block_tree: OnceCell<crate::blocks::BlockTree>,
     /// Read from `nodes` when the outline first needs them.
     pub headings: OnceCell<Vec<crate::note_index::Heading>>,
     pub conflict: Option<Conflict>,
@@ -58,6 +59,7 @@ impl Note {
             original: source,
             edit,
             nodes: Vec::new(),
+            block_tree: OnceCell::new(),
             headings: OnceCell::new(),
             conflict: None,
             edited_at: None,
@@ -69,6 +71,7 @@ impl Note {
 
     pub fn reparse(&mut self, parser: &Parser) {
         self.headings.take();
+        self.block_tree.take();
         if !self.is_formatted() {
             self.nodes.clear();
             return;
@@ -77,6 +80,12 @@ impl Note {
             eprintln!("Hibi preview: {err}");
             Vec::new()
         });
+    }
+
+    pub fn blocks(&self) -> crate::blocks::Blocks<'_> {
+        self.block_tree
+            .get_or_init(|| crate::blocks::BlockTree::new(&self.edit.text, &self.nodes))
+            .blocks(&self.edit.text, &self.nodes)
     }
 
     /// Whether this is a Typst document, which is typeset as pages rather than styled in place.
@@ -158,6 +167,7 @@ pub struct State {
     /// What the sidebar shows.
     pub view: View,
     pub panes: crate::panes::Panes,
+    pub block_drag: crate::block_drag::Ui,
     /// Only the note shows: no sidebar, tabs or status bar.
     pub zen: bool,
     pub ui: Ui,
@@ -194,6 +204,7 @@ impl State {
             sidebar: true,
             view: View::default(),
             panes: Default::default(),
+            block_drag: Default::default(),
             zen: false,
             ui: Ui::new(Prefs::default()),
             error: None,

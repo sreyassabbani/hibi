@@ -48,7 +48,10 @@ horizontal rules, and fenced code with token colors from the theme. Block
 margins follow Electron's collapsed margins: blank lines between blocks fold
 into gaps. A plain click flips a task checkbox as one undo step; ⌘-click opens a
 link or a wikilink, and so does Shift+Enter with the caret in one. Enter continues
-a list or quote, and Tab nests items. GFM tables use accessible row and cell widgets. Clicking
+a list or quote, and Tab nests items. Hover over a block in a formatted pane
+to show its drag handle. Drag to reorder it, or choose **Move block up** or
+**Move block down** from the handle or command palette. A move keeps list
+numbering in order and takes one undo step. GFM tables use accessible row and cell widgets. Clicking
 a cell reveals its table's Markdown with the caret at the cell. Local inline
 Markdown image links render as image widgets below their source line. VoiceOver
 reads both as Markdown source, because Rune presents a text field as text only.
@@ -245,7 +248,7 @@ What's dropped, per your call: Electron, the Playwright test suite, Obsidian plu
 |---|---|
 | **P0 (the spike + first usable build)** | Open a workspace folder; file tree; tabs; markdown live preview (headings, emphasis, lists and tasks, links, `[[wikilinks]]`, inline code, fenced code with highlighting, blockquotes, hr); edit, save and autosave; undo/redo; quick open (fuzzy); appearance (light/dark, catppuccin palettes) |
 | **P1** | Workspace search, backlinks, outline, find/replace, tables, images, math (KaTeX → native math rendering), front matter, tags, word count, block drag, the hotkeys config, recent workspaces |
-| **P2** | Typst (the `typst` crate natively, no Node bridge, a clear win), PDF/HTML export, the other markup flavors (org, rst, asciidoc…), vim mode, the slash menu, a plugin system rethought (WASM or Rust), Windows/Linux |
+| **P2** | Typst (the installed `typst` command), PDF/HTML export, the other markup flavors (org, rst, asciidoc…), vim mode, the slash menu, a plugin system rethought (WASM or Rust), Windows/Linux |
 
 ## Architecture
 

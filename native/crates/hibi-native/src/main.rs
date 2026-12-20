@@ -1,3 +1,5 @@
+mod block_drag;
+mod blocks;
 mod commands;
 #[cfg(target_os = "macos")]
 mod control_tab;

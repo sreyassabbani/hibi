@@ -194,6 +194,15 @@ impl State {
         pane.part == Part::Source || self.view_of(pane.side, index) == View::Source
     }
 
+    pub fn formatted_pane(&self, pane: Pane, index: usize) -> bool {
+        !self.ui.open
+            && pane.part == Part::Main
+            && (pane.side == Side::Left || self.panes.split.is_some())
+            && self.active_note_of(pane.side) == Some(index)
+            && self.notes[index].is_formatted()
+            && self.view_of(pane.side, index) != View::Source
+    }
+
     /// Sets the view of every page, as the Default view setting does.
     pub fn set_views(&mut self, view: View) {
         self.panes.views = [view; 2];
@@ -212,7 +221,7 @@ impl State {
     }
 
     /// Makes `pane` the one commands act on.
-    fn activate(&mut self, pane: Pane, tx: &mut Tx) {
+    pub fn activate(&mut self, pane: Pane, tx: &mut Tx) {
         let side = pane.side as usize;
         if self.pane() == pane {
             self.panes.leads[side] = pane.part;
@@ -534,7 +543,10 @@ fn note(
     let source = main.other();
     let formatted = |images: &mut preview::ImageView<'_>| {
         let content = if typst {
-            preview::typeset::pages(s, index, theme)
+            col()
+                .w_full()
+                .px(s.ui.prefs.editor.padding as f32)
+                .child(preview::typeset::pages(s, index, theme))
         } else {
             editor(s, main, index, Some(images), theme, kit)
         };
@@ -649,11 +661,12 @@ fn editor(
             preview::press(pane.editor(), index, button, point, tx);
         });
     let field = preview.decorate(field, theme);
-    if in_use {
+    let field = if in_use {
         field.text_highlights(editor_find::highlights(s, index, kit))
     } else {
         field
-    }
+    };
+    crate::block_drag::gutter(s, pane, index, field, theme, kit)
 }
 
 /// The scrolling column a note's content sits in. `linked` ones scroll with their neighbor.
@@ -691,9 +704,13 @@ fn scroller(
             col()
                 .w_full()
                 .max_w(800.0)
-                .px(s.ui.prefs.editor.padding as f32)
                 .py(metrics::SPACE_6)
-                .children(notice)
+                .children(notice.map(|notice| {
+                    col()
+                        .w_full()
+                        .px(s.ui.prefs.editor.padding as f32)
+                        .child(notice)
+                }))
                 .child(content),
         )
 }
