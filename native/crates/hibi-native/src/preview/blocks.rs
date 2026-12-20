@@ -1,6 +1,6 @@
 //! Block structure: lists, tasks, quotes and callouts, rules, and the margins between blocks.
 
-use rune::{Color, LineFill, Span};
+use rune::{Color, LineFill, LineLayout, Span, TextStyle};
 
 use super::{Action, Ctx, EM, Gap, Hit, LEADING, LINE, heading_level, heading_size};
 use crate::color;
@@ -8,11 +8,74 @@ use crate::color;
 /// The empty space a blockquote's 20px padding and 1px bar take before its text.
 const QUOTE_INDENT: &str = "\u{2003}\u{2004}";
 const ALERT_INDENT: &str = "\u{2003}";
-/// The height of one editor line.
 /// Lines that hold a code block's padding are `--space-4` outside its text.
 pub const CODE_PADDING: f32 = 16.0;
 
 impl Ctx<'_> {
+    /// The number of the source line that holds byte `at`.
+    pub fn line_number(&mut self, at: usize) -> usize {
+        if self.starts.is_empty() {
+            let after = self.src.match_indices('\n').map(|(i, _)| i + 1);
+            self.starts = std::iter::once(0).chain(after).collect();
+        }
+        self.starts.partition_point(|start| *start <= at) - 1
+    }
+
+    /// Hangs a list item: its text starts and wraps 1.5em in for each level, with the marker in
+    /// the space before it. The text stays in place when the caret reveals the Markdown marker,
+    /// so the source's own indentation never shows (`.hibi-lp-list-mark`).
+    fn hang(&mut self, i: usize, item: usize, shown: f32) {
+        if self.ancestor(item, |k| k == "Blockquote").is_some() {
+            return;
+        }
+        let mut depth = 1.0;
+        let mut at = item;
+        while let Some(outer) = self.ancestor(at, |k| k == "ListItem") {
+            depth += 1.0;
+            at = outer;
+        }
+        let text_x = depth * 1.5 * EM;
+        let mark = self.range(i);
+        let line = self.line_start(mark.start);
+        // An item that starts on its parent's line has no line of its own to lay out.
+        if self.src[line..mark.start].trim().is_empty() {
+            self.conceal(line..mark.start);
+            let number = self.line_number(line);
+            let layout = LineLayout {
+                first_line_x: (text_x - shown).max(0.0),
+                wrap_x: text_x,
+                nowrap: false,
+            };
+            self.out.indents.push((number, layout));
+        }
+        // Later lines of the item's own paragraphs line up with its text.
+        let paragraphs: Vec<_> = self.kids[item]
+            .iter()
+            .filter(|&&k| matches!(self.kind(k), "Paragraph" | "Task"))
+            .map(|&k| self.range(k))
+            .collect();
+        for range in paragraphs {
+            let mut at = self.line_start(range.start);
+            while at < range.end {
+                if at > line {
+                    let indent = self.src[at..]
+                        .bytes()
+                        .take_while(|b| matches!(b, b' ' | b'\t'))
+                        .count();
+                    self.conceal(at..at + indent);
+                    let number = self.line_number(at);
+                    let layout = LineLayout {
+                        first_line_x: text_x,
+                        wrap_x: text_x,
+                        nowrap: false,
+                    };
+                    self.out.indents.push((number, layout));
+                }
+                at = self.line_end(at) + 1;
+            }
+        }
+    }
+
     pub fn list_mark(&mut self, i: usize) {
         let Some(item) = self.parent[i].filter(|&p| self.kind(p) == "ListItem") else {
             return;
@@ -26,6 +89,12 @@ impl Ctx<'_> {
         let task = self.kids[item]
             .get(1)
             .is_some_and(|&k| self.kind(k) == "Task");
+        // What stands in the space before the item's text.
+        let mut shown = if revealed {
+            width(self.text(i), size * 0.8) + width(" ", EM)
+        } else {
+            0.0
+        };
         if revealed {
             self.marker(range, size);
         } else if task {
@@ -51,6 +120,7 @@ impl Ctx<'_> {
                 .position(|&k| k == item)
                 .unwrap_or(0);
             let number = format!("{}.", first + index);
+            shown = width(&format!("{number} "), EM);
             if self.text(i) != number {
                 self.replace(range, number);
             }
@@ -62,8 +132,11 @@ impl Ctx<'_> {
                 depth += 1;
                 at = outer;
             }
-            self.replace(range, ["•", "◦", "▪"][depth.min(3) - 1]);
+            let bullet = ["•", "◦", "▪"][depth.min(3) - 1];
+            shown = width(&format!("{bullet} "), EM);
+            self.replace(range, bullet);
         }
+        self.hang(i, item, shown);
     }
 
     /// The checkbox that stands for `[ ]` and `[x]`, and the click that flips it.
@@ -176,6 +249,12 @@ impl Ctx<'_> {
             }
         }
     }
+}
+
+/// How wide `text` is in the editor's font at `size` points.
+fn width(text: &str, size: f32) -> f32 {
+    let style = TextStyle::new(size, 400.0).family(crate::SANS);
+    rune::text::measure(text, &[], style, None).0
 }
 
 fn is_block(kind: &str) -> bool {

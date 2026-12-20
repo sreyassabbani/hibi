@@ -344,6 +344,57 @@ fn the_sidebar_reaches_the_bottom_and_the_bar_sits_under_the_page() {
 }
 
 #[test]
+fn list_text_stays_put_when_the_caret_enters_its_line() {
+    let mut rt = samples();
+    let source = "- one\n  - nested item\n\n1. first\n1. second\n\nEnd\n";
+    rt.update(move |s: &mut State, tx| {
+        s.notes[0].edit = rune::TextEdit::new(source);
+        let State { notes, parser, .. } = s;
+        notes[0].reparse(parser);
+        notes[0].edit.set_caret(source.len());
+        tx.focus(EDITOR, false);
+    });
+    settle(&mut rt);
+    let x = |rt: &Runtime<State>, word: &str| {
+        let at = source.find(word).unwrap();
+        let line = rt.text_line(EDITOR, at).unwrap();
+        // Scan for where the word starts on its line.
+        let y = line.rect[1] + line.rect[3] / 2.0;
+        let mut x = line.rect[0];
+        while rt.text_offset_at(EDITOR, x, y).is_none_or(|o| o <= at) && x < 700.0 {
+            x += 0.25;
+        }
+        x
+    };
+    let words = ["nested", "second"];
+    let before = words.map(|w| x(&rt, w));
+    for (word, before) in words.into_iter().zip(before) {
+        let at = source.find(word).unwrap();
+        rt.update(move |s: &mut State, _| s.notes[0].edit.set_caret(at + 2));
+        settle(&mut rt);
+        let now = x(&rt, word);
+        assert!(
+            (now - before).abs() <= 1.0,
+            "{word} moved from {before} to {now}"
+        );
+    }
+}
+
+#[test]
+fn zen_mode_leaves_only_the_note_and_comes_back() {
+    let mut rt = samples();
+    rt.update(State::toggle_zen);
+    settle(&mut rt);
+    for hidden in ["toolbar", "sidebar-slot", "statusbar"] {
+        assert!(rt.find(hidden).is_none(), "{hidden}");
+    }
+    assert!(rt.find(EDITOR).is_some());
+    rt.click("exit-zen");
+    settle(&mut rt);
+    assert!(rt.find("toolbar").is_some() && rt.find("sidebar-slot").is_some());
+}
+
+#[test]
 #[ignore = "manual timing sample, run in release mode with --nocapture"]
 fn typing_cpu_sample() {
     let path = std::env::var_os("HIBI_NOTE");

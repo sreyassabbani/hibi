@@ -43,6 +43,34 @@ impl Default for Autosave {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Indent {
+    #[default]
+    Tab,
+    Two,
+    Four,
+}
+
+impl Indent {
+    pub const ALL: [Self; 3] = [Self::Tab, Self::Two, Self::Four];
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Tab => "\t",
+            Self::Two => "  ",
+            Self::Four => "    ",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tab => "Tabs",
+            Self::Two => "2 spaces",
+            Self::Four => "4 spaces",
+        }
+    }
+}
+
 /// How notes look and behave while editing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Editor {
@@ -51,6 +79,12 @@ pub struct Editor {
     pub markers: bool,
     /// Start in the source view instead of the formatted one.
     pub source: bool,
+    /// The cursor fades instead of blinking.
+    pub smooth_cursor: bool,
+    /// Tab indents. Off, it moves the keyboard to the next control.
+    pub tab_indents: bool,
+    /// What Tab inserts in a note with no indented lines yet.
+    pub indent: Indent,
     /// Points of space beside the text, a multiple of 4 up to [`Self::MAX_PADDING`].
     pub padding: u64,
 }
@@ -66,6 +100,9 @@ impl Default for Editor {
             spell_check: true,
             markers: true,
             source: false,
+            smooth_cursor: false,
+            tab_indents: true,
+            indent: Indent::default(),
             padding: Self::DEFAULT_PADDING,
         }
     }
@@ -205,6 +242,15 @@ impl Prefs {
             spell_check: flag(EDITOR, "spellCheck", defaults.spell_check),
             markers: flag(EDITOR, "markdownMarkers", defaults.markers),
             source: flag(EDITOR, "sourceView", defaults.source),
+            smooth_cursor: flag(EDITOR, "smoothCursor", defaults.smooth_cursor),
+            tab_indents: flag(EDITOR, "tabIndents", defaults.tab_indents),
+            indent: prefs
+                .root
+                .get(EDITOR)
+                .and_then(|t| t.get("indent"))
+                .and_then(Value::as_str)
+                .and_then(|text| Indent::ALL.into_iter().find(|i| i.text() == text))
+                .unwrap_or_default(),
             padding: prefs
                 .root
                 .get(EDITOR)
@@ -280,6 +326,9 @@ impl Prefs {
         table.insert("spellCheck".into(), self.editor.spell_check.into());
         table.insert("markdownMarkers".into(), self.editor.markers.into());
         table.insert("sourceView".into(), self.editor.source.into());
+        table.insert("smoothCursor".into(), self.editor.smooth_cursor.into());
+        table.insert("tabIndents".into(), self.editor.tab_indents.into());
+        table.insert("indent".into(), self.editor.indent.text().into());
         table.insert("padding".into(), self.editor.padding.into());
         let table = object(&mut root, WINDOW);
         table.insert("statusBar".into(), self.status_bar.into());

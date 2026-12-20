@@ -7,7 +7,7 @@ use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
-use crate::prefs::{Autosave, Editor};
+use crate::prefs::{Autosave, Editor, Indent};
 use crate::session::State;
 
 fn delay_label(seconds: u64) -> String {
@@ -35,6 +35,22 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
             }
         })
         .build(k, overlays);
+    let indent = Select::options(
+        "indent-unit",
+        Indent::ALL.map(|i| SelectOption::new(i.label(), i.label())),
+    )
+    .label("Indent with")
+    .current(Some(prefs.editor.indent.label()))
+    .appearance(SelectAppearance::Field)
+    .width(160.0)
+    .disabled(!prefs.editor.tab_indents)
+    .open_state(&s.ui.indent_select, |s: &mut State| &mut s.ui.indent_select)
+    .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+        if let Some(indent) = Indent::ALL.into_iter().find(|i| i.label() == id) {
+            change(s, |prefs| prefs.editor.indent = indent);
+        }
+    })
+    .build(k, overlays);
     let view = Select::options(
         "default-view",
         [
@@ -84,6 +100,22 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     "Show Markdown markers",
                     "Show formatting hints on the active line while editing formatted text.",
                     |p| &mut p.editor.markers,
+                ),
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "tab-indent",
+                    "Tab key indents",
+                    "Turn off to move focus with Tab.",
+                    |p| &mut p.editor.tab_indents,
+                ),
+                setting(
+                    theme,
+                    "setting-indent-unit",
+                    "Indent with",
+                    "Used when a file has no indented lines yet.".into(),
+                    indent,
                 ),
             ],
         ))

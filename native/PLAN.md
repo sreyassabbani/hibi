@@ -39,7 +39,8 @@ code, links, wikilinks, bullet, numbered and task lists, quotes and callouts,
 horizontal rules, and fenced code with token colors from the theme. Block
 margins follow Electron's collapsed margins: blank lines between blocks fold
 into gaps. A plain click flips a task checkbox as one undo step; ⌘-click opens a
-link or a wikilink. GFM tables use accessible row and cell widgets. Clicking
+link or a wikilink, and so does Shift+Enter with the caret in one. Enter continues
+a list or quote, and Tab nests items. GFM tables use accessible row and cell widgets. Clicking
 a cell reveals its table's Markdown with the caret at the cell. Local inline
 Markdown image links render as image widgets below their source line. VoiceOver
 reads both as Markdown source, because Rune presents a text field as text only.
@@ -52,8 +53,7 @@ never downloads packages. `.tex` documents, which need Tectonic, aren't supporte
 HTML,
 footnotes and frontmatter show as source. What a Rune text input can't express,
 and so differs from Electron:
-bullets are inline and nesting follows the source's spaces, though Rune's
-`line_layouts` could hang list and quote text in an indent; a code block's padding is drawn outside its text
+list text hangs in its indent but quote text can't; a code block's padding is drawn outside its text
 (the box hangs 16px past the column); heading line boxes use 1.75, not 1.3
 (gaps are trimmed so the text sits where Electron puts it); a quote draws one
 bar however deep it nests; code blocks don't scroll sideways.

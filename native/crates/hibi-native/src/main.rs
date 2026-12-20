@@ -1,4 +1,5 @@
 mod commands;
+mod editing;
 mod editor_find;
 mod files;
 mod icons;
@@ -22,11 +23,12 @@ mod workspace;
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use hibi_theme::{Colors, DEFAULT_DARK, DEFAULT_LIGHT, Mode, Rgba8, metrics, type_scale};
 use rune::{
-    App, AppSpec, CloseResponse, Color, Cx, El, Family, FontSmoothing, QuitResponse, ScrollSpec,
-    TextStyle, Tx, col, text_input,
+    App, AppSpec, CaretStyle, CloseResponse, Color, Cx, El, Family, FontSmoothing, QuitResponse,
+    ScrollSpec, TextStyle, Tx, col, text_input,
 };
 
 use preview::Preview;
@@ -64,6 +66,11 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .color(color(theme.ink))
         .caret_color(color(theme.caret))
         .selection_color(color(theme.selection))
+        .caret_style(if s.ui.prefs.editor.smooth_cursor {
+            CaretStyle::new().pulse(Duration::from_millis(1200))
+        } else {
+            CaretStyle::new()
+        })
         .return_inserts_newline(true)
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
@@ -148,7 +155,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Handle document shortcuts before the text field interprets modified arrows.
         .on_key_preview(commands::on_key)
         .fill(color(theme.background))
-        .child(shell::header(s, cx, theme, &kit));
+        .child(if s.zen && !s.ui.open {
+            shell::zen_bar(theme, &kit)
+        } else {
+            shell::header(s, cx, theme, &kit)
+        });
     let base = if s.ui.open {
         base.child(body)
     } else {
@@ -158,7 +169,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(sidebar::sidebar(s, theme, &kit))
+                .children((!s.zen).then(|| sidebar::sidebar(s, theme, &kit)))
                 // The bar belongs to the page, so the sidebar runs the window's full height.
                 .child(
                     col()

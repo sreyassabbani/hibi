@@ -129,6 +129,22 @@ pub fn header(s: &State, cx: &mut Cx<State>, theme: &Colors, k: &Kit) -> El {
         )
 }
 
+/// What is left of the title bar in zen mode: somewhere to drag the window and a way out.
+pub fn zen_bar(theme: &Colors, k: &Kit) -> El {
+    row()
+        .key("zen-bar")
+        .w_full()
+        .h(TITLEBAR_HEIGHT)
+        .px(metrics::TITLEBAR_EDGE_INSET)
+        .center_y()
+        .justify_end()
+        .window_drag()
+        .fill(color(theme.background))
+        .child(
+            tool("exit-zen", "Exit zen mode", &glyphs::CLOSE, false, k).on_press(State::toggle_zen),
+        )
+}
+
 fn views(s: &State, k: &Kit) -> El {
     let normal = commands::with_shortcut(s, "Normal view", "normal");
     let source = commands::with_shortcut(s, "Source view", "markdown");
@@ -314,7 +330,7 @@ pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
 /// The bar under the page: the word-count addon's item, or why something just failed. A failure
 /// shows even when the bar is turned off. Unsaved changes are the dot on the note's tab.
 pub fn footer(s: &State, theme: &Colors) -> Option<El> {
-    let counted = s.active_note().filter(|_| s.ui.prefs.status_bar);
+    let counted = s.active_note().filter(|_| s.ui.prefs.status_bar && !s.zen);
     if counted.is_none() && s.error.is_none() {
         return None;
     }

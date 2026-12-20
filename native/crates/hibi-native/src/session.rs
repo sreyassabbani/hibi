@@ -128,6 +128,8 @@ pub struct State {
     /// What the sidebar shows.
     pub view: View,
     pub source: bool,
+    /// Only the note shows: no sidebar, tabs or status bar.
+    pub zen: bool,
     pub ui: Ui,
     pub error: Option<String>,
     pub confirm_quit: bool,
@@ -161,6 +163,7 @@ impl State {
             sidebar: true,
             view: View::default(),
             source: false,
+            zen: false,
             ui: Ui::new(Prefs::default()),
             error: None,
             confirm_quit: false,
@@ -193,6 +196,11 @@ impl State {
         self.confirm_quit || self.palette.is_open() || self.menus.is_open()
     }
 
+    pub fn toggle_zen(&mut self, tx: &mut Tx) {
+        self.zen = !self.zen;
+        self.focus_active(tx);
+    }
+
     /// Shows the active note's Markdown source, or its formatted view.
     pub fn show_source(&mut self, source: bool, tx: &mut Tx) {
         if self.active_note().is_some() {
@@ -221,7 +229,7 @@ impl State {
         self.active = Some(Tab::Note(0));
     }
 
-    fn add(&mut self, title: String, origin: Origin, source: String) {
+    pub fn add(&mut self, title: String, origin: Origin, source: String) {
         let id = self.notes.len();
         self.notes
             .push(Note::new(title, origin, source, &self.parser));

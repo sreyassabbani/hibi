@@ -20,7 +20,9 @@ use std::ops::Range;
 
 use hibi_lezer_md::Span as Node;
 use hibi_theme::Colors;
-use rune::{Color, El, LineFill, PointerButton, PointerEvent, Span, SpanStyle, Tx, col, el};
+use rune::{
+    Color, El, LineFill, LineLayout, PointerButton, PointerEvent, Span, SpanStyle, Tx, col, el,
+};
 
 use crate::color;
 use crate::session::State;
@@ -76,6 +78,8 @@ pub struct Preview {
     pub strikes: Vec<(usize, usize, Option<Color>)>,
     pub fills: Vec<LineFill>,
     pub gaps: Vec<Gap>,
+    /// Where each source line of a list starts, and where it wraps to, by line number.
+    pub indents: Vec<(usize, LineLayout)>,
     pub hits: Vec<Hit>,
     widgets: Vec<Widget>,
 }
@@ -110,6 +114,8 @@ pub(crate) struct Ctx<'a> {
     pub sel: Range<usize>,
     pub theme: &'a Colors,
     pub out: Preview,
+    /// Where each line starts, filled when a list first needs line numbers.
+    starts: Vec<usize>,
 }
 
 impl<'a> Ctx<'a> {
@@ -138,6 +144,7 @@ impl<'a> Ctx<'a> {
             sel,
             theme,
             out: Preview::default(),
+            starts: Vec::new(),
         }
     }
 
@@ -294,6 +301,13 @@ impl Preview {
 
     /// Puts the preview on the editor.
     pub fn decorate(self, mut editor: El, theme: &Colors) -> El {
+        let mut layouts = Vec::new();
+        for (line, layout) in self.indents {
+            if layouts.len() <= line {
+                layouts.resize(line + 1, LineLayout::default());
+            }
+            layouts[line] = layout;
+        }
         // Widgets go on first. Each one makes Rune map every span and concealed range already on
         // the field again, so hundreds of block gaps added last take 100 ms in a long note.
         for widget in self.widgets {
@@ -309,6 +323,7 @@ impl Preview {
             .span_styles(self.spacing)
             .strikes(self.strikes)
             .line_fills(self.fills)
+            .line_layouts(layouts)
     }
 }
 

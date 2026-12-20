@@ -2,7 +2,7 @@
 
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme_groups, metrics, type_scale};
 use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, glyphs};
+use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch, glyphs};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::session::State;
@@ -115,6 +115,13 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
         scheme_row(Appearance::Light, overlays),
         scheme_row(Appearance::Dark, overlays),
     ];
+    let zen_description = "Hide navigation, tabs and the status bar while writing.";
+    let zen = Switch::new(s.zen)
+        .label("Zen mode")
+        .hide_label()
+        .on_toggle(|s: &mut State| s.zen = !s.zen)
+        .build(k)
+        .key("zen-mode");
     col()
         .key("appearance")
         .w_full()
@@ -143,6 +150,22 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
                     "Focus outlines",
                     "Show a border around focused buttons, links, and navigation.",
                     |p| &mut p.focus_outlines,
+                ),
+                toggle_row(
+                    s,
+                    theme,
+                    k,
+                    "smooth-cursor",
+                    "Smooth cursor",
+                    "Fade the cursor instead of blinking it.",
+                    |p| &mut p.editor.smooth_cursor,
+                ),
+                setting(
+                    theme,
+                    "setting-zen-mode",
+                    "Zen mode",
+                    zen_description.into(),
+                    zen,
                 ),
             ],
         ))

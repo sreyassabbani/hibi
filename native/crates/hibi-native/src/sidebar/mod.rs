@@ -79,13 +79,14 @@ impl View {
 impl State {
     /// Whether `view` is on screen now, so its background work is worth doing.
     pub fn showing(&self, view: View) -> bool {
-        self.sidebar && self.view == view && !self.ui.open
+        self.sidebar && self.view == view && !self.ui.open && !self.zen
     }
 }
 
 /// Shows `view` in the sidebar, opening the sidebar and leaving Settings if needed.
 pub fn show(s: &mut State, view: View, tx: &mut Tx) {
     s.ui.open = false;
+    s.zen = false;
     s.sidebar = true;
     s.view = view;
     if view == View::Search {

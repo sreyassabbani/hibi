@@ -262,6 +262,15 @@ static COMMANDS: &[Command] = &{
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
         ),
         command(
+            "toggle-zen",
+            "View",
+            "Toggle Zen Mode",
+            "view",
+            "Toggle zen mode",
+            "",
+            guarded!(State::toggle_zen),
+        ),
+        command(
             "back",
             "View",
             "Go Back",
@@ -575,7 +584,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let found = s.ui.keymap.find(event, tx).or_else(|| fallback(event));
     let Some(i) = found else {
-        return follow_link(s, event, tx);
+        return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);
     };
     (COMMANDS[i].run)(s, tx);
     true

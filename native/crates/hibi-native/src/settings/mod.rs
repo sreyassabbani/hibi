@@ -129,6 +129,7 @@ pub struct Ui {
     /// The open entry on the Credits page.
     pub credit: Option<&'static str>,
     pub view_select: SelectState,
+    pub indent_select: SelectState,
     /// Why the last change could not be saved.
     pub error: Option<String>,
     /// The shortcut each command answers to now. Rebuilt from preferences on every change.
@@ -168,6 +169,7 @@ impl Ui {
             license: false,
             credit: None,
             view_select: SelectState::new(),
+            indent_select: SelectState::new(),
             error: None,
             recorders: HashMap::new(),
             hotkey_filter: TextEdit::new(""),

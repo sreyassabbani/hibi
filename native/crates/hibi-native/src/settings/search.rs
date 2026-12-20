@@ -53,6 +53,18 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-tab-indent",
+            "Tab key indents",
+            "keyboard focus indentation writing",
+        ),
+        entry(
+            Section::Editor,
+            "setting-indent-unit",
+            "Indent with",
+            "tabs spaces indentation writing",
+        ),
+        entry(
+            Section::Editor,
             "setting-autosave-enabled",
             "Autosave",
             "saving drafts files",
@@ -104,6 +116,18 @@ fn index() -> Vec<Entry> {
             "setting-focus-outlines",
             "Focus outlines",
             "keyboard border",
+        ),
+        entry(
+            Section::Appearance,
+            "setting-smooth-cursor",
+            "Smooth cursor",
+            "caret blink animation",
+        ),
+        entry(
+            Section::Appearance,
+            "setting-zen-mode",
+            "Zen mode",
+            "focus distraction free window",
         ),
     ];
     for info in commands::all() {

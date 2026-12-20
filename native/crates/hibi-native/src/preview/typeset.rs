@@ -420,6 +420,9 @@ impl Ctx<'_> {
             .filter(|(a, b, _)| inside(&(*a..*b)))
             .map(|(a, b, ink)| (a - lines.start, b - lines.start, *ink))
             .collect();
+        let number = self.line_number(lines.start);
+        let indent = self.out.indents.iter().find(|(line, _)| *line == number);
+        let indent: Vec<_> = indent.map(|(_, layout)| *layout).into_iter().collect();
         let key = format!("math-line-{}", lines.start);
         let mut shown = text(self.src[lines.clone()].to_owned())
             .key(key.clone())
@@ -430,7 +433,8 @@ impl Ctx<'_> {
             .conceal(concealed)
             .replace_ranges(replaced)
             .spans(styles)
-            .strikes(strikes);
+            .strikes(strikes)
+            .line_layouts(indent);
         for Formula { range, sheet } in formulas {
             let image = InlineImage::new(sheet.pixels, sheet.width, sheet.ascent, sheet.descent);
             shown = shown.inline_image(local(&range), image);
