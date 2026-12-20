@@ -352,18 +352,31 @@ impl Ctx<'_> {
         own.max(self.collapsed(edge, prev, next, top))
     }
 
-    pub fn gaps(&mut self) {
+    fn top_blocks(&self) -> Vec<usize> {
         let roots: Vec<_> = (0..self.nodes.len())
             .filter(|&i| self.parent[i].is_none())
             .collect();
-        let top = match roots.as_slice() {
+        match roots.as_slice() {
             [root] if self.kind(*root) == "Document" => self.blocks_of(*root),
             _ => roots
                 .into_iter()
                 .filter(|&i| is_block(self.kind(i)))
                 .collect(),
-        };
+        }
+    }
+
+    pub fn gaps(&mut self) {
+        let top = self.top_blocks();
         self.sequence(&top);
+    }
+
+    pub fn count_blocks(&mut self) {
+        let top = self.top_blocks();
+        let full = top
+            .iter()
+            .filter(|&&i| self.out.window.touches(self.range(i)))
+            .count();
+        self.out.blocks = (full, top.len());
     }
 
     fn sequence(&mut self, siblings: &[usize]) {

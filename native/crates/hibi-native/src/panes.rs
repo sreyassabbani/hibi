@@ -403,6 +403,12 @@ fn follow(pane: Pane, probe: f32, (from, to): (usize, usize), within: f32, tx: &
                 _ => top + first.rect[3],
             };
             let scroll = s.panes.places[pane.index()].scroll.get();
+            // Outside the window of a long note, gaps are added up away from their lines.
+            let view = s.viewports.get(pane.index());
+            let (top, end) = match pane.part {
+                Part::Main => (top + view.shift(from), end + view.shift(to)),
+                Part::Source => (top, end),
+            };
             let to = scroll.offset[1] + top + (end - top) * within - probe;
             let to = to.clamp(0.0, scroll.max[1].max(0.0));
             if (to - scroll.offset[1]).abs() >= 0.5 {
@@ -608,7 +614,10 @@ fn editor(
     let formatted = images.is_some();
     let preview = match images {
         // Syntax shows around the caret only where the caret is being used.
-        Some(images) => Preview::document(s, index, in_use, images, theme),
+        Some(images) => {
+            let window = s.viewports.window(s, pane.index(), index);
+            Preview::within(s, index, in_use, window, images, theme)
+        }
         None => Preview::default(),
     };
     // Rune keeps which field has the keyboard in the buffer, so of two fields over one buffer
@@ -660,7 +669,15 @@ fn editor(
             }
             preview::press(pane.editor(), index, button, point, tx);
         });
-    let field = preview.decorate(field, theme);
+    let view = formatted.then(|| (pane.index(), s.viewports.pane(pane.index())));
+    let mut field = preview.decorate_in(field, theme, view);
+    if formatted {
+        // What shows decides how much of a long note is drawn in full.
+        let column = s.panes.places[pane.index()].rect.clone();
+        field = field.on_layout_tx(move |_: &mut State, rect, tx: &mut Tx| {
+            preview::track(pane.editor(), pane.index(), rect, column.get(), tx);
+        });
+    }
     let field = if in_use {
         field.text_highlights(editor_find::highlights(s, index, kit))
     } else {

@@ -114,7 +114,8 @@ impl Ctx<'_> {
                     .unwrap_or("")
             })
             .filter(|lang| !lang.is_empty());
-        if let Some(lang) = lang {
+        // Token colors move nothing, so only the window pays to find them.
+        if let Some(lang) = lang.filter(|_| self.out.window.touches(body.clone())) {
             let lang = lang.trim_matches(|c| c == '{' || c == '}').to_lowercase();
             let highlights = Highlighter::builtin().highlight(Some(&lang), &self.src[body.clone()]);
             for (range, paint) in highlights.iter() {

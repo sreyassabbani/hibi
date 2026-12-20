@@ -42,6 +42,9 @@ pub struct Note {
     pub vim: crate::vim::Buffer,
     pub nodes: Vec<Node>,
     block_tree: OnceCell<crate::blocks::BlockTree>,
+    /// The parents and children of `nodes`, and what clicking them does.
+    pub tree: OnceCell<crate::preview::Tree>,
+    pub hits: OnceCell<Vec<crate::preview::Hit>>,
     /// Read from `nodes` when the outline first needs them.
     pub headings: OnceCell<Vec<crate::note_index::Heading>>,
     pub conflict: Option<Conflict>,
@@ -62,6 +65,8 @@ impl Note {
             vim: Default::default(),
             nodes: Vec::new(),
             block_tree: OnceCell::new(),
+            tree: OnceCell::new(),
+            hits: OnceCell::new(),
             headings: OnceCell::new(),
             conflict: None,
             edited_at: None,
@@ -74,6 +79,8 @@ impl Note {
     pub fn reparse(&mut self, parser: &Parser) {
         self.headings.take();
         self.block_tree.take();
+        self.tree.take();
+        self.hits.take();
         if !self.is_formatted() {
             self.nodes.clear();
             return;
@@ -153,6 +160,7 @@ pub struct State {
     pub parser: Parser,
     pub images: crate::preview::Images,
     pub typeset: crate::preview::typeset::Typesetter,
+    pub viewports: crate::preview::Viewports,
     // Append only. Sidebar order and editor identities are independent of tab order.
     pub notes: Vec<Note>,
     /// Files opened that aren't text: shown if they are pictures, or handed to another app.
@@ -202,6 +210,7 @@ impl State {
             parser: Parser::new()?,
             images: crate::preview::Images::default(),
             typeset: Default::default(),
+            viewports: Default::default(),
             notes: Vec::new(),
             others: Vec::new(),
             tabs: Vec::new(),

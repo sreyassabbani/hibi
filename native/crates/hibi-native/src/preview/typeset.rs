@@ -612,12 +612,17 @@ impl Ctx<'_> {
                         picture(sheet, &latex).max_w(f32::MAX).shrink_by(0.0)
                     }));
                 self.conceal(range.clone());
-                self.out.widgets.push(Widget::over(range.end, drawn));
+                let name = ("math", &self.src[range.clone()]);
+                self.out
+                    .widgets
+                    .push(Widget::over(range.end, drawn, name));
                 true
             }
             Status::Failed(err) => {
                 let note = problem(&err, self).key(format!("math-error-{}", range.start));
-                self.out.widgets.push(Widget::below(range.end, note));
+                self.out
+                    .widgets
+                    .push(Widget::below(range.end, note, ("math error", &latex)));
                 false
             }
             _ => false,
@@ -653,7 +658,9 @@ impl Ctx<'_> {
                 Engine::Typst,
                 self.theme,
             );
-            self.out.widgets.push(Widget::below(range.end, note));
+            self.out
+                .widgets
+                .push(Widget::below(range.end, note, "typst setup"));
             return false;
         };
         let status = s.typeset.get(Job::External {
@@ -677,12 +684,17 @@ impl Ctx<'_> {
                             .radius(metrics::RADIUS_CONTROL)
                     }));
                 self.conceal(range.clone());
-                self.out.widgets.push(Widget::over(range.end, drawn));
+                let name = ("typst", &self.src[range.clone()]);
+                self.out
+                    .widgets
+                    .push(Widget::over(range.end, drawn, name));
                 true
             }
             Status::Failed(err) => {
                 let note = problem(&err, self).key(format!("typst-error-{}", range.start));
-                self.out.widgets.push(Widget::below(range.end, note));
+                self.out
+                    .widgets
+                    .push(Widget::below(range.end, note, ("typst error", &source)));
                 false
             }
             _ => false,
@@ -793,13 +805,15 @@ impl Ctx<'_> {
             shown = shown.inline_image(local(&range), image);
         }
         let at = lines.start;
+        let name = ("math line", &self.src[lines.clone()]);
         let shown = shown.on_press(move |s: &mut State, tx: &mut Tx| {
             let end = s.notes[index].edit.text[at..].find('\n');
             let end = end.map_or(s.notes[index].edit.text.len(), |n| at + n);
             reveal_source(s, index, end, tx);
         });
-        self.conceal(lines.clone());
-        self.out.widgets.push(Widget::over(lines.end, shown));
+        let widget = Widget::over(lines.end, shown, name);
+        self.conceal(lines);
+        self.out.widgets.push(widget);
     }
 }
 
