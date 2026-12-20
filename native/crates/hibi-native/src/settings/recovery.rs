@@ -2,7 +2,9 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, row};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Select, SelectAppearance, SelectOption, Switch};
+use rune_kit::{
+    Button, ButtonVariant, Dialog, Kit, Select, SelectAppearance, SelectOption, Switch,
+};
 
 use super::{change, setting};
 use crate::recovery::{DAYS, MEGABYTES, Settings};

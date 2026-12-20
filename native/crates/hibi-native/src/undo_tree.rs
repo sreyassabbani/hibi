@@ -38,8 +38,10 @@ impl Change {
         // Whole chunks first: this runs on each keystroke, over the whole note.
         const CHUNK: usize = 4096;
         let same = a
-            .chunks_exact(CHUNK)
-            .zip(b.chunks_exact(CHUNK))
+            .as_chunks::<CHUNK>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<CHUNK>().0.iter())
             .take_while(|(x, y)| x == y)
             .count()
             * CHUNK;
@@ -212,8 +214,7 @@ impl Tree {
 
     /// The steps from the oldest state to `at`, oldest first.
     pub fn path(&self, at: Option<usize>) -> Vec<usize> {
-        let mut path: Vec<usize> =
-            std::iter::successors(at, |&i| self.steps[i].parent).collect();
+        let mut path: Vec<usize> = std::iter::successors(at, |&i| self.steps[i].parent).collect();
         path.reverse();
         path
     }
@@ -247,12 +248,8 @@ impl Tree {
     pub fn text_of(&self, at: Option<usize>) -> Option<String> {
         let (undo, redo) = self.route(self.current, at);
         let mut text = self.text.clone();
-        let fits = undo
-            .iter()
-            .all(|&i| self.steps[i].change.revert(&mut text))
-            && redo
-                .iter()
-                .all(|&i| self.steps[i].change.apply(&mut text));
+        let fits = undo.iter().all(|&i| self.steps[i].change.revert(&mut text))
+            && redo.iter().all(|&i| self.steps[i].change.apply(&mut text));
         fits.then_some(text)
     }
 
@@ -655,10 +652,12 @@ impl Tree {
     fn trim_to(&mut self, steps: usize, bytes: usize) {
         while self.steps.len() > 1 && (self.steps.len() > steps || self.bytes() > bytes) {
             let mut kept = vec![false; self.steps.len()];
-            let line = self.path(self.current).into_iter().chain(std::iter::successors(
-                self.next_of(self.current),
-                |&i| self.steps[i].next,
-            ));
+            let line = self
+                .path(self.current)
+                .into_iter()
+                .chain(std::iter::successors(self.next_of(self.current), |&i| {
+                    self.steps[i].next
+                }));
             for i in line {
                 kept[i] = true;
             }

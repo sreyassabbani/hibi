@@ -31,7 +31,7 @@ enum Editor {
     Field {
         existing: Option<String>,
         name: TextEdit,
-        value: TextEdit,
+        value: Box<TextEdit>,
         kind: String,
         choosing: SelectState,
     },
@@ -115,7 +115,7 @@ fn field(s: &mut State, at: Option<usize>, tx: &mut Tx) {
     panel.editing = Editor::Field {
         existing: existing.map(|(name, _, _)| name),
         name: TextEdit::new(key),
-        value,
+        value: Box::new(value),
         kind,
         choosing: SelectState::default(),
     };

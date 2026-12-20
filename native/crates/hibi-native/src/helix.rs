@@ -13,8 +13,8 @@ mod tests;
 use hibi_theme::{Colors, type_scale};
 use rune::{Color, El, Key, KeyEvent, Mods, Tx};
 
-pub use engine::{Ask, Buffer, Memory, Mode};
 use engine::{Action, Edge, Engine, K};
+pub use engine::{Ask, Buffer, Memory, Mode};
 pub use hints::overlay;
 
 use crate::modes::{self, cursor};
@@ -176,7 +176,9 @@ fn perform(s: &mut State, i: usize, action: Action, tx: &mut Tx) {
         Action::Paste(place, count) => tx.read_clipboard(move |s: &mut State, content, tx| {
             let text = content.text().to_owned();
             if !text.is_empty() {
-                run(s, i, tx, |engine| engine.paste_values(&[text], place, count));
+                run(s, i, tx, |engine| {
+                    engine.paste_values(&[text], place, count)
+                });
             }
         }),
         Action::NextTab => s.cycle(1, tx),
@@ -218,14 +220,18 @@ fn scroll_to_cursor(
     place: impl Fn([f32; 4], [f32; 4]) -> Option<f32> + 'static,
 ) {
     let editor = s.editor();
-    tx.text_line(editor, cursor_offset(s, i), move |s: &mut State, line, tx| {
-        let Some(line) = line else { return };
-        let view = s.view_rect();
-        if let Some(moved) = place(line.rect, view) {
-            let to = (s.scrolled_to() + moved).max(0.0);
-            tx.scroll_to_instant(s.pane().scroller(), 0.0, to);
-        }
-    });
+    tx.text_line(
+        editor,
+        cursor_offset(s, i),
+        move |s: &mut State, line, tx| {
+            let Some(line) = line else { return };
+            let view = s.view_rect();
+            if let Some(moved) = place(line.rect, view) {
+                let to = (s.scrolled_to() + moved).max(0.0);
+                tx.scroll_to_instant(s.pane().scroller(), 0.0, to);
+            }
+        },
+    );
 }
 
 fn align(s: &State, i: usize, edge: Edge, tx: &mut Tx) {
@@ -262,7 +268,11 @@ pub fn scene(s: &mut State, mode: Mode, pending: &str) {
     s.set_views(crate::panes::View::Source);
     let source = "# Field notes\n\nKeep the notes close 👋 to where you find them.\n\n\
         - one note\n- another note\n- a third note\n";
-    s.add("Helix.md".into(), crate::session::Origin::Sample, source.into());
+    s.add(
+        "Helix.md".into(),
+        crate::session::Origin::Sample,
+        source.into(),
+    );
     let note = &mut s.notes[0];
     note.edit.focused = true;
     note.helix.mode = Some(mode);

@@ -23,8 +23,8 @@ pub struct Prefix {
 pub fn prefix(line: &str) -> Option<Prefix> {
     let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let rest = &line[indent..];
-    if rest.starts_with('>') {
-        let len = if rest[1..].starts_with(' ') { 2 } else { 1 };
+    if let Some(after) = rest.strip_prefix('>') {
+        let len = if after.starts_with(' ') { 2 } else { 1 };
         return Some(Prefix {
             indent: 0..indent,
             marker: indent..indent + len,

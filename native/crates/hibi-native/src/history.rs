@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hibi_theme::{Colors, metrics, type_scale};
-use rune::{
-    El, Family, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, row, text,
-};
+use rune::{El, Family, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
 use crate::history_points::{self as points, Lines};
@@ -104,7 +102,7 @@ fn entries(dir: &Path) -> io::Result<Vec<Version>> {
             size: file.metadata()?.len(),
         });
     }
-    versions.sort_by(|a, b| b.time.cmp(&a.time));
+    versions.sort_by_key(|a| std::cmp::Reverse(a.time));
     Ok(versions)
 }
 
@@ -138,9 +136,10 @@ impl History {
             return undo_history::forget(&undo_history::directory(&root, path));
         }
         let (path, tree) = (path.to_owned(), tree.clone());
-        self.writer.run("Couldn’t keep undo history.".into(), move || {
-            undo_history::save(&root, &path, &tree)
-        });
+        self.writer
+            .run("Couldn’t keep undo history.".into(), move || {
+                undo_history::save(&root, &path, &tree)
+            });
         Ok(())
     }
 
@@ -154,31 +153,36 @@ impl History {
     /// Removes every note's kept undo steps.
     pub fn clear_undo(&self) -> io::Result<()> {
         self.writer.flush();
-        self.folder.as_deref().map_or(Ok(()), undo_history::clear_all)
+        self.folder
+            .as_deref()
+            .map_or(Ok(()), undo_history::clear_all)
     }
 
     pub fn moved(&mut self, from: PathBuf, to: PathBuf) {
         if let Some(root) = self.folder.clone() {
-            self.writer.run("Couldn’t move undo history.".into(), move || {
-                undo_history::relocate(&root, &from, &to)
-            });
+            self.writer
+                .run("Couldn’t move undo history.".into(), move || {
+                    undo_history::relocate(&root, &from, &to)
+                });
         }
     }
 
     pub fn trashed(&mut self, path: PathBuf) {
         if let Some(root) = self.folder.clone() {
-            self.writer.run("Couldn’t remove undo history.".into(), move || {
-                undo_history::trashed(&root, &path)
-            });
+            self.writer
+                .run("Couldn’t remove undo history.".into(), move || {
+                    undo_history::trashed(&root, &path)
+                });
         }
     }
 
     pub fn prune_missing(&mut self) {
         if let Some(root) = self.folder.clone() {
             let now = self.now();
-            self.writer.run("Couldn’t tidy undo history.".into(), move || {
-                undo_history::prune_missing(&root, now)
-            });
+            self.writer
+                .run("Couldn’t tidy undo history.".into(), move || {
+                    undo_history::prune_missing(&root, now)
+                });
         }
     }
 
@@ -365,7 +369,10 @@ fn point_entries(tree: &Tree, versions: &[Version], now: u64) -> Vec<Entry> {
                 point.reason.label()
             );
             if let Some(i) = point.step {
-                label = format!("{label} · {}", points::summary(tree, previous(i), point.step));
+                label = format!(
+                    "{label} · {}",
+                    points::summary(tree, previous(i), point.step)
+                );
             }
             let entry = Entry {
                 target: Target::Point(point.step),
@@ -383,7 +390,10 @@ fn point_entries(tree: &Tree, versions: &[Version], now: u64) -> Vec<Entry> {
         })
         .collect();
     let times: Vec<u64> = found.iter().map(|p| p.time).collect();
-    for (i, show) in points::shown(&saved, now, tree, &times).into_iter().enumerate() {
+    for (i, show) in points::shown(&saved, now, tree, &times)
+        .into_iter()
+        .enumerate()
+    {
         if show {
             let time = saved[i].time;
             let entry = Entry {
@@ -662,7 +672,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Home => Some(0),
         Key::End => Some(last),
         // As in a tree, Left goes to the item holding this one, Right to the first it holds.
-        Key::Left if panel.all_steps => at.and_then(|i| (0..i).rev().find(|&j| level(j) < level(i))),
+        Key::Left if panel.all_steps => {
+            at.and_then(|i| (0..i).rev().find(|&j| level(j) < level(i)))
+        }
         Key::Right if panel.all_steps => at
             .filter(|&i| i < last && level(i + 1) > level(i))
             .map(|i| i + 1),
@@ -759,15 +771,12 @@ pub fn overlay(s: &State, window: (f32, f32), k: &Kit, overlays: &mut Vec<El>) {
             .build(k)
             .key(key)
     };
-    let mut body = col()
-        .padding(metrics::SPACE_4)
-        .gap(metrics::SPACE_3)
-        .child(
-            row()
-                .gap(metrics::SPACE_1)
-                .child(mode("Points", false, "history-points"))
-                .child(mode("All steps", true, "history-steps")),
-        );
+    let mut body = col().padding(metrics::SPACE_4).gap(metrics::SPACE_3).child(
+        row()
+            .gap(metrics::SPACE_1)
+            .child(mode("Points", false, "history-points"))
+            .child(mode("All steps", true, "history-steps")),
+    );
     if panel.entries.is_empty() {
         body = body.child(
             note_of_list(if panel.all_steps {
@@ -852,11 +861,15 @@ pub fn overlay(s: &State, window: (f32, f32), k: &Kit, overlays: &mut Vec<El>) {
         );
     }
     if let Some(error) = &panel.error {
-        body = body.child(note_of_list(error).color(color(theme.status_danger)).key("history-error"));
+        body = body.child(
+            note_of_list(error)
+                .color(color(theme.status_danger))
+                .key("history-error"),
+        );
     }
-    let usable = panel.selected.is_some_and(|i| {
-        panel.entries[i].target != Target::Step(s.notes[panel.note].tree.current)
-    });
+    let usable = panel
+        .selected
+        .is_some_and(|i| panel.entries[i].target != Target::Step(s.notes[panel.note].tree.current));
     let action = if panel.all_steps {
         Button::new("Go to step")
     } else {

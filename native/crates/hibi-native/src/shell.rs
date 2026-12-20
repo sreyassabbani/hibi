@@ -368,13 +368,15 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
                     .color(color(theme.muted)),
             )
     });
-    let mode = counted.and_then(|i| crate::modes::status(s, i)).map(|(key, label)| {
-        text(label)
-            .key(key)
-            .role("status")
-            .font(small)
-            .color(color(theme.muted))
-    });
+    let mode = counted
+        .and_then(|i| crate::modes::status(s, i))
+        .map(|(key, label)| {
+            text(label)
+                .key(key)
+                .role("status")
+                .font(small)
+                .color(color(theme.muted))
+        });
     let error = s.error.as_ref().map(|error| {
         text(error.clone())
             .key("status-detail")

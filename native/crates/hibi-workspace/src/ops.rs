@@ -120,10 +120,11 @@ pub fn renamed(root: &Path, rel: &str, name: &str) -> io::Result<String> {
     validate_name(name)?;
     let from = resolve(root, rel)?;
     let mut name = name.to_owned();
-    if from.is_file() && Path::new(&name).extension().is_none() {
-        if let Some(extension) = from.extension() {
-            name = format!("{name}.{}", extension.to_string_lossy());
-        }
+    if from.is_file()
+        && Path::new(&name).extension().is_none()
+        && let Some(extension) = from.extension()
+    {
+        name = format!("{name}.{}", extension.to_string_lossy());
     }
     Ok(relative(root, &from.with_file_name(&name)))
 }

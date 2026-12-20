@@ -70,7 +70,11 @@ fn reasons(tree: &Tree, children: &[Vec<usize>]) -> HashMap<Option<usize>, Reaso
             reasons.insert(Some(i), Reason::Stopped);
         } else if next.len() > 1 {
             reasons.insert(Some(i), Reason::Branched);
-        } else if tree.steps[next[0]].started.saturating_sub(tree.steps[i].time) >= PAUSE {
+        } else if tree.steps[next[0]]
+            .started
+            .saturating_sub(tree.steps[i].time)
+            >= PAUSE
+        {
             reasons.insert(Some(i), Reason::Paused);
         }
     }
@@ -131,7 +135,12 @@ pub fn points(tree: &Tree, now: u64, versions_since: u64) -> Vec<Point> {
     }
     let children = children(tree);
     let saved: HashSet<Option<usize>> = std::iter::once((None, tree.root_saved))
-        .chain(tree.steps.iter().enumerate().map(|(i, s)| (Some(i), s.saved)))
+        .chain(
+            tree.steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (Some(i), s.saved)),
+        )
         .filter(|(_, time)| time.is_some_and(|t| t >= versions_since))
         .map(|(step, _)| step)
         .collect();
@@ -246,8 +255,7 @@ pub fn shown(versions: &[Saved], now: u64, tree: &Tree, points: &[u64]) -> Vec<b
             }
             !crowded && thinning.keep(version.time)
         } else {
-            let merges =
-                i > 0 && versions[i - 1].time.saturating_sub(version.time) < PAUSE;
+            let merges = i > 0 && versions[i - 1].time.saturating_sub(version.time) < PAUSE;
             !merges && thinning.keep(version.time)
         };
         // The oldest text is always there to go back to.

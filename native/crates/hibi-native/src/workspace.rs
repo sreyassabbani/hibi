@@ -569,8 +569,7 @@ impl State {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 let note = &mut self.notes[i];
-                return std::mem::replace(&mut note.conflict, Some(Conflict::Missing))
-                    != Some(Conflict::Missing);
+                return note.conflict.replace(Conflict::Missing) != Some(Conflict::Missing);
             }
             // Mid-write or not text. Another event will follow when it settles.
             Err(_) => return false,
@@ -649,7 +648,7 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
         |s: &mut State| &mut s.workspace.as_mut().expect("workspace").tree,
         FileNode::label,
     )
-    .row(|node, row| TreeItem::file(node, row))
+    .row(TreeItem::file)
     .row_el(move |s: &State, _, row, mut el| {
         let tree = &s.workspace.as_ref().expect("workspace").tree;
         if tree.is_selected(row.id) {

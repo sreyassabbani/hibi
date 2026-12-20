@@ -425,7 +425,7 @@ fn inline(note: &Note, range: Range<usize>, token: &str, kind: &str) -> Option<C
         let padded = kind == "InlineCode"
             && body.starts_with(' ')
             && body.ends_with(' ')
-            && body.trim_matches(' ').len() > 0;
+            && !body.trim_matches(' ').is_empty();
         let body = if padded {
             &body[1..body.len() - 1]
         } else {

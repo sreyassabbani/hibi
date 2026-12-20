@@ -246,10 +246,10 @@ impl Ui {
             let items = commands::menu(&self.keymap, wanted.1);
             self.menu_log = menu_log(&items);
             self.menu_sent = wanted;
-            if let Some(handle) = self.menu_slot.borrow().as_ref() {
-                if let Err(err) = handle.set_menu(items) {
-                    eprintln!("Hibi: Couldn’t update the menu. {err:?}");
-                }
+            if let Some(handle) = self.menu_slot.borrow().as_ref()
+                && let Err(err) = handle.set_menu(items)
+            {
+                eprintln!("Hibi: Couldn’t update the menu. {err:?}");
             }
         }
     }

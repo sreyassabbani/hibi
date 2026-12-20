@@ -83,10 +83,7 @@ impl Engine<'_> {
                 };
                 let mut lead = 0;
                 // Past an unterminated last line, the ending goes in front.
-                if linewise
-                    && span.start == text.len()
-                    && !text.is_empty()
-                    && !text.ends_with('\n')
+                if linewise && span.start == text.len() && !text.is_empty() && !text.ends_with('\n')
                 {
                     value.truncate(value.strip_suffix(eol).map_or(value.len(), str::len));
                     value.insert_str(0, eol);
@@ -397,9 +394,7 @@ impl Engine<'_> {
                 text: close.clone(),
             });
             let added = open.len() + close.len();
-            ranges.push(
-                Range::new(r.from() + shift, r.to() + shift + added).directed(r.forward()),
-            );
+            ranges.push(Range::new(r.from() + shift, r.to() + shift + added).directed(r.forward()));
             shift += added;
         }
         let after = Selection::new(ranges, selection.primary);
@@ -428,9 +423,7 @@ impl Engine<'_> {
         let pair = to.map(object::pair);
         let mut changes: Vec<Change> = pairs
             .into_iter()
-            .flat_map(|(open, close)| {
-                [(open, pair.map(|p| p.0)), (close, pair.map(|p| p.1))]
-            })
+            .flat_map(|(open, close)| [(open, pair.map(|p| p.0)), (close, pair.map(|p| p.1))])
             .map(|(at, with)| Change {
                 span: at..next_grapheme(text, at),
                 text: with.map(String::from).unwrap_or_default(),

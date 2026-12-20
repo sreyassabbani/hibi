@@ -102,11 +102,7 @@ const COMMANDS: &[Command] = {
 };
 
 fn current(s: &State) -> Option<(usize, Range<usize>, &str)> {
-    if s.ui.open
-        || s.modal()
-        || !s.ui.prefs.editor.slash_commands
-        || crate::helix::commanding(s)
-    {
+    if s.ui.open || s.modal() || !s.ui.prefs.editor.slash_commands || crate::helix::commanding(s) {
         return None;
     }
     let index = s.active_note()?;

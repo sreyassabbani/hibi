@@ -49,9 +49,12 @@ impl Writer {
     pub fn flush(&self) {
         if let Some((sender, _)) = &self.thread {
             let (done, wait) = channel();
-            if sender.send(Box::new(move || {
-                let _ = done.send(());
-            })).is_ok() {
+            if sender
+                .send(Box::new(move || {
+                    let _ = done.send(());
+                }))
+                .is_ok()
+            {
                 let _ = wait.recv();
             }
         }

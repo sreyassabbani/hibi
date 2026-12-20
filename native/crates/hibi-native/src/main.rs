@@ -1,9 +1,9 @@
 mod block_drag;
 mod blocks;
 mod commands;
-mod disk;
 #[cfg(target_os = "macos")]
 mod control_tab;
+mod disk;
 mod editing;
 mod editor_find;
 mod explorer;

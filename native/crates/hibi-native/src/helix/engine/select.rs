@@ -26,7 +26,7 @@ impl Engine<'_> {
         self.note_tail();
     }
 
-    pub(super) fn to_line_bounds(&mut self) {
+    pub(super) fn extend_to_line_bounds(&mut self) {
         let selection = self.selection();
         let text = &self.edit.text;
         let selection = selection.map(text, |r| {
@@ -350,7 +350,8 @@ impl Engine<'_> {
     pub(super) fn search_selection(&mut self, words: bool, register: Option<char>) {
         let text = &self.edit.text;
         let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-        let edge = |at: usize| word(text[..at].chars().next_back()) != word(text[at..].chars().next());
+        let edge =
+            |at: usize| word(text[..at].chars().next_back()) != word(text[at..].chars().next());
         let mut patterns: Vec<String> = Vec::new();
         for r in self.selection().ranges {
             let (from, to) = (r.from(), r.to());

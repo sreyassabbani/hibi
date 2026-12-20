@@ -99,7 +99,7 @@ impl Parser {
         let mut kept = Blocks::with_capacity(top.len() / 3);
         let mut found = Vec::with_capacity(top.len() / 3);
         let mut missing = Vec::new();
-        for (index, block) in top.chunks_exact(3).enumerate() {
+        for (index, block) in top.as_chunks::<3>().0.iter().enumerate() {
             let key = (block[0], Box::from(&source[byte(block[1])..byte(block[2])]));
             let nodes = kept.get(&key).or_else(|| cache.get(&key)).cloned();
             match &nodes {
@@ -121,7 +121,9 @@ impl Parser {
                 rest = tail;
                 let start = byte(block[1]);
                 let nodes: Rc<[Span]> = nodes
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|node| Span {
                         kind: kinds[node[0]],
                         from: byte(block[1] + node[1]) - start,
@@ -135,7 +137,11 @@ impl Parser {
         }
         *cache = kept;
 
-        let count = found.iter().flatten().map(|nodes| nodes.len()).sum::<usize>();
+        let count = found
+            .iter()
+            .flatten()
+            .map(|nodes| nodes.len())
+            .sum::<usize>();
         let mut spans = Vec::with_capacity(count + 2);
         spans.push(Span {
             kind: kinds[root[0]],
@@ -149,13 +155,18 @@ impl Parser {
                 to: byte(frontmatter),
             });
         }
-        for (block, nodes) in top.chunks_exact(3).zip(found) {
+        for (block, nodes) in top.as_chunks::<3>().0.iter().zip(found) {
             let start = byte(block[1]);
-            spans.extend(nodes.iter().flat_map(|nodes| nodes.iter()).map(|node| Span {
-                kind: node.kind,
-                from: start + node.from,
-                to: start + node.to,
-            }));
+            spans.extend(
+                nodes
+                    .iter()
+                    .flat_map(|nodes| nodes.iter())
+                    .map(|node| Span {
+                        kind: node.kind,
+                        from: start + node.from,
+                        to: start + node.to,
+                    }),
+            );
         }
         Ok(spans)
     }
@@ -166,7 +177,9 @@ impl Parser {
         let offsets = offsets(source);
         let byte = |i: usize| offsets.as_ref().map_or(i, |table| table[i]);
         Ok(nodes
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|node| Span {
                 kind: kinds[node[0]],
                 from: byte(node[1]),

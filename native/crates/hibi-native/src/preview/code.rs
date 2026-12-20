@@ -106,13 +106,7 @@ impl Ctx<'_> {
         );
         let lang = self
             .child(i, "CodeInfo")
-            .map(|info| {
-                self.text(info)
-                    .trim()
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-            })
+            .map(|info| self.text(info).split_whitespace().next().unwrap_or(""))
             .filter(|lang| !lang.is_empty());
         // Token colors move nothing, so only the window pays to find them.
         if let Some(lang) = lang.filter(|_| self.out.window.touches(body.clone())) {

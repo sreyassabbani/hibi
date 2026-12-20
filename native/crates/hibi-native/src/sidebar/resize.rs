@@ -203,7 +203,11 @@ pub fn handle(s: &State, cx: &Cx<State>, theme: &Colors, side: Side, slot_width:
     let visible = s.sidebar_resize.dragging == Some(side)
         || s.sidebar_resize.hovered == Some(side)
         || s.sidebar_resize.focused == Some(side);
-    let mut indicator = el().absolute(line_x, 0.0).w(LINE_WIDTH).h_full().a11y_hidden();
+    let mut indicator = el()
+        .absolute(line_x, 0.0)
+        .w(LINE_WIDTH)
+        .h_full()
+        .a11y_hidden();
     if visible {
         indicator = indicator.fill(color(theme.accent).alpha(0.65));
     }

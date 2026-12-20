@@ -335,6 +335,7 @@ impl Preview {
     /// The preview of an open note, with its tables and local images drawn as widgets. They
     /// decorate the same input, which keeps owning the selection, edits and undo history.
     /// `caret` is whether the syntax around the caret shows.
+    #[cfg(test)]
     pub fn document(
         s: &State,
         index: usize,
@@ -516,9 +517,7 @@ impl Preview {
             }
             editor = close(editor, &mut run, &mut total);
             editor = match piece {
-                Piece::Gap(gap) => {
-                    editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme))
-                }
+                Piece::Gap(gap) => editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme)),
                 Piece::Widget(Widget { child, drawn, .. }) => {
                     let child =
                         child.on_layout_tx(move |s: &mut State, [_, _, _, h], tx: &mut Tx| {

@@ -87,7 +87,11 @@ fn motions_select_and_operators_act_in_both_views() {
         rt.ime(Ime::Commit("日本 ".into()));
         settle(&mut rt);
         escape(&mut rt);
-        assert_eq!(text(&rt), "# Title\n\nso 日本 **bold** world 👋\n", "{view:?}");
+        assert_eq!(
+            text(&rt),
+            "# Title\n\nso 日本 **bold** world 👋\n",
+            "{view:?}"
+        );
         assert_eq!(status(&rt), "NOR");
         press(&mut rt, "u");
         assert_eq!(text(&rt), "# Title\n\n**bold** world 👋\n", "{view:?}");
@@ -214,7 +218,9 @@ fn the_system_clipboard_and_command_v() {
 
 #[test]
 fn the_view_follows_the_cursor() {
-    let long = (1..200).map(|i| format!("line {i}\n\n")).collect::<String>();
+    let long = (1..200)
+        .map(|i| format!("line {i}\n\n"))
+        .collect::<String>();
     for view in [View::Source, View::Normal] {
         let mut rt = runtime(view, &[&long]);
         let offset = |rt: &Runtime<State>| rt.scroll_offset_f64("document").unwrap().1;
@@ -244,7 +250,10 @@ fn settings_offer_one_choice_of_keybindings() {
     });
     settle(&mut rt);
     assert!(rt.find("setting-modal-insert").is_none());
-    for (segment, keys) in [("keys-helix", Keybindings::Helix), ("keys-vim", Keybindings::Vim)] {
+    for (segment, keys) in [
+        ("keys-helix", Keybindings::Helix),
+        ("keys-vim", Keybindings::Vim),
+    ] {
         rt.update(|_: &mut State, tx| tx.scroll_into_view("keybindings"));
         settle(&mut rt);
         rt.click(segment);

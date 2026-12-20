@@ -120,6 +120,9 @@ fn spans_convert_to_byte_ranges_of_the_original_text() {
         .collect();
     assert_eq!(marked, ["Daily", "Log"]);
     // A span inside a surrogate pair snaps outward instead of splitting the character.
-    assert_eq!(utf16_to_byte_ranges("a😀b", &[(2, 3)]), [1..5]);
+    assert_eq!(
+        utf16_to_byte_ranges("a😀b", &[(2, 3)]),
+        std::slice::from_ref(&(1..5))
+    );
     assert!(utf16_to_byte_ranges("ab", &[(5, 9)]).is_empty());
 }

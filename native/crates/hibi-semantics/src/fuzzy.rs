@@ -190,9 +190,8 @@ fn match_token(token: &[u16], target: &Target, scores: &[i64]) -> Option<(i64, V
             prev_row[j] = scores[j];
         }
     }
-    for i in 1..m {
+    for (i, &ch) in token.iter().enumerate().take(m).skip(1) {
         curr_row.fill(NEG_INF);
-        let ch = token[i];
         let mut running_max = NEG_INF;
         let mut running_idx = -1i32;
         let offset = i * n;

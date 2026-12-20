@@ -150,11 +150,7 @@ impl Selection {
 
     /// Changes each range, then widens and merges them.
     pub fn map(&self, text: &str, mut change: impl FnMut(Range) -> Range) -> Self {
-        let ranges = self
-            .ranges
-            .iter()
-            .map(|&r| change(r).widen(text))
-            .collect();
+        let ranges = self.ranges.iter().map(|&r| change(r).widen(text)).collect();
         Self::new(ranges, self.primary)
     }
 }

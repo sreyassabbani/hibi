@@ -65,7 +65,7 @@ fn quick_open_ranks_rows_and_marks_the_matched_characters() {
     );
     for (path, m) in rt.state.palette.rows() {
         let (name, dir) = highlights(path, m);
-        assert_eq!(name, [0..2], "{path}");
+        assert_eq!(name, std::slice::from_ref(&(0..2)), "{path}");
         assert!(dir.is_empty());
     }
 
@@ -90,7 +90,7 @@ fn directories_are_shown_and_marked_separately() {
     let m =
         hibi_semantics::fuzzy::fuzzy_match("wk mee", &Target::new("work/2026/meeting.md")).unwrap();
     let (name, dir) = highlights("work/2026/meeting.md", &m);
-    assert_eq!(name, [0..3]);
+    assert_eq!(name, std::slice::from_ref(&(0..3)));
     assert_eq!(dir, [0..1, 3..4]);
     assert_eq!(split_path("/readme.md"), ("", "readme.md"));
 }

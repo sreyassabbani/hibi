@@ -274,6 +274,8 @@ fn work(queue: &Receiver<Request>, send: &Sender<(Job, Output)>, wake: &Waker) {
     }
 }
 
+type ProgramCache = RefCell<HashMap<(Engine, Option<PathBuf>), Option<Tool>>>;
+
 #[derive(Default)]
 pub struct Typesetter {
     worker: Option<Worker>,
@@ -281,7 +283,7 @@ pub struct Typesetter {
     entries: RefCell<HashMap<Job, (Status, u64)>>,
     revision: std::cell::Cell<u64>,
     /// Where each compiler was found for each folder asked about.
-    programs: RefCell<HashMap<(Engine, Option<PathBuf>), Option<Tool>>>,
+    programs: ProgramCache,
     /// Counts the previews built, to tell which drawings are still in use.
     turn: std::cell::Cell<u64>,
     /// The last pages of the documents on screen, shown while the next version compiles.
@@ -364,9 +366,8 @@ impl Typesetter {
         if converted {
             let mut newest: Vec<_> = entries
                 .iter()
-                .filter_map(|(job, (status, used))| {
-                    matches!(status, Status::Markup(_)).then(|| (job.clone(), *used))
-                })
+                .filter(|(_, (status, _))| matches!(status, Status::Markup(_)))
+                .map(|(job, (_, used))| (job.clone(), *used))
                 .collect();
             if newest.len() > 4 {
                 newest.sort_unstable_by_key(|(_, used)| *used);
@@ -613,9 +614,7 @@ impl Ctx<'_> {
                     }));
                 self.conceal(range.clone());
                 let name = ("math", &self.src[range.clone()]);
-                self.out
-                    .widgets
-                    .push(Widget::over(range.end, drawn, name));
+                self.out.widgets.push(Widget::over(range.end, drawn, name));
                 true
             }
             Status::Failed(err) => {
@@ -685,9 +684,7 @@ impl Ctx<'_> {
                     }));
                 self.conceal(range.clone());
                 let name = ("typst", &self.src[range.clone()]);
-                self.out
-                    .widgets
-                    .push(Widget::over(range.end, drawn, name));
+                self.out.widgets.push(Widget::over(range.end, drawn, name));
                 true
             }
             Status::Failed(err) => {

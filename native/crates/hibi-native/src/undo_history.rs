@@ -88,8 +88,18 @@ fn decode(value: &Value, text: &str) -> Option<Tree> {
     };
     let mut tree = Tree::new(text);
     for (i, item) in list.iter().enumerate() {
-        let [parent, at, removed, inserted, started, time, operations, joined, next, saved] =
-            item.as_array()?.as_slice()
+        let [
+            parent,
+            at,
+            removed,
+            inserted,
+            started,
+            time,
+            operations,
+            joined,
+            next,
+            saved,
+        ] = item.as_array()?.as_slice()
         else {
             return None;
         };
@@ -112,9 +122,8 @@ fn decode(value: &Value, text: &str) -> Option<Tree> {
     tree.root_next = index(value.get("rootNext")?, list.len())?;
     tree.root_saved = value.get("rootSaved")?.as_u64();
     // Redo only leads to a state's own child.
-    let child = |from: Option<usize>, to: Option<usize>| {
-        to.is_none_or(|to| tree.steps[to].parent == from)
-    };
+    let child =
+        |from: Option<usize>, to: Option<usize>| to.is_none_or(|to| tree.steps[to].parent == from);
     let sound = child(None, tree.root_next)
         && tree
             .steps
@@ -275,7 +284,10 @@ pub fn relocate(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
             .mode(0o700)
             .create(&target)?;
         fs::rename(dir.join(TREE), target.join(TREE))?;
-        hibi_workspace::write_atomic_bytes(&target.join(NOTE), moved.as_os_str().as_encoded_bytes())?;
+        hibi_workspace::write_atomic_bytes(
+            &target.join(NOTE),
+            moved.as_os_str().as_encoded_bytes(),
+        )?;
         forget(&dir)?;
     }
     Ok(())
@@ -300,9 +312,9 @@ pub fn prune_missing(root: &Path, now: u64) -> io::Result<()> {
         let Some(path) = note_of(&dir) else { continue };
         let marker = dir.join(MISSING);
         // iCloud Drive before macOS 14 swaps a note it evicts for `.name.icloud`.
-        let evicted = path.file_name().map(|name| {
-            path.with_file_name(format!(".{}.icloud", name.to_string_lossy()))
-        });
+        let evicted = path
+            .file_name()
+            .map(|name| path.with_file_name(format!(".{}.icloud", name.to_string_lossy())));
         let there = match path.try_exists() {
             Ok(false) => evicted.map_or(Ok(false), |evicted| evicted.try_exists()),
             there => there,

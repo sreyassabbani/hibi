@@ -41,7 +41,7 @@ enum Prompt {
         /// The entry, or the selected entries of a group.
         paths: Vec<String>,
         copy: bool,
-        destination: TextEdit,
+        destination: Box<TextEdit>,
         error: Option<String>,
     },
     Trash {
@@ -105,7 +105,7 @@ fn ask_place(s: &mut State, paths: Vec<String>, copy: bool, tx: &mut Tx) {
         [] => return,
     };
     s.menus.prompt = Some(Prompt::Place {
-        destination: TextEdit::new(suggested),
+        destination: Box::new(TextEdit::new(suggested)),
         paths,
         copy,
         error: None,
@@ -161,6 +161,8 @@ fn links_dialog(k: &Kit, overlays: &mut Vec<El>) {
         .build(k, overlays);
 }
 
+type Action = Box<dyn Fn(&mut State, &mut Tx)>;
+
 struct Item {
     key: &'static str,
     label: String,
@@ -168,7 +170,7 @@ struct Item {
     danger: bool,
     /// Starts a new group.
     separated: bool,
-    run: Box<dyn Fn(&mut State, &mut Tx)>,
+    run: Action,
 }
 
 fn item(
@@ -810,7 +812,7 @@ pub fn prompt_scene(s: &mut State) {
     s.workspace_scene(false);
     let path = "Projects/Hibi/Roadmap.md".to_owned();
     s.menus.prompt = Some(Prompt::Place {
-        destination: TextEdit::new(&path),
+        destination: Box::new(TextEdit::new(&path)),
         paths: vec![path],
         copy: false,
         error: None,

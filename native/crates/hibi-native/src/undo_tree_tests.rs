@@ -145,7 +145,7 @@ fn replacements_are_found_across_long_texts() {
 #[ignore]
 fn keystroke_cost() {
     for size in [10_000, 100_000, 1_000_000] {
-        let mut edit = TextEdit::new(&"a line of note text\n".repeat(size / 20));
+        let mut edit = TextEdit::new("a line of note text\n".repeat(size / 20));
         let mut tree = Tree::new(&edit.text);
         edit.set_caret(edit.text.len() / 2);
         // Fill Rune's history, which is when each keystroke has to be probed.

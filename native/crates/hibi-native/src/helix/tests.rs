@@ -243,8 +243,16 @@ fn shaping_a_selection() {
         ("⟨hel⟩lo", "<A-;>", "⟩hel⟨lo"),
         ("⟩hel⟨lo", "<A-:>", "⟨hel⟩lo"),
         ("one\nt⟨w⟩o\nthree\n", "x", "one\n⟨two\n⟩three\n"),
-        ("one\nt⟨w⟩o\nthree\nfour\n", "xx", "one\n⟨two\nthree\n⟩four\n"),
-        ("one\nt⟨w⟩o\nthree\nfour\n", "2x", "one\n⟨two\nthree\n⟩four\n"),
+        (
+            "one\nt⟨w⟩o\nthree\nfour\n",
+            "xx",
+            "one\n⟨two\nthree\n⟩four\n",
+        ),
+        (
+            "one\nt⟨w⟩o\nthree\nfour\n",
+            "2x",
+            "one\n⟨two\nthree\n⟩four\n",
+        ),
         ("one\nt⟨wo\nth⟩ree\n", "X", "one\n⟨two\nthree\n⟩"),
         ("on⟨e⟩\ntwo", "%", "⟨one\ntwo⟩"),
         ("⟨h⟩ello", "vll", "⟨hel⟩lo"),
@@ -446,7 +454,11 @@ fn unicode_moves_as_the_characters_seen() {
         ("ab⟨\r\n⟩cd".into(), "d", "ab⟨c⟩d".into()),
         ("a⟨b⟩\r\ncd".into(), "gl", "a⟨b⟩\r\ncd".into()),
         ("⟨a⟩b\r\ncd".into(), "j", "ab\r\n⟨c⟩d".into()),
-        ("⟨a⟩b\r\ncd\r\n".into(), "xyp", "ab\r\n⟨ab\r\n⟩cd\r\n".into()),
+        (
+            "⟨a⟩b\r\ncd\r\n".into(),
+            "xyp",
+            "ab\r\n⟨ab\r\n⟩cd\r\n".into(),
+        ),
         ("a⟨b⟩\r\ncd".into(), "oX<esc>", "ab\r\nX⟨\r\n⟩cd".into()),
         ("⟨a⟩b\r\n  cd".into(), "J", "⟨a⟩b cd".into()),
     ] {

@@ -3,7 +3,9 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch};
+use rune_kit::{
+    Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch,
+};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;

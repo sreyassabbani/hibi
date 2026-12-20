@@ -303,7 +303,11 @@ impl Ctx<'_> {
         let child = col().items_start().child(element);
         let line = self.line_start(range.start)..self.line_end(range.end);
         let alone = self.src[line].trim().len() == range.len();
-        let drawn = ("image", &self.src[range.clone()], image.intrinsic_size().map(|size| size.map(f32::to_bits)));
+        let drawn = (
+            "image",
+            &self.src[range.clone()],
+            image.intrinsic_size().map(|size| size.map(f32::to_bits)),
+        );
         let widget = if alone && !self.touched(&range) {
             Widget::over(range.end, child, drawn)
         } else {

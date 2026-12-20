@@ -303,7 +303,10 @@ impl Relink {
             let leading = raw.len() - raw.trim_start().len();
             let value = raw.trim();
             let stops: [char; 2] = if wiki { ['#', '|'] } else { ['?', '#'] };
-            let file = value.find(stops).map_or(value, |at| &value[..at]).trim_end();
+            let file = value
+                .find(stops)
+                .map_or(value, |at| &value[..at])
+                .trim_end();
             if let Some(insert) = self.destination(from, file, wiki, angle) {
                 let at = start + leading;
                 edits.push((at..at + file.len(), insert));
@@ -345,12 +348,10 @@ impl Relink {
                 let name = file.trim();
                 let decoded = match quote {
                     Quote::Single => name.replace("''", "'"),
-                    Quote::Double => {
-                        match serde_json::from_str::<String>(&format!("\"{name}\"")) {
-                            Ok(decoded) => decoded,
-                            Err(_) => continue,
-                        }
-                    }
+                    Quote::Double => match serde_json::from_str::<String>(&format!("\"{name}\"")) {
+                        Ok(decoded) => decoded,
+                        Err(_) => continue,
+                    },
                     Quote::None => name.to_owned(),
                 };
                 let Some(next) = self.destination(from, &decoded, true, false) else {

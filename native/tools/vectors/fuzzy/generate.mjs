@@ -15,7 +15,11 @@ const readmeTargets = [
   'notes/readme.md',
   'readme.md',
 ]
-const camelTargets = ['src/off_topic.md', 'src/file_finder.md', 'src/FileFinder.tsx']
+const camelTargets = [
+  'src/off_topic.md',
+  'src/file_finder.md',
+  'src/FileFinder.tsx',
+]
 
 const longName = `${'segment/'.repeat(70)}final-note.md`
 const longQuery = 'abcdefghij'.repeat(7)
@@ -40,7 +44,12 @@ const matches = [
   ['empty query open tab', 'notes/alpha.md', '', { isOpenTab: true }],
   ['empty query recent', 'notes/alpha.md', '', { recencyRank: 3 }],
   ['empty query stale recent', 'notes/alpha.md', '', { recencyRank: 40 }],
-  ['open tab and recent', 'notes/alpha.md', 'alpha', { isOpenTab: true, recencyRank: 0 }],
+  [
+    'open tab and recent',
+    'notes/alpha.md',
+    'alpha',
+    { isOpenTab: true, recencyRank: 0 },
+  ],
   ['recency rank 16', 'notes/alpha.md', 'alpha', { recencyRank: 16 }],
   ['Greek final sigma', 'notes/λογος.md', 'λογοσ'],
   ['Greek capital sigma', 'notes/ΛΟΓΟΣ.md', 'λογος'],
@@ -64,7 +73,11 @@ const matches = [
   ['all spaces and boundaries', 'a b-c_d.e/f g.md', 'abcdefg'],
   ['long path falls back to greedy', longName, 'final'],
   ['long path scattered', longName, 'sgfn'],
-  ['long query falls back to greedy', `${'abcdefghij'.repeat(8)}.md`, longQuery],
+  [
+    'long query falls back to greedy',
+    `${'abcdefghij'.repeat(8)}.md`,
+    longQuery,
+  ],
   ['exactly 64 characters', `${'ab'.repeat(40)}.md`, 'ab'.repeat(32)],
   ['exactly 512 path units', `${'a'.repeat(509)}.md`, 'aa'],
   ['513 path units', `${'a'.repeat(510)}.md`, 'aa'],
@@ -79,7 +92,10 @@ const rankings = [
   ['ff', camelTargets.map((path) => ({ path })), 60],
   [
     'work meet',
-    [{ path: 'work/2026/meeting-notes.md' }, { path: 'personal/2026/journal.md' }],
+    [
+      { path: 'work/2026/meeting-notes.md' },
+      { path: 'personal/2026/journal.md' },
+    ],
     60,
   ],
   [
@@ -114,39 +130,43 @@ const rankings = [
     })),
     8,
   ],
-  [
-    '',
-    Array.from({ length: 6 }, (_, i) => ({ path: `n/${i}.md` })),
-    3,
-  ],
-  [
-    '',
-    Array.from({ length: 6 }, (_, i) => ({ path: `n/${i}.md` })),
-    60,
-  ],
+  ['', Array.from({ length: 6 }, (_, i) => ({ path: `n/${i}.md` })), 3],
+  ['', Array.from({ length: 6 }, (_, i) => ({ path: `n/${i}.md` })), 60],
   [
     'a',
     // Equal scores fall back to localeCompare on the name and then the path.
-    ['b/a1.md', 'a/a1.md', 'c/A1.md', 'd/ä1.md', 'e/a-1.md', 'f/a_1.md', 'g/a 1.md'].map(
-      (path) => ({ path }),
-    ),
+    [
+      'b/a1.md',
+      'a/a1.md',
+      'c/A1.md',
+      'd/ä1.md',
+      'e/a-1.md',
+      'f/a_1.md',
+      'g/a 1.md',
+    ].map((path) => ({ path })),
     60,
   ],
   [
     'n',
-    ['x/n10.md', 'x/n2.md', 'x/N1.md', 'x/n01.md', 'y/n2.md', 'z/n2.md'].map((path) => ({
+    ['x/n10.md', 'x/n2.md', 'x/N1.md', 'x/n01.md', 'y/n2.md', 'z/n2.md'].map(
+      (path) => ({
+        path,
+      }),
+    ),
+    60,
+  ],
+  [
+    'é',
+    ['x/é.md', 'x/e.md', 'x/è.md', 'x/ë.md', 'x/ɛ.md'].map((path) => ({
       path,
     })),
     60,
   ],
   [
-    'é',
-    ['x/é.md', 'x/e.md', 'x/è.md', 'x/ë.md', 'x/ɛ.md'].map((path) => ({ path })),
-    60,
-  ],
-  [
     'm',
-    ['a/m.md', 'a/M.md', 'b/m.md', 'b/M.md', 'a/m.MD'].map((path) => ({ path })),
+    ['a/m.md', 'a/M.md', 'b/m.md', 'b/M.md', 'a/m.MD'].map((path) => ({
+      path,
+    })),
     60,
   ],
   [
@@ -164,9 +184,32 @@ const random = () => {
 }
 const pick = (items) => items[Math.floor(random() * items.length)]
 const words = [
-  'alpha', 'Beta', 'gamma', 'daily', 'Log', 'notes', 'Meeting', 'readme', 'File',
-  'Finder', 'todo', 'plan', '2026', 'q3', 'draft', 'résumé', 'Über', '日本', 'λόγος',
-  'ΛΟΓΟΣ', 'İstanbul', 'straße', '😀', 'a', 'b', 'x1',
+  'alpha',
+  'Beta',
+  'gamma',
+  'daily',
+  'Log',
+  'notes',
+  'Meeting',
+  'readme',
+  'File',
+  'Finder',
+  'todo',
+  'plan',
+  '2026',
+  'q3',
+  'draft',
+  'résumé',
+  'Über',
+  '日本',
+  'λόγος',
+  'ΛΟΓΟΣ',
+  'İstanbul',
+  'straße',
+  '😀',
+  'a',
+  'b',
+  'x1',
 ]
 const joiners = ['-', '_', ' ', '.', '']
 const randomPath = () => {
@@ -175,7 +218,8 @@ const randomPath = () => {
   for (let i = 0; i <= depth; i++) {
     const count = 1 + Math.floor(random() * 3)
     let part = ''
-    for (let j = 0; j < count; j++) part += (j ? pick(joiners) : '') + pick(words)
+    for (let j = 0; j < count; j++)
+      part += (j ? pick(joiners) : '') + pick(words)
     parts.push(part)
   }
   return `${parts.join('/')}.${pick(['md', 'txt', 'markdown'])}`

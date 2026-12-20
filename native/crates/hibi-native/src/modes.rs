@@ -283,7 +283,11 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// The mode's name, and the keys typed so far.
 pub fn label(mode: &str, pending: &str, count: usize) -> String {
-    let count = (count > 0).then(|| count.to_string()).unwrap_or_default();
+    let count = if count > 0 {
+        count.to_string()
+    } else {
+        String::new()
+    };
     if pending.is_empty() && count.is_empty() {
         mode.to_owned()
     } else {

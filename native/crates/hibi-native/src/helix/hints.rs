@@ -79,12 +79,13 @@ fn after(pending: &str) -> Option<Hints> {
         ),
         "z" => (
             "View",
-            &[("t", "Line to top"), ("z", "Center line"), ("b", "Line to bottom")],
+            &[
+                ("t", "Line to top"),
+                ("z", "Center line"),
+                ("b", "Line to bottom"),
+            ],
         ),
-        "[" => (
-            "Previous",
-            &[("p", "Paragraph"), ("␣", "Add line above")],
-        ),
+        "[" => ("Previous", &[("p", "Paragraph"), ("␣", "Add line above")]),
         "]" => ("Next", &[("p", "Paragraph"), ("␣", "Add line below")]),
         _ if pending.starts_with("mr") => ("Replace with", PAIRS),
         _ => return None,
@@ -112,12 +113,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &
         row()
             .w_full()
             .gap(metrics::SPACE_3)
-            .child(
-                text(key)
-                    .font(mono)
-                    .color(color(theme.accent))
-                    .w(64.0),
-            )
+            .child(text(key).font(mono).color(color(theme.accent)).w(64.0))
             .child(text(does).font(UI).color(color(theme.ink)))
     });
     let heading = TextStyle::new(type_scale::SM, 500.0).family(SANS).lh(18.0);

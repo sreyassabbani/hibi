@@ -104,7 +104,11 @@ fn branch(rt: &mut Runtime<State>) -> (String, String) {
     type_text(rt, SECOND);
     let abandoned = text(rt);
     command(rt, 'z');
-    assert_eq!(text(rt), "# Alpha\n", "one undo takes back the typing run, as before");
+    assert_eq!(
+        text(rt),
+        "# Alpha\n",
+        "one undo takes back the typing run, as before"
+    );
     pause(rt, 10);
     type_text(rt, OTHER);
     (abandoned, text(rt))
@@ -157,7 +161,11 @@ fn an_abandoned_branch_is_listed_returned_to_and_kept_across_a_restart() {
     let mut rt = notes(&dir);
     assert_eq!(text(&rt), abandoned);
     command(&mut rt, 'z');
-    assert_eq!(text(&rt), "# Alpha\n", "kept steps group as they did before");
+    assert_eq!(
+        text(&rt),
+        "# Alpha\n",
+        "kept steps group as they did before"
+    );
     redo(&mut rt);
     assert_eq!(text(&rt), abandoned);
     history(&mut rt);

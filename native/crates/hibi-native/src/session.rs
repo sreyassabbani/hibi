@@ -338,8 +338,7 @@ impl State {
         if self.ui.prefs.editor.keep_undo {
             for note in &mut self.notes {
                 if let Origin::File(path) = &note.origin {
-                    self.history
-                        .load_undo(path, &mut note.edit, &mut note.tree);
+                    self.history.load_undo(path, &mut note.edit, &mut note.tree);
                 }
             }
         }
@@ -372,8 +371,7 @@ impl State {
             if self.ui.prefs.editor.keep_undo
                 && let Origin::File(path) = &note.origin
             {
-                self.history
-                    .load_undo(path, &mut note.edit, &mut note.tree);
+                self.history.load_undo(path, &mut note.edit, &mut note.tree);
             }
         }
         Ok(())

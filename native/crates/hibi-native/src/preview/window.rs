@@ -34,7 +34,10 @@ pub struct Window(Vec<Range<usize>>);
 
 impl Window {
     pub fn everything() -> Self {
-        Self(vec![0..usize::MAX])
+        Self(vec![Range {
+            start: 0,
+            end: usize::MAX,
+        }])
     }
 
     fn new(len: usize, seen: Option<&Range<usize>>, anchor: usize, focus: usize) -> Self {
@@ -151,24 +154,13 @@ impl Viewports {
         let edit = &s.notes[index].edit;
         let mut view = self.0[pane].borrow_mut();
         view.of(edit.model_id());
-        Window::new(
-            edit.text.len(),
-            view.seen.as_ref(),
-            edit.anchor,
-            edit.focus,
-        )
+        Window::new(edit.text.len(), view.seen.as_ref(), edit.anchor, edit.focus)
     }
 }
 
 /// Finds the bytes showing in the field `editor`, which was laid out at `field` inside a column
 /// drawn at `column`, and draws again if they are near the edge of what is drawn in full.
-pub fn track(
-    editor: &'static str,
-    pane: usize,
-    field: [f32; 4],
-    column: [f32; 4],
-    tx: &mut Tx,
-) {
+pub fn track(editor: &'static str, pane: usize, field: [f32; 4], column: [f32; 4], tx: &mut Tx) {
     tx.live_only();
     let [x, y, w, h] = field;
     let top = y.max(column[1]) + 1.0;

@@ -245,9 +245,8 @@ impl Engine<'_> {
             .enumerate()
             .map(|(i, &caret)| {
                 let kept = session.kept.get(i).filter(|k| !k.is_empty());
-                let same = |from: usize, kept: &str| {
-                    text.get(from..from + kept.len()) == Some(kept)
-                };
+                let same =
+                    |from: usize, kept: &str| text.get(from..from + kept.len()) == Some(kept);
                 match (session.kind, kept, each) {
                     (Kind::Before, Some(kept), _) if same(caret, kept) => {
                         Range::new(caret + kept.len(), caret)

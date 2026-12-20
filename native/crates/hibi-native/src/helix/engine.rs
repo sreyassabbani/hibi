@@ -10,9 +10,7 @@ use super::motion::{self, Word, line_end, line_of, line_offset};
 use super::object;
 use super::range::{Range, Selection};
 use crate::editing;
-use crate::modes::{
-    Registers, UNNAMED, line, line_start, line_tail, next_grapheme, prev_grapheme,
-};
+use crate::modes::{Registers, UNNAMED, line, line_start, line_tail, next_grapheme, prev_grapheme};
 
 mod edits;
 mod insert;
@@ -285,9 +283,9 @@ impl Engine<'_> {
             return;
         }
         let prefix = match key {
-            K::Char(c @ ('g' | 'm' | 'z' | 'r' | 'f' | 'F' | 't' | 'T' | ' ' | '"' | '[' | ']')) => {
-                Some(c)
-            }
+            K::Char(
+                c @ ('g' | 'm' | 'z' | 'r' | 'f' | 'F' | 't' | 'T' | ' ' | '"' | '[' | ']'),
+            ) => Some(c),
             _ => None,
         };
         if let Some(prefix) = prefix {
@@ -350,7 +348,7 @@ impl Engine<'_> {
             K::Char('(') => self.rotate(-(count as isize)),
             K::Char(')') => self.rotate(count as isize),
             K::Char('x') => self.extend_lines(count),
-            K::Char('X') => self.to_line_bounds(),
+            K::Char('X') => self.extend_to_line_bounds(),
             K::Alt('x') => self.shrink_to_line_bounds(),
             K::Char('%') => {
                 let all = Range::new(0, self.edit.text.len());
@@ -479,8 +477,7 @@ impl Engine<'_> {
                 let selection = self.selection();
                 let text = &self.edit.text;
                 let selection = selection.map(text, |r| {
-                    object::matching(text, r)
-                        .map_or(r, |at| r.put_cursor(text, at, extend))
+                    object::matching(text, r).map_or(r, |at| r.put_cursor(text, at, extend))
                 });
                 self.set(selection);
             }

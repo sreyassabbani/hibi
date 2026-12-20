@@ -84,10 +84,7 @@ pub fn paragraph(text: &str, at: usize, around: bool, count: usize) -> Option<Ra
         }
     }
     let end = if around { end } else { inside };
-    Some(Range::new(
-        line_offset(text, first),
-        line_offset(text, end),
-    ))
+    Some(Range::new(line_offset(text, first), line_offset(text, end)))
 }
 
 /// The `skip`th bracket left open before `at`.

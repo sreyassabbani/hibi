@@ -97,7 +97,11 @@ fn unsaved_text_comes_back_over_an_unchanged_file_and_waits_for_an_edit_to_autos
     let typed = crash(&dir, "Not yet saved. ");
     let mut rt = start(&dir, |s| s.ui.prefs.autosave.enabled = true);
     assert!(rt.state.recovery.offering() && rt.state.modal());
-    let shown: String = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    let shown: String = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
     assert!(shown.contains("Get back unsaved text?"), "{shown}");
     assert!(shown.contains("Opens the note with this text as unsaved changes."));
     click(&mut rt, "recovery-restore-0");

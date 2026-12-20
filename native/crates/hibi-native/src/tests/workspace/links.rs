@@ -75,7 +75,11 @@ fn an_open_note_takes_the_new_links_as_an_undoable_edit() {
     let expected = before.replace(INDEX, UPDATED);
     assert_eq!(note.edit.text, expected, "the unsaved text stays");
     assert_eq!(note.edit.history_len().0, history + 1, "one undo step");
-    assert_eq!(dir.read("workspace/Index.md"), UPDATED, "without the unsaved text");
+    assert_eq!(
+        dir.read("workspace/Index.md"),
+        UPDATED,
+        "without the unsaved text"
+    );
     assert_eq!(note.original, UPDATED);
     assert_eq!(note.conflict, None);
     assert!(note.changed());
@@ -110,7 +114,11 @@ fn a_clean_open_note_stays_clean_and_the_moved_one_follows() {
     assert!(!plan.changed());
     let index = &rt.state.notes[0];
     assert_eq!(index.edit.text, dir.read("workspace/Index.md"));
-    assert!(index.edit.text.contains("[it](Plan.md)"), "{}", index.edit.text);
+    assert!(
+        index.edit.text.contains("[it](Plan.md)"),
+        "{}",
+        index.edit.text
+    );
     assert!(!index.changed());
     // Another frame of watching finds nothing changed outside.
     std::thread::sleep(Duration::from_millis(400));
@@ -146,7 +154,10 @@ fn a_vault_with_updates_off_asks_before_each_move() {
             settle(&mut rt);
         }
         assert!(!rt.state.modal(), "{button}");
-        assert!(dir.0.join("workspace/notes/Road map.md").exists(), "{button}");
+        assert!(
+            dir.0.join("workspace/notes/Road map.md").exists(),
+            "{button}"
+        );
         let index = if updated { UPDATED } else { INDEX };
         assert_eq!(dir.read("workspace/Index.md"), index, "{button}");
     }
@@ -180,7 +191,10 @@ fn a_read_only_referrer_stops_the_rename_before_anything_changes() {
     expand(&mut rt, "notes");
     rename(&mut rt, "notes/Plan.md", "Road map");
     let error = rt.state.error.clone().unwrap();
-    assert!(error.contains("notes/Other.md") && error.contains("read-only"), "{error}");
+    assert!(
+        error.contains("notes/Other.md") && error.contains("read-only"),
+        "{error}"
+    );
     assert!(dir.0.join("workspace/notes/Plan.md").exists());
     assert_eq!(dir.read("workspace/Index.md"), INDEX);
     assert_eq!(rt.state.notes[0].edit.text, INDEX);
@@ -206,7 +220,11 @@ fn a_referrer_changed_outside_keeps_both_its_edits_and_the_outside_ones() {
     assert_eq!(dir.read("workspace/Index.md"), "Theirs [[Road map]].\n");
     let note = &rt.state.notes[0];
     assert_eq!(note.edit.text, mine.replace(INDEX, UPDATED));
-    assert_eq!(note.conflict, Some(Conflict::Changed), "the choice stays theirs");
+    assert_eq!(
+        note.conflict,
+        Some(Conflict::Changed),
+        "the choice stays theirs"
+    );
 }
 
 #[test]
@@ -224,5 +242,8 @@ fn history_and_recent_workspaces_follow_a_move() {
     assert!(rt.state.recent.contains(&dir.0.join("workspace/ideas")));
     rt.update(crate::history::show);
     settle(&mut rt);
-    assert!(rt.find("history-version-0").is_some(), "versions came along");
+    assert!(
+        rt.find("history-version-0").is_some(),
+        "versions came along"
+    );
 }

@@ -118,7 +118,7 @@ fn motion(text: &str, at: usize, command: char, count: usize) -> Option<usize> {
         'G' => text
             .match_indices('\n')
             .map(|(n, _)| n + 1)
-            .last()
+            .next_back()
             .unwrap_or(0),
         'g' => text
             .match_indices('\n')

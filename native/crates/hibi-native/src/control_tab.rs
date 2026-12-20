@@ -24,7 +24,7 @@ pub fn watch(app: AppHandle<State>) {
             return event.as_ptr();
         }
         let shift = held(NSEventModifierFlags::Shift);
-        let _ = app.update(move |s: &mut State, tx| {
+        app.update(move |s: &mut State, tx| {
             let event = KeyEvent {
                 key: Key::Tab,
                 mods: Mods {

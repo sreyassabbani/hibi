@@ -103,9 +103,7 @@ impl Standing {
                 "The file changed after this text was written. It opens as a separate note, \
                  and the file stays as it is."
             }
-            Self::Missing => {
-                "The file was moved or deleted. This text opens as a separate note."
-            }
+            Self::Missing => "The file was moved or deleted. This text opens as a separate note.",
             Self::Untitled => "This note was never saved. It opens as a new note.",
         }
     }
@@ -299,7 +297,7 @@ impl Journal {
                 remove(&folder.join(name));
             }
         }
-        self.waiting.sort_by(|a, b| b.time.cmp(&a.time));
+        self.waiting.sort_by_key(|a| std::cmp::Reverse(a.time));
         Ok(())
     }
 
@@ -353,10 +351,11 @@ impl Journal {
             .collect();
         for i in settled {
             if let Some(copy) = self.written.remove(&i) {
-                self.writer.run("Couldn’t remove a recovery copy.".into(), move || {
-                    remove(&copy.file);
-                    Ok(())
-                });
+                self.writer
+                    .run("Couldn’t remove a recovery copy.".into(), move || {
+                        remove(&copy.file);
+                        Ok(())
+                    });
             }
             self.too_large.remove(&i);
         }
@@ -731,7 +730,10 @@ pub fn overlay(s: &State, theme: &Colors, window: (f32, f32), k: &Kit, overlays:
             .gap(metrics::SPACE_1)
             .child(
                 text(copy.name.clone())
-                    .font(TextStyle { weight: 600.0, ..UI })
+                    .font(TextStyle {
+                        weight: 600.0,
+                        ..UI
+                    })
                     .color(ink)
                     .wrap(),
             );
@@ -744,8 +746,17 @@ pub fn overlay(s: &State, theme: &Colors, window: (f32, f32), k: &Kit, overlays:
         ));
         if !copy.preview.is_empty() {
             // As a block quote: indented, fainter, its line breaks run together.
-            let quote = copy.preview.split_whitespace().collect::<Vec<_>>().join(" ");
-            item = item.child(col().w_full().pl(metrics::SPACE_4).child(line(quote, muted)));
+            let quote = copy
+                .preview
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            item = item.child(
+                col()
+                    .w_full()
+                    .pl(metrics::SPACE_4)
+                    .child(line(quote, muted)),
+            );
         }
         item = item
             .child(line(copy.standing.description().into(), ink))

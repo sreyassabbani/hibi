@@ -22,17 +22,33 @@ struct Palette {
 /// Hibi's bundled `hibi-light` / `hibi-dark` tokens.
 fn palette(dark: bool) -> Palette {
     if dark {
-        Palette { bg: Color::srgb(0x181818), ink: Color::srgb(0xe4e9e9), muted: Color::srgb(0x96a1a1), accent: Color::srgb(0x81cdd1) }
+        Palette {
+            bg: Color::srgb(0x181818),
+            ink: Color::srgb(0xe4e9e9),
+            muted: Color::srgb(0x96a1a1),
+            accent: Color::srgb(0x81cdd1),
+        }
     } else {
-        Palette { bg: Color::srgb(0xffffff), ink: Color::srgb(0x1b2021), muted: Color::srgb(0x596363), accent: Color::srgb(0x066166) }
+        Palette {
+            bg: Color::srgb(0xffffff),
+            ink: Color::srgb(0x1b2021),
+            muted: Color::srgb(0x596363),
+            accent: Color::srgb(0x066166),
+        }
     }
 }
 
 const SANS: Family = Family::Named("Geist");
 const MONO: Family = Family::Named("Geist Mono");
 /// `text-rendering: optimizeLegibility` turns on kerning and ligatures, as Parley does by default.
-const H1: TextStyle = TextStyle::new(30.0, 600.0).family(SANS).lh(40.0).tracking(-0.6);
-const H2: TextStyle = TextStyle::new(24.0, 600.0).family(SANS).lh(32.0).tracking(-0.48);
+const H1: TextStyle = TextStyle::new(30.0, 600.0)
+    .family(SANS)
+    .lh(40.0)
+    .tracking(-0.6);
+const H2: TextStyle = TextStyle::new(24.0, 600.0)
+    .family(SANS)
+    .lh(32.0)
+    .tracking(-0.48);
 const BODY: TextStyle = TextStyle::new(16.0, 400.0).family(SANS).lh(26.0);
 const SMALL: TextStyle = TextStyle::new(13.6, 400.0).family(SANS).lh(22.0);
 const CODE: TextStyle = TextStyle::new(13.0, 400.0).family(MONO).lh(20.0);
@@ -44,11 +60,17 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
     let block = |content: &'static str, style: TextStyle, color: Color| {
         text(content).w_full().wrap().font(style).color(color)
     };
-    let links = rich(LINKS, vec![Span::new(0, 10).color(p.accent), Span::new(36, 39).color(p.accent)])
-        .w_full()
-        .wrap()
-        .font(BODY)
-        .color(p.ink);
+    let links = rich(
+        LINKS,
+        vec![
+            Span::new(0, 10).color(p.accent),
+            Span::new(36, 39).color(p.accent),
+        ],
+    )
+    .w_full()
+    .wrap()
+    .font(BODY)
+    .color(p.ink);
     col()
         .w_full()
         .h_full()
@@ -100,7 +122,10 @@ fn main() {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(300));
             for (name, at) in rune::marks::marks() {
-                println!("launch-mark {name} {}", (age + at.saturating_duration_since(main_at)).as_micros());
+                println!(
+                    "launch-mark {name} {}",
+                    (age + at.saturating_duration_since(main_at)).as_micros()
+                );
             }
             if let Some(ms) = rune::env::var("HIBI_QUIT_MS").and_then(|v| v.parse::<u64>().ok()) {
                 std::thread::sleep(std::time::Duration::from_millis(ms));

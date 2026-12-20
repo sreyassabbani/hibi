@@ -153,9 +153,8 @@ fn move_with(
     let failure = rewrites.iter().zip(&staged).find_map(|(rewrite, staged)| {
         let target = relocated(&rewrite.path, from, &to);
         before_commit(&target);
-        let commit = unchanged(root, &target, &rewrite.before).and_then(|()| {
-            fs::rename(root.join(relocated(staged, from, &to)), root.join(&target))
-        });
+        let commit = unchanged(root, &target, &rewrite.before)
+            .and_then(|()| fs::rename(root.join(relocated(staged, from, &to)), root.join(&target)));
         match commit {
             Ok(()) => {
                 committed += 1;
@@ -260,10 +259,15 @@ mod tests {
             move_rewriting(dir.path(), "notes", "kept", &rewrites).unwrap(),
             "kept"
         );
-        assert_eq!(files(&dir), ["index.md", "kept/a.md", "kept/b.md", "other/c.md"]);
+        assert_eq!(
+            files(&dir),
+            ["index.md", "kept/a.md", "kept/b.md", "other/c.md"]
+        );
         assert_eq!(read(&dir, "index.md"), "index new");
         assert_eq!(read(&dir, "kept/a.md"), "a new");
-        let mode = fs::metadata(dir.path().join("index.md")).unwrap().permissions();
+        let mode = fs::metadata(dir.path().join("index.md"))
+            .unwrap()
+            .permissions();
         assert_eq!(mode.mode() & 0o777, 0o640);
     }
 
@@ -272,7 +276,10 @@ mod tests {
         let dir = fixture();
         let rewrites = vec![rewrite(&dir, "notes/a.md", "a new")];
         move_rewriting(dir.path(), "notes/a.md", "notes/A.md", &rewrites).unwrap();
-        assert_eq!(files(&dir), ["index.md", "notes/A.md", "notes/b.md", "other/c.md"]);
+        assert_eq!(
+            files(&dir),
+            ["index.md", "notes/A.md", "notes/b.md", "other/c.md"]
+        );
         assert_eq!(read(&dir, "notes/A.md"), "a new");
     }
 
@@ -286,7 +293,10 @@ mod tests {
             let err = move_rewriting(dir.path(), "notes/a.md", "a.md", &rewrites).unwrap_err();
             fs::set_permissions(&path, fs::Permissions::from_mode(restore)).unwrap();
             assert!(err.to_string().contains("other/c.md"), "{err}");
-            assert_eq!(files(&dir), ["index.md", "notes/a.md", "notes/b.md", "other/c.md"]);
+            assert_eq!(
+                files(&dir),
+                ["index.md", "notes/a.md", "notes/b.md", "other/c.md"]
+            );
             assert_eq!(read(&dir, "index.md"), "[[a]]");
         }
     }
@@ -300,7 +310,10 @@ mod tests {
         dir.write("other/c.md", "someone else's edit");
         let err = move_rewriting(dir.path(), "notes/a.md", "a.md", &rewrites).unwrap_err();
         assert!(err.to_string().contains("changed outside Hibi"), "{err}");
-        assert_eq!(files(&dir), ["index.md", "notes/a.md", "notes/b.md", "other/c.md"]);
+        assert_eq!(
+            files(&dir),
+            ["index.md", "notes/a.md", "notes/b.md", "other/c.md"]
+        );
         assert_eq!(read(&dir, "index.md"), "[[a]]");
     }
 
@@ -315,8 +328,14 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert!(err.to_string().starts_with("The rename was rolled back."), "{err}");
-        assert_eq!(files(&dir), ["index.md", "notes/a.md", "notes/b.md", "other/c.md"]);
+        assert!(
+            err.to_string().starts_with("The rename was rolled back."),
+            "{err}"
+        );
+        assert_eq!(
+            files(&dir),
+            ["index.md", "notes/a.md", "notes/b.md", "other/c.md"]
+        );
         assert_eq!(read(&dir, "index.md"), "[[a]]");
         assert_eq!(read(&dir, "notes/a.md"), "[[b]]");
         assert_eq!(read(&dir, "other/c.md"), "theirs");
@@ -334,7 +353,10 @@ mod tests {
         })
         .unwrap_err();
         let message = err.to_string();
-        assert!(message.contains("Changed files were preserved (index.md)"), "{message}");
+        assert!(
+            message.contains("Changed files were preserved (index.md)"),
+            "{message}"
+        );
         assert_eq!(read(&dir, "index.md"), "edited after the update");
         assert_eq!(read(&dir, "notes/a.md"), "[[b]]");
     }

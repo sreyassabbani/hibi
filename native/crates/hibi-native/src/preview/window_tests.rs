@@ -26,7 +26,10 @@ fn long_note() -> String {
     out.push_str("## Tail heading\n\n");
     out.push_str("Unique needle offscreen_target_99 with **tail bold**.\n\n");
     out.push_str("- [ ] tail_task item\n");
-    assert!(out.len() > 16_000, "fixture should exceed the long threshold");
+    assert!(
+        out.len() > 16_000,
+        "fixture should exceed the long threshold"
+    );
     out
 }
 
@@ -241,12 +244,10 @@ fn long_note_checkbox_and_link_targets_are_kept() {
         "offscreen checkbox toggle target should stay cached"
     );
     assert!(
-        preview
-            .hits
-            .iter()
-            .any(|hit| hit.action == crate::preview::Action::Url("https://example.org/0".into())
-                && hit.range.start <= link_at
-                || hit.action == crate::preview::Action::Url("https://example.org/0".into())),
+        preview.hits.iter().any(|hit| hit.action
+            == crate::preview::Action::Url("https://example.org/0".into())
+            && hit.range.start <= link_at
+            || hit.action == crate::preview::Action::Url("https://example.org/0".into())),
         "link target should stay cached"
     );
 }
