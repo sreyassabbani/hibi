@@ -192,6 +192,7 @@ pub struct State {
     pub vim: crate::vim::Vim,
     pub backlinks: Backlinks,
     pub menus: Menus,
+    pub explorer: crate::explorer::Explorer,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
     pub trash: fn(&Path) -> std::io::Result<()>,
 }
@@ -234,6 +235,7 @@ impl State {
             vim: Default::default(),
             backlinks: Backlinks::default(),
             menus: Menus::default(),
+            explorer: Default::default(),
             trash: hibi_workspace::ops::trash,
         };
         if let Some(path) = path {

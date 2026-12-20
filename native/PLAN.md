@@ -27,10 +27,15 @@ file against the last saved copy before writing. Change shortcuts in
 **Settings → Hotkeys**. Quitting with edits asks for confirmation, including
 edits in closed tabs.
 
+Drag a file or folder onto a folder to move it there, or below the last row to
+move it to the workspace root. A file row stands for its folder. A move never
+replaces anything, and open tabs keep their text and undo history. Unlike
+Electron, a closed folder also opens when a dragged row rests on it.
+
 Differences from Electron in the file explorer: **New file** creates the empty
 file at once instead of keeping it in memory until the first save, rows select
-one at a time, rows can’t be dragged to move them,
-and renaming a note doesn't rewrite links to it in Obsidian vaults.
+one at a time, and renaming a note doesn't rewrite links to it in Obsidian
+vaults.
 
 Side-by-side view (⌘⇧\) shows Markdown source next to formatted text, or a
 `.typ` or `.tex` file's source next to its pages. The Markdown panes share

@@ -15,7 +15,7 @@ use crate::sidebar::{self, Backlinks, View};
 use crate::{UI, color, ui};
 
 const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
-const TREE: &str = "workspace-tree";
+pub const TREE: &str = "workspace-tree";
 
 /// The folder whose notes the sidebar lists.
 pub struct Workspace {
@@ -580,20 +580,21 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
     // The shared highlight marks the selection instead.
     style.selected = Color::TRANSPARENT;
     let active = color(theme.active);
-    Tree::new(
+    let (kit, colors) = (k.clone(), theme.clone());
+    let tree = Tree::new(
         |s: &State| &s.workspace.as_ref().expect("workspace").tree,
         |s: &mut State| &mut s.workspace.as_mut().expect("workspace").tree,
         FileNode::label,
     )
     .row(|node, row| TreeItem::file(node, row))
-    .row_el(move |s: &State, _, row, el| {
+    .row_el(move |s: &State, _, row, mut el| {
         let tree = &s.workspace.as_ref().expect("workspace").tree;
         if tree.is_selected(row.id) {
-            ui::selected(el, sidebar::SELECTION, active, 0.0)
-        } else {
-            el
+            el = ui::selected(el, sidebar::SELECTION, active, 0.0);
         }
+        crate::explorer::row_el(s, row.id, el, &kit, &colors)
     })
+    .on_drag_payload(crate::explorer::drag)
     .style(style)
     .name("Workspace files")
     .open_on_click(true)
@@ -601,7 +602,8 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
     .on_background_menu(|s: &mut State, at, _| menus::open(s, Target::Root, at))
     .on_rename(State::commit_rename)
     .on_open(|s: &mut State, id, tx| s.open_workspace_file(id, tx))
-    .build(s, k)
+    .build(s, k);
+    crate::explorer::background(s, tree, k)
 }
 
 /// The notice above a note whose file changed or went away, as Electron's document notice.

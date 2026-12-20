@@ -79,22 +79,20 @@ impl State {
         let Some(root) = self.root() else {
             return Ok(());
         };
+        if !copy {
+            return self.move_entry(rel, destination);
+        }
         if self.is_open(&root.join(destination)) {
             return Err(io::Error::other(
                 "A document is open at that location. Choose another name or location.",
             ));
         }
-        if copy {
-            ops::copy_to(&root, rel, destination)?;
-            self.rescan();
-        } else {
-            let to = ops::move_to(&root, rel, destination)?;
-            self.moved(&root, rel, &to);
-        }
+        ops::copy_to(&root, rel, destination)?;
+        self.rescan();
         Ok(())
     }
 
-    fn is_open(&self, path: &Path) -> bool {
+    pub(crate) fn is_open(&self, path: &Path) -> bool {
         self.notes
             .iter()
             .any(|note| matches!(&note.origin, Origin::File(p) if p == path))
@@ -102,7 +100,7 @@ impl State {
 
     /// Follows an entry that moved from `from` to `to`: open notes keep their text, history and
     /// unsaved edits under the new path, and open folders stay open.
-    fn moved(&mut self, root: &Path, from: &str, to: &str) {
+    pub(crate) fn moved(&mut self, root: &Path, from: &str, to: &str) {
         let (old, new) = (root.join(from), root.join(to));
         for note in &mut self.notes {
             let Origin::File(path) = &mut note.origin else {

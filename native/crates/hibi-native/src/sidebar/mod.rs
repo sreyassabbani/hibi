@@ -169,7 +169,8 @@ pub fn show_right(s: &mut State, view: Option<View>, tx: &mut Tx) {
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let searched = search::poll(s, now, tx);
-    backlinks::poll(s, now, tx) || searched
+    let opened = crate::explorer::poll(s, now, tx);
+    backlinks::poll(s, now, tx) || searched || opened
 }
 
 /// The view buttons over the sidebar, in the title bar.
