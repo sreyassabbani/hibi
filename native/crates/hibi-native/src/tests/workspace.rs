@@ -4,6 +4,7 @@ mod explorer;
 mod files;
 mod links;
 mod navigation;
+mod resize;
 
 use super::*;
 use crate::session::Conflict;

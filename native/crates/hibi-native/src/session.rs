@@ -168,6 +168,7 @@ pub struct State {
     pub sidebar: bool,
     pub right_sidebar: bool,
     pub right_view: Option<View>,
+    pub sidebar_resize: crate::sidebar::Resize,
     /// What the sidebar shows.
     pub view: View,
     pub panes: crate::panes::Panes,
@@ -214,6 +215,7 @@ impl State {
             sidebar: true,
             right_sidebar: false,
             right_view: None,
+            sidebar_resize: crate::sidebar::Resize::default(),
             view: View::default(),
             panes: Default::default(),
             block_drag: Default::default(),

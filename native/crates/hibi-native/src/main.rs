@@ -102,7 +102,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .children((!s.zen).then(|| sidebar::sidebar(s, theme, &kit)))
+                .children((!s.zen).then(|| sidebar::sidebar(s, cx, theme, &kit)))
                 // The bar belongs to the page, so the sidebar runs the window's full height.
                 .child(
                     col()
