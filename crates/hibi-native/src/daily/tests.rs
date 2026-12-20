@@ -1,13 +1,16 @@
-//! Daily notes driven through `Runtime`: the `@` menu, Open today's note and the settings.
+//! Daily notes driven through `Runtime`: the `@` menu, Open today's note, the settings and the
+//! daily log over temporary folders and Git repositories.
 
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
-use hibi_workspace::daily::{Layout, Zoned};
+use hibi_workspace::daily::{Layout, Span, Zoned, label};
 use rune::{Env, Ime, Key, KeyEvent, Mods, Runtime};
 
 use crate::app;
-use crate::session::State;
+use crate::session::{Origin, State};
 use crate::settings::Section;
 
 const DT: f64 = 1.0 / 60.0;
@@ -36,12 +39,37 @@ impl Dir {
     fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.0.join(rel)).unwrap_or_default()
     }
+
+    fn git(&self, when: &Zoned, args: &[&str]) {
+        let date = format!("@{} +0000", when.timestamp().as_second());
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&self.0)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(args)
+            .env("GIT_AUTHOR_DATE", &date)
+            .env("GIT_COMMITTER_DATE", &date)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn commit(&self, when: &Zoned) {
+        self.git(when, &["add", "-A"]);
+        self.git(when, &["commit", "-qm", "x", "--allow-empty"]);
+    }
 }
 
 impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn days(offset: i64) -> Zoned {
+    Zoned::now().checked_add(Span::new().days(offset)).unwrap()
 }
 
 fn note_of(when: &Zoned) -> String {
@@ -86,6 +114,27 @@ fn command(rt: &mut Runtime<State>, key: char) {
 fn text(rt: &Runtime<State>) -> &str {
     let i = rt.state.active_note().unwrap();
     &rt.state.notes[i].edit.text
+}
+
+/// Lets the app's clock and the folder's watcher run.
+fn wait(rt: &mut Runtime<State>, what: &str, done: impl Fn(&Runtime<State>) -> bool) {
+    for _ in 0..400 {
+        if done(rt) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        rt.frame(0.25);
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// Lets any run that a change would start finish.
+fn rest(rt: &mut Runtime<State>) {
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(20));
+        rt.frame(0.25);
+    }
+    wait(rt, "the log to finish", |rt| !rt.state.daily.busy());
 }
 
 fn vault() -> Dir {
@@ -257,6 +306,9 @@ fn without_daily_notes_there_is_no_menu_and_no_command() {
     rt.update(|s: &mut State, tx| crate::daily::open_today(s, tx));
     rt.frame(DT);
     assert!(!dir.0.join(note_of(&Zoned::now())).exists());
+    // The log needs daily notes too.
+    rest(&mut rt);
+    assert!(!dir.0.join(note_of(&Zoned::now())).exists());
 }
 
 #[test]
@@ -296,4 +348,351 @@ fn the_switches_save_and_the_log_waits_for_daily_notes() {
     rt.click("ws-daily-log");
     rt.frame(DT);
     assert!(prefs(&rt).daily_log);
+    // Turning it on reads the folder.
+    let today = note_of(&Zoned::now());
+    wait(&mut rt, "the log", |_| {
+        dir.read(&today).contains("[[Note]]")
+    });
+}
+
+const EMPTY: &str = "%% LIST CREATED %%\n%% END %%\n%% LIST MODIFIED %%\n%% END %%\n%% LIST DELETED %%\n%% END %%\n";
+
+fn lists(created: &[&str], modified: &[&str], deleted: &[&str]) -> String {
+    let block = |name: &str, entries: &[&str]| {
+        let rows: String = entries.iter().map(|e| format!("- [[{e}]]\n")).collect();
+        format!("%% LIST {name} %%\n{rows}%% END %%\n")
+    };
+    block("CREATED", created) + &block("MODIFIED", modified) + &block("DELETED", deleted)
+}
+
+fn repository() -> Dir {
+    let dir = Dir::new();
+    dir.git(&days(-3), &["init", "-q"]);
+    for (path, text) in [
+        ("Plan.md", "plan\n"),
+        ("Old name.md", "old\n"),
+        ("Gone.md", "gone\n"),
+        ("School/Array.md", "a\n"),
+        ("Array.md", "a\n"),
+    ] {
+        dir.file(path, text);
+    }
+    dir.commit(&days(-2));
+    dir
+}
+
+#[test]
+fn the_log_follows_git_and_the_folder_while_hibi_runs() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    // Before Hibi opened: one change committed today, one not committed.
+    dir.file("Café notes.md", "x\n");
+    dir.commit(&Zoned::now());
+    dir.file("School/Array.md", "b\n");
+    let mut rt = open(&dir, true, true, true);
+    wait(&mut rt, "the first log", |_| !dir.read(&today).is_empty());
+    assert_eq!(
+        dir.read(&today),
+        lists(&["Café notes"], &["School/Array"], &[])
+    );
+    assert!(
+        rt.state.listed_files().contains(&today),
+        "the tree shows the new note"
+    );
+    assert!(rt.state.notes.is_empty(), "nothing was opened");
+
+    // Another app renames, deletes and writes.
+    std::fs::rename(dir.0.join("Old name.md"), dir.0.join("new name.md")).unwrap();
+    std::fs::remove_file(dir.0.join("Gone.md")).unwrap();
+    dir.file("Plan.md", "changed\n");
+    let expected = lists(
+        &["Café notes", "new name"],
+        &["Plan", "School/Array"],
+        &["Gone", "Old name"],
+    );
+    wait(&mut rt, "the changes", |_| dir.read(&today) == expected);
+    rest(&mut rt);
+    let written = std::fs::metadata(dir.0.join(&today))
+        .unwrap()
+        .modified()
+        .unwrap();
+    rest(&mut rt);
+    assert_eq!(dir.read(&today), expected);
+    assert_eq!(
+        std::fs::metadata(dir.0.join(&today))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        written,
+        "writing the log doesn't set it off again"
+    );
+}
+
+#[test]
+fn an_open_note_takes_the_log_into_its_buffer_without_disturbing_typing() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    dir.file(&today, "# Sunday\n\n");
+    let mut rt = open(&dir, true, true, false);
+    show(&mut rt, &today);
+    let end = text(&rt).len();
+    rt.state.notes[0].edit.set_caret(end);
+    rt.frame(DT);
+    typed(&mut rt, "unsaved words");
+    let caret = rt.state.notes[0].edit.focus;
+    let on_disk = dir.read(&today);
+
+    dir.file("Plan.md", "changed\n");
+    let expected = format!(
+        "# Sunday\n\nunsaved words\n\n{}",
+        lists(&[], &["Plan"], &[])
+    );
+    wait(&mut rt, "the log in the buffer", |rt| text(rt) == expected);
+    assert_eq!(rt.state.notes[0].edit.focus, caret);
+    assert_eq!(rt.state.notes[0].edit.anchor, caret);
+    assert_eq!(
+        dir.read(&today),
+        on_disk,
+        "autosave is off, the buffer waits"
+    );
+    // One undo takes back the typing, and the log with it isn't put back over the undo.
+    command(&mut rt, 'z');
+    assert_eq!(text(&rt), "# Sunday\n\n");
+    rest(&mut rt);
+    assert_eq!(text(&rt), "# Sunday\n\n");
+    press(&mut rt, Key::Command('z'), Mods::CMD | Mods::SHIFT);
+    assert_eq!(text(&rt), expected);
+}
+
+#[test]
+fn the_log_arriving_leaves_an_open_at_menu_open() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    dir.file(&today, "");
+    let mut rt = open(&dir, true, true, false);
+    show(&mut rt, &today);
+    typed(&mut rt, "see @");
+    assert!(rt.find("daily-menu").is_some());
+    dir.file("Plan.md", "changed\n");
+    wait(&mut rt, "the log", |rt| text(rt).contains("[[Plan]]"));
+    rt.frame(DT);
+    assert!(rt.find("daily-menu").is_some());
+}
+
+#[test]
+fn with_autosave_off_an_untouched_open_note_is_not_left_unsaved() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    dir.file(&today, "start\n");
+    let mut rt = open(&dir, true, true, false);
+    show(&mut rt, &today);
+    dir.file("Plan.md", "changed\n");
+    let expected = format!("start\n\n{}", lists(&[], &["Plan"], &[]));
+    wait(&mut rt, "the log", |_| dir.read(&today) == expected);
+    assert_eq!(text(&rt), expected);
+    assert!(!rt.state.notes[0].changed());
+}
+
+#[test]
+fn a_long_open_note_keeps_its_scroll_when_the_log_arrives() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    let long: String = (0..150).map(|i| format!("line {i}\n\n")).collect();
+    dir.file(&today, &long);
+    let mut rt = open(&dir, true, true, false);
+    show(&mut rt, &today);
+    rt.click("note-editor");
+    rt.state.notes[0].edit.set_caret(long.len());
+    rt.frame(DT);
+    rt.settle_all();
+    for at in [0.0, 600.0] {
+        rt.update(|s: &mut State, tx| tx.scroll_to_instant(s.pane().scroller(), 0.0, at));
+        rt.frame(DT);
+        rt.settle_all();
+        let before = rt.state.scrolled_to();
+        assert!((before - at).abs() < 1.0, "{before}");
+        dir.file("Plan.md", &format!("changed {at}\n"));
+        dir.file(&format!("New at {at}.md"), "x\n");
+        wait(&mut rt, "the log in the buffer", |rt| {
+            text(rt).contains(&format!("New at {at}"))
+        });
+        rt.frame(DT);
+        rt.frame(DT);
+        assert!(
+            (rt.state.scrolled_to() - before).abs() < 1.0,
+            "{before} became {}",
+            rt.state.scrolled_to()
+        );
+        assert_eq!(rt.state.notes[0].edit.focus, long.len());
+    }
+}
+
+#[test]
+fn autosave_writes_the_buffered_log_and_it_waits_for_typing_and_composition() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    dir.file(&today, "start\n");
+    let mut rt = open(&dir, true, true, true);
+    show(&mut rt, &today);
+    rt.state.notes[0].edit.set_caret(0);
+    rest(&mut rt);
+    assert_eq!(dir.read(&today), "start\n", "nothing changed today");
+
+    // Composing text holds it back.
+    rt.ime(Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+    rt.frame(DT);
+    dir.file("Plan.md", "changed\n");
+    rest_while_composing(&mut rt);
+    assert!(!text(&rt).contains("LIST"));
+    rt.ime(Ime::Preedit(String::new(), None, Vec::new()));
+    typed(&mut rt, "你");
+    assert!(!text(&rt).contains("LIST"), "typed a moment ago");
+    let expected = format!("你start\n\n{}", lists(&[], &["Plan"], &[]));
+    wait(&mut rt, "autosave", |_| dir.read(&today) == expected);
+    assert_eq!(text(&rt), expected);
+    assert_eq!(rt.state.notes[0].edit.focus, "你".len());
+}
+
+fn rest_while_composing(rt: &mut Runtime<State>) {
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(20));
+        rt.frame(0.25);
+    }
+}
+
+#[test]
+fn present_blocks_are_replaced_in_place_and_other_bytes_stay() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    let before = crlf(&format!("top [x]\n{EMPTY}\nafter the lists, no newline"));
+    dir.file(&today, &before);
+    dir.file("Plan.md", "changed\n");
+    let mut rt = open(&dir, true, true, true);
+    let expected = crlf(&format!(
+        "top [x]\n{}\nafter the lists, no newline",
+        lists(&[], &["Plan"], &[])
+    ));
+    wait(&mut rt, "the log", |_| dir.read(&today) == expected);
+}
+
+#[test]
+fn the_latest_earlier_day_only_gains_what_its_history_shows() {
+    let dir = repository();
+    let then = days(-1);
+    let yesterday = note_of(&then);
+    let older = note_of(&days(-2));
+    dir.file(&older, EMPTY);
+    // Yesterday's note, as older tools wrote it, with one entry history doesn't have.
+    dir.file(
+        &yesterday,
+        "%% LIST CREATED %%\n- [Kept by hand]\n%% END %%\n%% LIST MODIFIED %%\n- [Plan]\n%% END %%\n%% LIST DELETED %%\n%% END %%\n",
+    );
+    dir.file("Plan.md", "yesterday\n");
+    dir.file("Array.md", "yesterday\n");
+    std::fs::remove_file(dir.0.join("Gone.md")).unwrap();
+    dir.commit(&then);
+    let mut rt = open(&dir, true, true, true);
+    let expected = "%% LIST CREATED %%\n- [Kept by hand]\n%% END %%\n%% LIST MODIFIED %%\n- [Plan]\n- [[Array]]\n%% END %%\n%% LIST DELETED %%\n- [[Gone]]\n%% END %%\n";
+    wait(&mut rt, "yesterday", |_| dir.read(&yesterday) == expected);
+    rest(&mut rt);
+    assert_eq!(dir.read(&yesterday), expected);
+    assert_eq!(dir.read(&older), EMPTY);
+}
+
+#[test]
+fn midnight_starts_a_new_day_and_finishes_the_last_one() {
+    let dir = repository();
+    let today = note_of(&Zoned::now());
+    let tomorrow = days(1);
+    dir.file("Plan.md", "changed\n");
+    let mut rt = open(&dir, true, true, true);
+    wait(&mut rt, "today", |_| !dir.read(&today).is_empty());
+    // Committed before midnight, and not yet listed.
+    dir.file("Array.md", "late\n");
+    dir.commit(&Zoned::now());
+    rt.state.daily.clock = Some(tomorrow.clone());
+    dir.file("Tomorrow.md", "x\n");
+    // Added below what was there, which stays.
+    let expected = lists(&[], &["Plan", "Array"], &[]);
+    wait(&mut rt, "yesterday", |_| dir.read(&today) == expected);
+    wait(&mut rt, "the new day", |_| {
+        dir.read(&note_of(&tomorrow)) == lists(&["Tomorrow"], &[], &[])
+    });
+}
+
+#[test]
+fn outside_git_the_log_lists_new_changed_and_deleted_notes() {
+    let dir = Dir::new();
+    dir.file("Old.md", "x\n");
+    dir.file("Doomed.md", "x\n");
+    let then = std::time::SystemTime::from(days(-2).timestamp());
+    for name in ["Old.md", "Doomed.md"] {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(dir.0.join(name))
+            .unwrap();
+        let times = std::fs::FileTimes::new().set_modified(then);
+        #[cfg(target_os = "macos")]
+        let times = {
+            use std::os::macos::fs::FileTimesExt;
+            times.set_created(then)
+        };
+        file.set_times(times).unwrap();
+    }
+    let today = note_of(&Zoned::now());
+    let mut rt = open(&dir, true, true, true);
+    rest(&mut rt);
+    assert!(!dir.0.join(&today).exists(), "nothing changed today");
+
+    // A save in Hibi replaces the file, which must not make it look new.
+    show(&mut rt, "Old.md");
+    typed(&mut rt, "more ");
+    std::fs::remove_file(dir.0.join("Doomed.md")).unwrap();
+    dir.file("Fresh.md", "x\n");
+    let expected = lists(&["Fresh"], &["Old"], &["Doomed"]);
+    wait(&mut rt, "the log", |_| dir.read(&today) == expected);
+    assert!(
+        rt.state
+            .notes
+            .iter()
+            .all(|n| !matches!(&n.origin, Origin::File(p) if p.ends_with(&today)))
+    );
+}
+
+#[test]
+fn the_lists_show_quietly_and_reveal_without_moving_text() {
+    let dir = Dir::new();
+    let note = format!("Words\n\n{}\nlast", lists(&["Note"], &[], &[]));
+    dir.file("2026/12/20.md", &note);
+    dir.file("Note.md", "");
+    // The drawing needs no setting.
+    let mut rt = open(&dir, false, false, false);
+    show(&mut rt, "2026/12/20.md");
+    rt.state.notes[0].edit.set_caret(note.len());
+    rt.frame(DT);
+    rt.settle_all();
+    let entry = note.find("[[Note]]").unwrap() + 2;
+    let last = note.find("last").unwrap();
+    let marker = note.find("%% LIST CREATED").unwrap();
+    let lines = |rt: &Runtime<State>| {
+        [marker, entry, last].map(|at| rt.text_line("note-editor", at).unwrap().rect)
+    };
+    let quiet = lines(&rt);
+    assert_eq!(quiet[0][0], quiet[2][0], "the label sits at the margin");
+    let (x, y) = (quiet[0][0], quiet[0][1] + quiet[0][3] / 2.0);
+    // The empty lists take no room: `last` follows the one shown, past its blank lines.
+    assert!(quiet[2][1] - quiet[1][1] < 3.0 * quiet[1][3], "{quiet:?}");
+    assert!(rt.text_offset_at("note-editor", x, y).is_some());
+
+    // A caret in the shown list brings back its source, and nothing moves.
+    rt.state.notes[0].edit.set_caret(entry);
+    rt.frame(DT);
+    rt.settle_all();
+    let shown = lines(&rt);
+    for (a, b) in quiet.iter().zip(shown) {
+        assert!((a[1] - b[1]).abs() < 0.5, "{quiet:?} {shown:?}");
+    }
+    assert_eq!(text(&rt), note);
+    assert_eq!(label("2026-12-20".parse().unwrap()), "26.12.20");
 }

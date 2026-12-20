@@ -113,6 +113,25 @@ are none.
   stays closed inside words, code, math, front matter and links.
 - **Open today’s note** creates the note empty if it is missing.
 
+**Daily log** ends today's note with the notes created, modified and deleted
+today, as `%% LIST CREATED %%`, `%% LIST MODIFIED %%` and `%% LIST DELETED %%`
+blocks closed by `%% END %%`. Only those blocks change.
+
+- In a Git repository, today's changes are what differs from the last commit
+  before midnight, including untracked files and leaving out ignored ones.
+  Nothing in the repository is written. Outside Git, file creation and
+  modification times are used, and deletions are seen only while Hibi runs.
+- Hidden folders and daily notes aren't listed. A link is the note's name, or
+  its path when the name is shared or the note is deleted.
+- The lists update about two seconds after the folder changes. An open note
+  takes them into its buffer, after you stop typing in it.
+- When a workspace opens and at midnight, the latest earlier day that has lists
+  gains the entries its Git history shows and it lacks. Nothing is removed.
+
+In the formatted view the lists show under small **Created**, **Modified** and
+**Deleted** labels, and empty ones don't show. Put the caret in a list to see its
+source. This applies to any note with these blocks.
+
 ## History and recovery
 
 **File → History** opens saved versions and an undo tree, with a preview of what

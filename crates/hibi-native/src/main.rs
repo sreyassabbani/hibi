@@ -239,6 +239,7 @@ fn app(state: State) -> App<State> {
             s.images.attach_waker(waker.clone());
             s.typeset.attach_waker(waker.clone());
             s.just.attach_waker(waker.clone());
+            s.daily.attach_waker(waker.clone());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
@@ -248,6 +249,7 @@ fn app(state: State) -> App<State> {
             let workspace = s.poll(now, tx);
             let exported = export::poll(s, now, tx);
             let recovered = recovery::poll(s, now);
+            let logged = daily::poll(s, now, tx);
             let just = s.just.poll();
             if just && let Some((_, Err(err))) = &s.just.last {
                 s.error = Some(err.clone());
@@ -258,6 +260,7 @@ fn app(state: State) -> App<State> {
                 || images
                 || exported
                 || recovered
+                || logged
                 || just
         }),
         scenes: &[

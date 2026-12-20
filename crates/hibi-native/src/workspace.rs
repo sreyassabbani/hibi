@@ -269,6 +269,7 @@ impl State {
         if entries == ws.entries {
             return false;
         }
+        self.daily.rescanned(&ws.entries, &entries);
         // Another app can change the folder while a name is being typed here.
         let naming = ws.tree.editing().map(str::to_owned);
         let naming = naming.zip(ws.tree.editor().map(|edit| edit.text.clone()));
@@ -326,7 +327,7 @@ impl State {
     }
 
     /// Writes a file-backed note and marks it saved. Failures keep the text and say why.
-    fn write_note(&mut self, i: usize, automatic: bool) -> bool {
+    pub(crate) fn write_note(&mut self, i: usize, automatic: bool) -> bool {
         let note = &mut self.notes[i];
         let Origin::File(path) = &note.origin else {
             return false;
@@ -474,7 +475,7 @@ impl State {
         note.tree.observe(&note.edit, now);
         note.reparse(&self.parser);
         crate::suggest::changed(self);
-        crate::daily::edited(self, i);
+        crate::daily::edited(self, i, tx.clock());
         self.text_changed(i, tx.clock());
         let note = &mut self.notes[i];
         note.edited_at = Some(tx.clock());
@@ -544,6 +545,7 @@ impl State {
             self.typeset.files_changed(&changes.paths);
         }
         self.search.invalidate();
+        self.daily.changed_on_disk();
         // The search view refreshes its results on the next poll.
         let mut visible = self.showing(View::Search) || self.showing(View::Tags);
         if changes.rescan {
