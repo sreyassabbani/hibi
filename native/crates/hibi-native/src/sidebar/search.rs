@@ -1,6 +1,6 @@
 //! The workspace search sidebar. Searches run off the UI thread over the current file list and
 //! snapshots of unsaved text. A cancelled job finishes before a replacement starts.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::ops::Range;
@@ -65,6 +65,7 @@ impl Job {
 #[derive(Default)]
 struct Results {
     files: Vec<FileHits>,
+    tags: BTreeMap<String, usize>,
     count: usize,
     incomplete: bool,
 }
@@ -89,7 +90,7 @@ impl Search {
         }
         self.selected = None;
         // Nothing runs until the view shows: `poll` waits for that.
-        self.due = (!self.edit.text.trim().is_empty()).then_some(0.0);
+        self.due = (self.tags || !self.edit.text.trim().is_empty()).then_some(0.0);
     }
 
     pub fn workspace_changed(&mut self) {
@@ -113,7 +114,7 @@ impl Search {
 fn changed(s: &mut State, tx: &mut Tx) {
     let search = &mut s.search;
     search.edited(tx.clock());
-    if s.workspace.is_some() && !search.edit.text.trim().is_empty() {
+    if s.workspace.is_some() && (search.tags || !search.edit.text.trim().is_empty()) {
         tx.scroll_to_instant(RESULTS, 0.0, 0.0);
     } else {
         search.results = Results::default();
@@ -180,7 +181,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         search.due = None;
         let needle = search.edit.text.trim();
         if let Some(ws) = &s.workspace
-            && !needle.is_empty()
+            && (search.tags || !needle.is_empty())
         {
             let query = if search.tags {
                 Query::Tag(tag_key(needle))
@@ -352,7 +353,7 @@ fn find(
                         "The note is too large to search for tags.",
                     ));
                 }
-                return tag_lines(parser, &text, tag, limit);
+                return tag_lines(parser, &text, tag, limit, &mut results.tags);
             }
             let Query::Text(needle) = query else {
                 unreachable!("tag searches have a parser")
@@ -370,7 +371,9 @@ fn find(
                 }
                 if more {
                     results.incomplete = true;
-                    break;
+                    if matches!(query, Query::Text(_)) {
+                        break;
+                    }
                 }
             }
             Err(err) => {
@@ -384,19 +387,40 @@ fn find(
     results
 }
 
-fn tag_lines(parser: &Parser, text: &str, tag: &str, limit: usize) -> io::Result<(Vec<Hit>, bool)> {
+fn tag_lines(
+    parser: &Parser,
+    text: &str,
+    tag: &str,
+    limit: usize,
+    inventory: &mut BTreeMap<String, usize>,
+) -> io::Result<(Vec<Hit>, bool)> {
     let mut hits = Vec::new();
     if !text.contains('#') {
         return Ok((hits, false));
     }
     let mut starts = text.match_indices('\n').map(|(at, _)| at + 1).peekable();
     let (mut line, mut start) = (1, 0);
+    let mut seen = HashSet::new();
+    let mut more = false;
     for node in parser
         .parse(text)
         .map_err(io::Error::other)?
         .into_iter()
-        .filter(|node| node.kind == "Hashtag" && tag_key(&text[node.from..node.to]) == tag)
+        .filter(|node| node.kind == "Hashtag")
     {
+        let key = tag_key(&text[node.from..node.to]);
+        if seen.insert(key.clone()) {
+            if let Some(count) = inventory.get_mut(&key) {
+                *count += 1;
+            } else if inventory.len() < 10_000 {
+                inventory.insert(key.clone(), 1);
+            } else {
+                more = true;
+            }
+        }
+        if key != tag {
+            continue;
+        }
         while starts.peek().is_some_and(|&next| next <= node.from) {
             start = starts.next().unwrap();
             line += 1;
@@ -405,13 +429,14 @@ fn tag_lines(parser: &Parser, text: &str, tag: &str, limit: usize) -> io::Result
             continue;
         }
         if hits.len() == limit {
-            return Ok((hits, true));
+            more = true;
+            continue;
         }
         let end = starts.peek().map_or(text.len(), |&next| next - 1);
         let raw = text[start..end].trim_end_matches('\r');
         hits.push(snippet(raw, node.from - start..node.to - start, line));
     }
-    Ok((hits, false))
+    Ok((hits, more))
 }
 
 fn find_lines(
@@ -638,7 +663,7 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
     let query = search.edit.text.trim();
     let has_workspace = s.workspace.is_some();
     let (label, placeholder, instruction) = if search.tags {
-        ("Find tag", "Find a tag…", "Enter a tag such as #ideas.")
+        ("Filter tags", "Filter tags…", "No tags in this workspace.")
     } else {
         (
             "Search workspace",
@@ -677,6 +702,47 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
             "Open a workspace folder to search its notes.",
             k,
         ));
+    } else if search.tags {
+        let filter = tag_key(query);
+        let tags = search
+            .results
+            .tags
+            .iter()
+            .filter(|(tag, _)| tag.contains(&filter));
+        for (tag, count) in tags.take(MAX_HITS) {
+            result = result.child(
+                SidebarRow::new(format!("#{tag}"))
+                    .detail(count.to_string())
+                    .height(metrics::SIDEBAR_ROW_HEIGHT)
+                    .on_select({
+                        let tag = format!("#{tag}");
+                        move |s: &mut State, tx| select_tag(s, &tag, tx)
+                    })
+                    .build(k)
+                    .key(format!("workspace-tag:{tag}"))
+                    .description(format!("Used in {count} files"))
+                    .radius(0.0),
+            );
+        }
+        if !search.searching() && !search.results.tags.keys().any(|tag| tag.contains(&filter)) {
+            result = result.child(message(
+                &icons::SEARCH,
+                if query.is_empty() {
+                    instruction
+                } else {
+                    "No tags match"
+                },
+                "Tags begin with # in a note.",
+                k,
+            ));
+        }
+        result = result.children(
+            search
+                .results
+                .files
+                .iter()
+                .map(|file| file_rows(search, file, theme, k)),
+        );
     } else if query.is_empty() {
         result = result.child(message(&icons::SEARCH, label, instruction, k));
     } else if !search.searching() && search.results.files.is_empty() {
@@ -703,9 +769,21 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
             .pb(metrics::SPACE_2)
             .child(input.build(k).key(QUERY)),
     );
-    if has_workspace && !query.is_empty() {
+    if has_workspace && (search.tags || !query.is_empty()) {
         let status = if search.searching() {
             "Searching…".into()
+        } else if search.tags && query.is_empty() {
+            let count = search.results.tags.len();
+            format!("{count} {}", if count == 1 { "tag" } else { "tags" })
+        } else if search.tags && search.results.count == 0 {
+            let filter = tag_key(query);
+            let count = search
+                .results
+                .tags
+                .keys()
+                .filter(|tag| tag.contains(&filter))
+                .count();
+            format!("{count} {}", if count == 1 { "tag" } else { "tags" })
         } else {
             let matches = search.results.count;
             let files = search.results.files.len();

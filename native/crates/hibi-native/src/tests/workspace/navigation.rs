@@ -309,7 +309,11 @@ fn tag_search_uses_markdown_syntax_and_tracks_unsaved_notes() {
     settle(&mut rt);
     rt.click("view-tags");
     settle(&mut rt);
-    type_text(&mut rt, "#ideas/native");
+    wait_for(&mut rt, "tag inventory", |rt| {
+        rt.find("workspace-tag:ideas/native").is_some()
+            && rt.find("workspace-tag:ideas/native-extra").is_some()
+    });
+    rt.click("workspace-tag:ideas/native");
     wait_for(&mut rt, "matching tag", |rt| {
         rt.find("workspace-hit:Alpha.md:1").is_some()
     });
@@ -328,5 +332,6 @@ fn tag_search_uses_markdown_syntax_and_tracks_unsaved_notes() {
     assert_eq!(rt.state.notes[0].edit.text, "");
     wait_for(&mut rt, "results to include the unsaved removal", |rt| {
         rt.find("workspace-hit:Alpha.md:1").is_none()
+            && rt.find("workspace-tag:ideas/native").is_none()
     });
 }
