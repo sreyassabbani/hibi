@@ -8,6 +8,7 @@
 mod blocks;
 pub(crate) use blocks::CODE_PADDING;
 pub mod code;
+mod daily;
 mod images;
 mod inline;
 #[cfg(test)]
@@ -399,6 +400,7 @@ impl Preview {
         }
         cx.inline_math(s, index);
         cx.gaps();
+        cx.daily_log();
         cx.count_blocks();
         cx.out.drop_paint_outside_window();
         cx.out
