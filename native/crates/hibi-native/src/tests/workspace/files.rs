@@ -380,3 +380,35 @@ fn saved_history_survives_reopening_and_restore_is_undoable() {
     command(&mut rt, 'z');
     assert_eq!(rt.state.notes[0].edit.text, saved);
 }
+
+#[test]
+fn saved_undo_history_reopens_and_all_steps_moves_the_live_stack() {
+    let dir = fixture();
+    let open_with_history = || {
+        let mut rt = open(&dir, false);
+        rt.state.use_history(dir.support().join("history"));
+        rt.click("Alpha.md");
+        settle(&mut rt);
+        rt
+    };
+    let mut rt = open_with_history();
+    type_text(&mut rt, "More ");
+    command(&mut rt, 's');
+    let saved = dir.read("workspace/Alpha.md");
+    assert_ne!(saved, "# Alpha\n");
+    drop(rt);
+
+    let mut rt = open_with_history();
+    assert_eq!(rt.state.notes[0].edit.history_len(), (1, 0));
+    rt.update(crate::history::show);
+    settle(&mut rt);
+    rt.click("history-steps");
+    settle(&mut rt);
+    rt.click("history-step--1");
+    settle(&mut rt);
+    rt.click("history-go-to-step");
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.text, "# Alpha\n");
+    assert_eq!(rt.state.notes[0].edit.history_len(), (0, 1));
+    assert_eq!(dir.read("workspace/Alpha.md"), saved);
+}

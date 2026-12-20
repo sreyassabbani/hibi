@@ -107,6 +107,30 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-keep-undo",
+            "Keep undo history",
+            "save persist past versions redo history",
+        ),
+        entry(
+            Section::Editor,
+            "setting-vim-enabled",
+            "Vim mode",
+            "modal source editing",
+        ),
+        entry(
+            Section::Editor,
+            "setting-vim-insert",
+            "Start in Insert mode",
+            "vim normal insert source",
+        ),
+        entry(
+            Section::Editor,
+            "setting-vim-status",
+            "Show Vim mode",
+            "vim normal insert visual status bar",
+        ),
+        entry(
+            Section::Editor,
             "setting-default-view",
             "Default view",
             "normal side-by-side source layout",

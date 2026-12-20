@@ -300,6 +300,17 @@ impl State {
         self.open_note(id);
     }
 
+    pub fn use_history(&mut self, directory: PathBuf) {
+        self.history.folder = Some(directory);
+        if self.ui.prefs.editor.keep_undo {
+            for note in &mut self.notes {
+                if let Origin::File(path) = &note.origin {
+                    self.history.load_undo(path, &mut note.edit);
+                }
+            }
+        }
+    }
+
     pub fn open_file(&mut self, path: &Path) -> std::io::Result<()> {
         let path = path.canonicalize()?;
         if let Some(i) = self
@@ -322,6 +333,12 @@ impl State {
                 .to_string_lossy()
                 .into_owned();
             self.add(title, Origin::File(path), source);
+            let note = self.notes.last_mut().unwrap();
+            if self.ui.prefs.editor.keep_undo
+                && let Origin::File(path) = &note.origin
+            {
+                self.history.load_undo(path, &mut note.edit);
+            }
         }
         Ok(())
     }

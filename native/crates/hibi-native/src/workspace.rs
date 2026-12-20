@@ -318,6 +318,10 @@ impl State {
                 note.save_failed = false;
                 self.error = archive
                     .and_then(|()| self.history.after(path, &note.original, automatic))
+                    .and_then(|()| {
+                        self.history
+                            .save_undo(path, &note.edit, self.ui.prefs.editor.keep_undo)
+                    })
                     .err()
                     .map(|err| {
                         format!(
@@ -395,7 +399,10 @@ impl State {
             return;
         }
         let path = path.canonicalize().unwrap_or(path);
-        let history = self.history.after(&path, &text, false);
+        let history = self.history.after(&path, &text, false).and_then(|()| {
+            self.history
+                .save_undo(&path, &self.notes[i].edit, self.ui.prefs.editor.keep_undo)
+        });
         let note = &mut self.notes[i];
         note.title = path
             .file_name()

@@ -3,7 +3,7 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider};
+use rune_kit::{Kit, Select, SelectAppearance, SelectOption, Slider, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
@@ -188,6 +188,31 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     padding(prefs.editor.padding, theme, k),
                 ),
             ],
+        ))
+        .child(section(
+            theme,
+            "Undo history",
+            "undo-history",
+            vec![setting(
+                theme,
+                "setting-keep-undo",
+                "Keep undo history",
+                "Keep undo steps when reopening a saved note. Turning this off removes undo steps stored on this device.".into(),
+                Switch::new(prefs.editor.keep_undo)
+                    .label("Keep undo history")
+                    .hide_label()
+                    .on_toggle_tx(|s: &mut State, _: &mut Tx| {
+                        let keep = !s.ui.prefs.editor.keep_undo;
+                        if change(s, |prefs| prefs.editor.keep_undo = keep)
+                            && !keep
+                            && let Some(root) = &s.history.folder
+                            && let Err(error) = crate::undo_history::clear_all(root)
+                        {
+                            s.error = Some(format!("Couldn’t remove saved undo history. {error}"));
+                        }
+                    })
+                    .build(k).key("keep-undo"),
+            )],
         ))
         .child(section(
             theme,

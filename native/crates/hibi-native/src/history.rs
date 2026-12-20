@@ -1,4 +1,5 @@
 //! Local, path-scoped snapshots of saved documents.
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::DirBuilderExt;
@@ -6,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hibi_theme::metrics;
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, shell::SidebarRow};
 use sha2::{Digest, Sha256};
 
@@ -26,8 +27,16 @@ pub struct History {
 struct Panel {
     note: usize,
     versions: Vec<Version>,
+    steps: Option<Steps>,
     chosen: Option<(usize, String)>,
     error: Option<String>,
+}
+
+struct Steps {
+    snapshot: TextEdit,
+    undo: usize,
+    redo: usize,
+    chosen: Option<(isize, String)>,
 }
 
 struct Version {
@@ -93,6 +102,17 @@ impl History {
         Some(self.folder.as_ref()?.join(format!("{key:x}")))
     }
 
+    pub fn save_undo(&self, path: &Path, edit: &TextEdit, enabled: bool) -> io::Result<()> {
+        self.directory(path)
+            .map_or(Ok(()), |dir| crate::undo_history::save(&dir, edit, enabled))
+    }
+
+    pub fn load_undo(&self, path: &Path, edit: &mut TextEdit) {
+        if let Some(dir) = self.directory(path) {
+            crate::undo_history::load(&dir, edit);
+        }
+    }
+
     pub fn open(&self) -> bool {
         self.panel.is_some()
     }
@@ -134,6 +154,20 @@ impl History {
         let time = versions.first().map_or(time, |v| time.max(v.time + 1));
         let kind = if automatic { "auto" } else { "manual" };
         hibi_workspace::write_atomic(&dir.join(format!("{time}-{kind}.txt")), source)?;
+        let mut intervals = HashSet::new();
+        if automatic {
+            intervals.insert(interval(time, time));
+        }
+        let mut i = 0;
+        while i < versions.len() {
+            let version = &versions[i];
+            if version.automatic && !intervals.insert(interval(time, version.time)) {
+                fs::remove_file(&version.path)?;
+                versions.remove(i);
+            } else {
+                i += 1;
+            }
+        }
         let mut size = versions.iter().map(|v| v.size).sum::<u64>() + source.len() as u64;
         while versions.len() >= LIMIT || size > MAX_TOTAL {
             let old = versions
@@ -148,11 +182,88 @@ impl History {
     }
 }
 
+fn interval(now: u128, time: u128) -> (u128, u128) {
+    const HOUR: u128 = 60 * 60 * 1000;
+    const DAY: u128 = 24 * HOUR;
+    let age = now.saturating_sub(time);
+    let width = if age >= 7 * DAY {
+        DAY
+    } else if age >= DAY {
+        HOUR
+    } else {
+        GAP_MS
+    };
+    (width, time / width)
+}
+
+fn steps(s: &mut State, _: &mut Tx) {
+    let Some(panel) = &mut s.history.panel else {
+        return;
+    };
+    let edit = &s.notes[panel.note].edit;
+    let (undo, redo) = edit.history_len();
+    panel.steps = Some(Steps {
+        snapshot: edit.clone(),
+        undo,
+        redo,
+        chosen: None,
+    });
+}
+
+fn points(s: &mut State, _: &mut Tx) {
+    if let Some(panel) = &mut s.history.panel {
+        panel.steps = None;
+    }
+}
+
+fn move_steps(edit: &mut TextEdit, count: isize) {
+    for _ in 0..count.unsigned_abs() {
+        if count < 0 {
+            edit.undo();
+        } else {
+            edit.redo();
+        }
+    }
+}
+
+fn choose_step(s: &mut State, step: isize) {
+    let Some(steps) = s
+        .history
+        .panel
+        .as_mut()
+        .and_then(|panel| panel.steps.as_mut())
+    else {
+        return;
+    };
+    let mut preview = steps.snapshot.clone();
+    move_steps(&mut preview, step);
+    steps.chosen = Some((step, std::mem::take(&mut preview.text)));
+}
+
+fn go_to_step(s: &mut State, tx: &mut Tx) {
+    let Some(panel) = s.history.panel.take() else {
+        return;
+    };
+    if let Some(steps) = panel.steps
+        && let Some((step, _)) = steps.chosen
+    {
+        let edit = &mut s.notes[panel.note].edit;
+        if edit.text == steps.snapshot.text && edit.history_len() == (steps.undo, steps.redo) {
+            move_steps(edit, step);
+            s.edited(panel.note, tx);
+        } else {
+            s.error = Some("This note changed. Reopen History to load the latest steps.".into());
+        }
+    }
+    s.focus_active(tx);
+}
+
 pub fn show(s: &mut State, _: &mut Tx) {
     let Some(index) = s.active_note() else { return };
     let mut panel = Panel {
         note: index,
         versions: Vec::new(),
+        steps: None,
         chosen: None,
         error: None,
     };
@@ -220,44 +331,98 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
     let Some(panel) = &s.history.panel else {
         return;
     };
-    let mut list = col().w(172.0).h(306.0).scroll(ScrollSpec::default());
-    for (i, version) in panel.versions.iter().enumerate() {
-        list = list.child(
-            SidebarRow::new(age(version.time))
-                .subtitle(if version.automatic {
-                    "Autosave"
-                } else {
-                    "Saved version"
-                })
-                .selected(panel.chosen.as_ref().is_some_and(|(at, _)| *at == i))
-                .on_select(move |s: &mut State, _| select(s, i))
-                .build(k)
-                .key(format!("history-version-{i}")),
-        );
-    }
-    let preview = panel
-        .chosen
-        .as_ref()
-        .map(|(_, source)| source.as_str())
-        .unwrap_or_else(|| {
-            panel
-                .error
-                .as_deref()
-                .unwrap_or(if panel.versions.is_empty() {
-                    "No saved versions yet."
-                } else {
-                    "Choose a saved version to preview it."
-                })
-        });
+    let mut list = col()
+        .w(172.0)
+        .h(280.0)
+        .clip_rounded(0.0)
+        .scroll(ScrollSpec::default());
+    let (preview, action) = if let Some(steps) = &panel.steps {
+        for step in -(steps.undo as isize)..=steps.redo as isize {
+            let name = if step == 0 {
+                "Current step".into()
+            } else {
+                format!("Step {}", steps.undo as isize + step)
+            };
+            list = list.child(
+                SidebarRow::new(name)
+                    .selected(steps.chosen.as_ref().is_some_and(|(n, _)| *n == step))
+                    .on_select(move |s: &mut State, _| choose_step(s, step))
+                    .build(k)
+                    .key(format!("history-step-{step}")),
+            );
+        }
+        let preview = steps
+            .chosen
+            .as_ref()
+            .map(|(_, text)| text.as_str())
+            .unwrap_or("Choose a step to preview it.");
+        let action = Button::new("Go to step")
+            .variant(ButtonVariant::Submit)
+            .disabled(!steps.chosen.as_ref().is_some_and(|(step, _)| *step != 0))
+            .on_press(go_to_step)
+            .build(k)
+            .key("history-go-to-step");
+        (preview, action)
+    } else {
+        for (i, version) in panel.versions.iter().enumerate() {
+            list = list.child(
+                SidebarRow::new(age(version.time))
+                    .subtitle(if version.automatic {
+                        "Autosave"
+                    } else {
+                        "Saved version"
+                    })
+                    .selected(panel.chosen.as_ref().is_some_and(|(at, _)| *at == i))
+                    .on_select(move |s: &mut State, _| select(s, i))
+                    .build(k)
+                    .key(format!("history-version-{i}")),
+            );
+        }
+        let preview = panel
+            .chosen
+            .as_ref()
+            .map(|(_, source)| source.as_str())
+            .or(panel.error.as_deref())
+            .unwrap_or(if panel.versions.is_empty() {
+                "No saved versions yet."
+            } else {
+                "Choose a saved version to preview it."
+            });
+        let action = Button::new("Restore")
+            .variant(ButtonVariant::Submit)
+            .disabled(panel.chosen.is_none())
+            .on_press(restore)
+            .build(k)
+            .key("history-restore");
+        (preview, action)
+    };
     let body = col()
         .padding(metrics::SPACE_4)
         .gap(metrics::SPACE_3)
+        .child(
+            row()
+                .gap(metrics::SPACE_2)
+                .child(
+                    Button::new("Points")
+                        .disabled(panel.steps.is_none())
+                        .on_press(points)
+                        .build(k)
+                        .key("history-points"),
+                )
+                .child(
+                    Button::new("All steps")
+                        .disabled(panel.steps.is_some())
+                        .on_press(steps)
+                        .build(k)
+                        .key("history-steps"),
+                ),
+        )
         .child(
             row().w_full().gap(metrics::SPACE_3).child(list).child(
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .h(306.0)
+                    .h(280.0)
                     .clip_rounded(0.0)
                     .scroll(ScrollSpec::default())
                     .child(
@@ -274,14 +439,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                 .gap(metrics::SPACE_2)
                 .justify_end()
                 .child(Button::new("Close").on_press(close).build(k))
-                .child(
-                    Button::new("Restore")
-                        .variant(ButtonVariant::Submit)
-                        .disabled(panel.chosen.is_none())
-                        .on_press(restore)
-                        .build(k)
-                        .key("history-restore"),
-                ),
+                .child(action),
         );
     Dialog::new("note-history", "History")
         .open(true)

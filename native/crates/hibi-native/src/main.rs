@@ -31,6 +31,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod undo_history;
 mod vim;
 mod workspace;
 
@@ -147,7 +148,7 @@ fn main() -> ExitCode {
         state.use_prefs(prefs);
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
-            state.history.folder = Some(dir.join("history"));
+            state.use_history(dir.join("history"));
         }
     }
     if path.is_none() && !capture {

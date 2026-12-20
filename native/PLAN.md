@@ -164,9 +164,11 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
 - **Export and history.** **File → Export as PDF** exports the current
   Markdown, text, Typst or LaTeX buffer. Workspace HTML packages Markdown and
   text notes with internal links and local raster images into one file.
-  **File → History** opens saved snapshots from local app storage. Restoring a
-  snapshot is an undoable buffer edit. The Electron history versions can
-  include unsaved edits and branches from its undo tree.
+  **File → History** opens saved snapshots and can move through the active
+  Rune undo and redo stack. Restoring a saved snapshot is an undoable buffer
+  edit. Saved files keep a bounded undo stack across restarts unless that is
+  disabled in **Settings → Editor → Undo history**. Electron also keeps
+  abandoned undo branches and named points from unsaved editing.
 - **Vim.** **Settings → Editor → Vim** enables normal, insert, character
   visual and line visual modes in source panes. Common motions, edit
   operators, the unnamed register and basic file commands use the same

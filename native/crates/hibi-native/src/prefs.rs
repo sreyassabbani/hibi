@@ -84,6 +84,7 @@ pub struct Editor {
     pub vim: bool,
     pub vim_insert: bool,
     pub vim_status: bool,
+    pub keep_undo: bool,
     /// How notes open.
     pub view: View,
     /// The panes of Side-by-side view scroll together.
@@ -113,6 +114,7 @@ impl Default for Editor {
             vim: false,
             vim_insert: false,
             vim_status: true,
+            keep_undo: true,
             view: View::Normal,
             sync_scroll: true,
             smooth_cursor: false,
@@ -269,6 +271,7 @@ impl Prefs {
             vim: flag(EDITOR, "vim", defaults.vim),
             vim_insert: flag(EDITOR, "vimStartInInsert", defaults.vim_insert),
             vim_status: flag(EDITOR, "vimStatus", defaults.vim_status),
+            keep_undo: flag(EDITOR, "keepUndoHistory", defaults.keep_undo),
             view: prefs
                 .root
                 .get(EDITOR)
@@ -382,6 +385,7 @@ impl Prefs {
         table.insert("vim".into(), self.editor.vim.into());
         table.insert("vimStartInInsert".into(), self.editor.vim_insert.into());
         table.insert("vimStatus".into(), self.editor.vim_status.into());
+        table.insert("keepUndoHistory".into(), self.editor.keep_undo.into());
         table.remove("sourceView");
         table.insert("defaultView".into(), self.editor.view.id().into());
         table.insert(
