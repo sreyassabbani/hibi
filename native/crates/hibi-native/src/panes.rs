@@ -671,7 +671,7 @@ fn editor(
         });
     let view = formatted.then(|| (pane.index(), s.viewports.pane(pane.index())));
     let mut field = preview.decorate_in(field, theme, view);
-    if formatted {
+    if formatted && preview::long(note.edit.text.len()) {
         // What shows decides how much of a long note is drawn in full.
         let column = s.panes.places[pane.index()].rect.clone();
         field = field.on_layout_tx(move |_: &mut State, rect, tx: &mut Tx| {

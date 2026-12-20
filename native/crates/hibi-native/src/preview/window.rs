@@ -23,6 +23,11 @@ const MARGIN: usize = 2_400;
 /// measured lines.
 const CARET: usize = 1_200;
 
+/// Whether a note of `len` bytes is long enough to draw only in part.
+pub fn long(len: usize) -> bool {
+    len >= LONG
+}
+
 /// The byte ranges of one note that are drawn in full.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window(Vec<Range<usize>>);
@@ -33,7 +38,7 @@ impl Window {
     }
 
     fn new(len: usize, seen: Option<&Range<usize>>, anchor: usize, focus: usize) -> Self {
-        if len < LONG {
+        if !long(len) {
             return Self::everything();
         }
         let around = |range: &Range<usize>, by: usize| {

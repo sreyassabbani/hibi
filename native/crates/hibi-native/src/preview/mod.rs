@@ -31,7 +31,7 @@ use rune::{
 use crate::color;
 use crate::session::{Note, State};
 pub use images::{ImageView, Images, picture};
-pub use window::{Viewport, Viewports, Window, track};
+pub use window::{Viewport, Viewports, Window, long, track};
 
 /// The editor's font size, which every `em` below is relative to.
 pub const EM: f32 = hibi_theme::type_scale::EDITOR;
