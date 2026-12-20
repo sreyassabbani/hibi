@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use hibi_theme::{Colors, metrics};
 use rune::{
-    CaretStyle, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Tx, col, el, row,
-    text, text_input,
+    CaretStyle, Cx, El, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, TextHighlight, Tx,
+    col, el, row, text, text_input,
 };
 use rune_kit::Kit;
 
@@ -134,6 +134,8 @@ pub struct Panes {
     leads: [Part; 2],
     places: [Place; 4],
     pub drag: crate::split_drag::SplitDrag,
+    /// Whether the window had the keyboard when it was last drawn.
+    window_focused: Cell<bool>,
 }
 
 impl Default for Place {
@@ -485,7 +487,8 @@ impl State {
 }
 
 /// The page, or both pages of a split.
-pub fn pages(s: &State, theme: &Colors, kit: &Kit) -> El {
+pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
+    s.panes.window_focused.set(cx.window_focused());
     s.typeset.begin();
     let mut images = s.images.begin();
     let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);
@@ -698,10 +701,31 @@ fn editor(
     let field = if in_use {
         field.text_highlights(editor_find::highlights(s, index, kit))
     } else {
-        field
+        field.text_highlights(mirrored_caret(s, pane, index, theme))
     };
     crate::block_drag::gutter(s, pane, index, field, theme, kit)
 }
+
+/// Where the caret is, drawn faintly in the other pane of Side-by-side view, as in
+/// `MirrorCursor.tsx`. Only a caret shows there, not a selection.
+fn mirrored_caret(s: &State, pane: Pane, index: usize, theme: &Colors) -> Option<TextHighlight> {
+    let edit = &s.notes[index].edit;
+    // The other side of a split has its own note and no caret.
+    let shown = pane.side == s.side()
+        && s.view_of(pane.side, index) == View::Beside
+        && s.panes.window_focused.get()
+        && edit.focused
+        && edit.anchor == edit.focus
+        && edit.preedit().is_none();
+    shown.then(|| {
+        TextHighlight::caret(edit.focus, color(theme.caret).alpha(0.35))
+            .caret_width(2.0)
+            .key(MIRROR)
+    })
+}
+
+/// The key of the mirrored caret.
+const MIRROR: &str = "mirror-caret";
 
 /// The scrolling column a note's content sits in. `linked` ones scroll with their neighbor.
 fn scroller(

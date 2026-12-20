@@ -26,6 +26,7 @@ fn runtime(notes: &[(&str, &str)], view: View) -> Runtime<State> {
     }
     state.set_views(view);
     let mut rt = app(state).headless_runtime(SIZE, Env::new(true, 2.0));
+    rt.window_focus(true);
     for _ in 0..5 {
         rt.frame(DT);
     }
@@ -389,4 +390,88 @@ fn dragging_in_a_split_pairs_the_tab_with_the_side_in_use() {
     rt.frame(DT);
     assert_eq!(tabs_of(&rt), None);
     assert_eq!(rt.state.active, Some(Tab::Note(2)));
+}
+
+/// The middle of the mirrored caret, if it shows.
+fn mirror(rt: &mut Runtime<State>) -> Option<(f32, f32)> {
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+    rt.find("mirror-caret")
+}
+
+#[test]
+fn the_other_pane_shows_where_the_caret_is() {
+    let note = "héllo 👩‍👩‍👧 wide\r\nsecond 😀 line\r\n";
+    let mut rt = runtime(&[("a.md", note)], View::Beside);
+    press(&mut rt, "note-source", 0);
+    let mut before: Option<(f32, f32)> = None;
+    // Before and after the emoji family, at the end of the line, and on the next line.
+    let stops = [
+        0,
+        note.find('👩').unwrap(),
+        note.find(" wide").unwrap(),
+        note.find('\r').unwrap(),
+        note.find("second").unwrap(),
+        note.find(" line").unwrap(),
+    ];
+    for at in stops {
+        rt.state.notes[0].edit.set_caret(at);
+        rt.update(|_: &mut State, _| {});
+        let shown = mirror(&mut rt).expect("a mirrored caret");
+        // It is in the formatted pane, on the caret's line.
+        let line = rt.text_line("note-editor", at).unwrap().rect;
+        assert!(
+            (line[1]..line[1] + line[3]).contains(&shown.1) && shown.0 >= line[0] - 1.0,
+            "{at}: {shown:?} on {line:?}"
+        );
+        if let Some(before) = before {
+            assert!(
+                shown.1 > before.1 || shown.0 > before.0,
+                "{at}: {shown:?} after {before:?}"
+            );
+        }
+        before = Some(shown);
+    }
+    assert_eq!(rt.state.editor(), "note-source", "focus stays put");
+    assert!(rt.state.notes[0].edit.focused);
+
+    // It follows the focus to the other pane.
+    press(&mut rt, "note-editor", 0);
+    let shown = mirror(&mut rt).expect("a mirrored caret");
+    let [x, _, w, _] = rt.state.panes.places[1].rect.get();
+    assert!((x..x + w).contains(&shown.0), "in the source pane");
+
+    // A selection has none, and neither does a view without the second pane.
+    rt.state.notes[0].edit.set_selection(0, 5);
+    rt.update(|_: &mut State, _| {});
+    assert!(mirror(&mut rt).is_none());
+    rt.state.notes[0].edit.set_caret(3);
+    rt.click("preview-toggle");
+    assert!(mirror(&mut rt).is_none());
+}
+
+#[test]
+fn the_mirrored_caret_leaves_with_the_keyboard_and_scrolls_nothing() {
+    let note = long_note();
+    let mut rt = runtime(&[("a.md", &note)], View::Beside);
+    rt.state.ui.prefs.editor.sync_scroll = false;
+    press(&mut rt, "note-source", 0);
+    assert!(mirror(&mut rt).is_some());
+    wheel(&mut rt, "document", 2000.0);
+    let there = offset(&rt, "document");
+    rt.state.notes[0].edit.set_caret(2);
+    rt.update(|_: &mut State, _| {});
+    mirror(&mut rt);
+    assert_eq!(offset(&rt, "document"), there, "it scrolls nothing");
+
+    key(&mut rt, Key::Command('p'), Mods::CMD);
+    assert!(mirror(&mut rt).is_none(), "the palette has the keyboard");
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(mirror(&mut rt).is_some());
+
+    rt.window_focus(false);
+    assert!(mirror(&mut rt).is_none(), "another window has the keyboard");
+    rt.window_focus(true);
+    assert!(mirror(&mut rt).is_some());
 }

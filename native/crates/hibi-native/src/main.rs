@@ -77,7 +77,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let body = if s.ui.open {
         settings::screen(s, scheme, &kit, &mut overlays)
     } else {
-        panes::pages(s, theme, &kit)
+        panes::pages(s, cx, theme, &kit)
     };
 
     let base = col()
