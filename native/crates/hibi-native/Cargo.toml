@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 base64 = "0.22"
 sha2 = "0.10"
+tempfile = "3"
 
 hibi-lezer-md = { path = "../hibi-lezer-md" }
 hibi-semantics = { path = "../hibi-semantics" }
@@ -24,6 +25,5 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSDictionary", "NSString", "NSURL", "NSGeometry", "NSLocale"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKContentWorld", "WKFrameInfo", "WKPDFConfiguration", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKNavigation", "WKWebsiteDataStore", "objc2-app-kit", "objc2-core-foundation"] }
-tempfile = "3"
 
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSEvent", "NSResponder"] }

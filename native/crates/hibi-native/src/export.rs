@@ -18,6 +18,7 @@ use crate::{
 
 #[cfg(target_os = "macos")]
 mod pdf;
+mod site;
 
 const MAX_NOTE: usize = 2 * 1024 * 1024;
 const MAX_IMAGE: usize = 8 * 1024 * 1024;
@@ -72,18 +73,22 @@ fn save(
     .filter(kind, &[ext]);
     tx.save_file(opts, move |s: &mut State, answer, _| match answer {
         Ok(Some(path)) if !s.export.pending() => {
-            let (send, result) = mpsc::channel();
-            s.export.worker = Some(result);
-            let wake = s.waker.clone();
-            std::thread::spawn(move || {
-                let _ = send.send(export(path));
-                if let Some(wake) = wake {
-                    wake();
-                }
-            });
+            start_worker(s, move || export(path));
         }
         Ok(_) => {}
         Err(err) => s.error = Some(format!("Couldn’t open the export picker. {err}")),
+    });
+}
+
+fn start_worker(s: &mut State, export: impl FnOnce() -> Result<Done, String> + Send + 'static) {
+    let (send, result) = mpsc::channel();
+    s.export.worker = Some(result);
+    let wake = s.waker.clone();
+    std::thread::spawn(move || {
+        let _ = send.send(export());
+        if let Some(wake) = wake {
+            wake();
+        }
     });
 }
 
@@ -132,37 +137,37 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 }
 
 pub fn workspace(s: &mut State, tx: &mut Tx) {
-    let Some(workspace) = &s.workspace else {
-        s.error = Some("Open a workspace to export it.".into());
+    let Some(export) = site::Workspace::snapshot(s) else {
         return;
     };
-    let root = workspace.root.clone();
-    let title = root
-        .file_name()
-        .and_then(|p| p.to_str())
-        .unwrap_or("Workspace")
-        .to_owned();
-    let files = s
-        .workspace_files()
-        .into_iter()
-        .filter(|p| markdown(p) || extension(p) == "txt")
-        .collect();
-    let drafts = s
-        .notes
-        .iter()
-        .filter_map(|note| {
-            let Origin::File(path) = &note.origin else {
-                return None;
-            };
-            let rel = path.strip_prefix(&root).ok()?.to_str()?;
-            note.changed()
-                .then(|| (rel.to_owned(), note.edit.text.clone()))
-        })
-        .collect();
-    save(s, tx, "HTML", "html", title.clone(), move |path| {
-        let site = site(&root, &title, files, drafts)?;
-        hibi_workspace::write_atomic(&path, &site).map_err(|err| err.to_string())?;
+    save(s, tx, "HTML", "html", export.title.clone(), move |path| {
+        let document = export.render()?.standalone();
+        hibi_workspace::write_atomic(&path, &document).map_err(|err| err.to_string())?;
         Ok(Done::Written)
+    });
+}
+
+pub fn static_workspace(s: &mut State, tx: &mut Tx) {
+    if s.export.pending() {
+        return;
+    }
+    let Some(export) = site::Workspace::snapshot(s) else {
+        return;
+    };
+    let options = FileDialogOptions {
+        title: "Choose where to export the website".into(),
+        confirm_label: Some("Export here".into()),
+        ..Default::default()
+    };
+    tx.open_folder(options, move |s: &mut State, answer, _| match answer {
+        Ok(Some(path)) if !s.export.pending() => {
+            start_worker(s, move || {
+                export.render_static()?.write_static(&path)?;
+                Ok(Done::Written)
+            });
+        }
+        Ok(_) => {}
+        Err(err) => s.error = Some(format!("Couldn’t open the export picker. {err}")),
     });
 }
 
@@ -262,6 +267,7 @@ fn read(root: &Path, rel: &str, limit: usize) -> Option<Vec<u8>> {
 struct Navigation {
     pages: HashMap<String, usize>,
     paths: links::Paths,
+    static_folder: bool,
 }
 
 struct Links {
@@ -299,7 +305,16 @@ impl Links {
         } else {
             nav.paths.local(&self.from, value)
         }?;
-        Some(format!("#page={}", nav.pages.get(target)?))
+        if nav.static_folder {
+            Some(site::relative(
+                &self.from,
+                *nav.pages.get(&self.from)?,
+                target,
+                *nav.pages.get(target)?,
+            ))
+        } else {
+            Some(format!("#page={}", nav.pages.get(target)?))
+        }
     }
 }
 
@@ -348,54 +363,6 @@ fn document(title: &str, body: &str, site: bool) -> String {
     )
 }
 
-fn site(
-    root: &Path,
-    title: &str,
-    mut files: Vec<String>,
-    mut drafts: HashMap<String, String>,
-) -> Result<String, String> {
-    use std::fmt::Write as _;
-    if files.is_empty() {
-        return Err("This workspace has no Markdown or text notes.".into());
-    }
-    files.sort_by_key(|p| {
-        (
-            !matches!(p.to_ascii_lowercase().as_str(), "readme.md" | "index.md"),
-            p.clone(),
-        )
-    });
-    let pages: HashMap<_, _> = files
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(i, name)| (name, i))
-        .collect();
-    let paths = links::Paths::new(files.clone());
-    let navigation = Rc::new(Navigation { pages, paths });
-    let renderer = MarkdownHtml::new().map_err(|err| err.to_string())?;
-    let mut nav = format!("<nav aria-label=\"Notes\"><h1>{}</h1>", escape(title));
-    let mut body = String::from("<main>");
-    for (i, name) in files.iter().enumerate() {
-        let source = drafts
-            .remove(name)
-            .or_else(|| String::from_utf8(read(root, name, MAX_NOTE)?).ok())
-            .ok_or_else(|| format!("Couldn’t read {name} as a UTF-8 note."))?;
-        let options = Links {
-            root: Some(root.to_owned()),
-            from: name.clone(),
-            nav: Some(Rc::clone(&navigation)),
-        };
-        let article = render(&renderer, &source, !markdown(name), options)?;
-        let _ = write!(nav, "<a href=\"#page={i}\">{}</a>", escape(name));
-        let hidden = if i == 0 { "" } else { " hidden" };
-        let _ = write!(body, "<article id=\"page-{i}\"{hidden}>{article}</article>");
-        if nav.len() + body.len() > MAX_SITE {
-            return Err("Workspace export exceeds 64 MiB.".into());
-        }
-    }
-    Ok(document(title, &format!("{nav}</nav>{body}</main>"), true))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,15 +375,16 @@ mod tests {
         std::fs::write(root.join("README.md"), "Saved").unwrap();
         std::fs::write(root.join("notes/Two.md"), "## Second").unwrap();
         std::fs::write(root.join("sample.png"), b"image fixture").unwrap();
-        let result = site(
-            &root,
-            "Workspace & notes",
-            vec!["notes/Two.md".into(), "README.md".into()],
-            HashMap::from([(
+        let export = site::Workspace {
+            root,
+            title: "Workspace & notes".into(),
+            files: vec!["notes/Two.md".into(), "README.md".into()],
+            drafts: HashMap::from([(
                 "README.md".into(),
                 "---\nsecret: omitted\n---\n# Unsaved\n\n[[Two]] and ![Photo](sample.png)\n\n<script>raw</script>\n\n[bad](javascript:bad())".into(),
             )]),
-        ).unwrap();
+        };
+        let result = export.render().unwrap().standalone();
         assert!(result.contains("<h1>Unsaved</h1>"));
         assert!(result.contains("<a href=\"#page=1\">Two</a>"));
         assert!(result.contains("data:image/png;base64,aW1hZ2UgZml4dHVyZQ=="));

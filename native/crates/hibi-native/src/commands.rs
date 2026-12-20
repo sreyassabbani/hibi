@@ -171,6 +171,15 @@ static COMMANDS: &[Command] = &{
             guarded!(crate::export::workspace),
         ),
         command(
+            "export-static-site",
+            "File",
+            "Export Workspace to Static Folder…",
+            "file",
+            "Export workspace to static folder",
+            "",
+            guarded!(crate::export::static_workspace),
+        ),
+        command(
             "history",
             "File",
             "History",
