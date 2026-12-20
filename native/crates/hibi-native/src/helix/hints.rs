@@ -93,7 +93,7 @@ fn after(pending: &str) -> Option<Hints> {
 }
 
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
-    if s.ui.prefs.editor.keys != Keybindings::Helix || s.ui.open {
+    if s.editing_keys() != Keybindings::Helix || s.ui.open {
         return;
     }
     let Some(i) = s.active_note().filter(|&i| s.notes[i].edit.focused) else {

@@ -852,7 +852,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let found =
         s.ui.keymap
             .find(event, tx)
-            .filter(|&i| COMMANDS[i].visible(s.ui.prefs.editor.keys))
+            .filter(|&i| COMMANDS[i].visible(s.editing_keys()))
             .or_else(|| fallback(event));
     let Some(i) = found else {
         return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);

@@ -148,6 +148,7 @@ pub struct Ui {
     pub build_recipe_select: SelectState,
     pub export_recipe_select: SelectState,
     pub clean_recipe_select: SelectState,
+    pub workspace_keys_select: SelectState,
     /// Why the last change could not be saved.
     pub error: Option<String>,
     /// The shortcut each command answers to now. Rebuilt from preferences on every change.
@@ -196,6 +197,7 @@ impl Ui {
             build_recipe_select: SelectState::new(),
             export_recipe_select: SelectState::new(),
             clean_recipe_select: SelectState::new(),
+            workspace_keys_select: SelectState::new(),
             error: None,
             recorders: HashMap::new(),
             hotkey_filter: TextEdit::new(""),
@@ -250,14 +252,14 @@ impl Ui {
         }
     }
 
-    fn sync(&mut self, tx: &mut Tx) {
+    fn sync(&mut self, keys: Keybindings, tx: &mut Tx) {
         let want = self.window_scheme();
         if self.synced != Some(want) {
             tx.set_color_scheme(want);
             self.synced = Some(want);
         }
         // Keep the native menu's key equivalents in step with the keymap.
-        let wanted = (self.keymap.epoch, self.recording(), self.prefs.editor.keys);
+        let wanted = (self.keymap.epoch, self.recording(), keys);
         if self.menu_sent != wanted {
             let items = commands::menu(&self.keymap, wanted.1, wanted.2);
             self.menu_log = menu_log(&items);
@@ -274,7 +276,8 @@ impl Ui {
 /// Keeps the window frame and the native menu in step with the settings. Runs on the first frame
 /// and after every handler.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    s.ui.sync(tx);
+    let keys = s.editing_keys();
+    s.ui.sync(keys, tx);
     // The sidebar lists other files as soon as the choice changes.
     if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
         return s.rescan();

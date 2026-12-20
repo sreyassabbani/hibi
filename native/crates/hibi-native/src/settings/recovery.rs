@@ -51,8 +51,8 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
         if let Ok(days) = id.parse() {
             choose(s, |next| next.days = days, tx);
         }
-    })
-    .build(k, overlays);
+    });
+    let days = crate::ui::select(days, k, overlays);
     let megabytes = Select::options(
         "recovery-megabytes",
         MEGABYTES.map(|size| {
@@ -76,8 +76,8 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
         if let Ok(size) = id.parse() {
             choose(s, |next| next.megabytes = size, tx);
         }
-    })
-    .build(k, overlays);
+    });
+    let megabytes = crate::ui::select(megabytes, k, overlays);
     vec![
         setting(
             theme,

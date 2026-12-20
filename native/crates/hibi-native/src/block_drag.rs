@@ -39,7 +39,7 @@ impl Block {
     }
 
     fn valid(self, s: &State) -> bool {
-        enabled(s.ui.prefs.editor.keys)
+        enabled(s.editing_keys())
             && s.formatted_pane(self.pane, self.index)
             && s.notes[self.index].edit.model_id() == self.model
             && s.notes[self.index].edit.content_revision() == self.revision
@@ -68,7 +68,7 @@ pub struct Ui {
 
 pub fn gutter(s: &State, pane: Pane, index: usize, field: El, theme: &Colors, kit: &Kit) -> El {
     let padding = s.ui.prefs.editor.padding as f32;
-    if !enabled(s.ui.prefs.editor.keys) || !s.formatted_pane(pane, index) {
+    if !enabled(s.editing_keys()) || !s.formatted_pane(pane, index) {
         return col().w_full().px(padding).child(field);
     }
     let padding = padding.max(GUTTER);
@@ -304,7 +304,7 @@ pub fn step_block(s: &mut State, block: Block, direction: Direction, tx: &mut Tx
 pub fn step(s: &mut State, direction: Direction, tx: &mut Tx) {
     let Some(index) = s.active_note() else { return };
     let pane = s.pane();
-    if s.modal() || !enabled(s.ui.prefs.editor.keys) || !s.formatted_pane(pane, index) {
+    if s.modal() || !enabled(s.editing_keys()) || !s.formatted_pane(pane, index) {
         return;
     }
     let note = &s.notes[index];

@@ -170,6 +170,8 @@ impl Default for Editor {
 /// repositories stay free of dotfiles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspacePrefs {
+    pub keys: Option<Keybindings>,
+    pub typst_display_math: bool,
     pub typst: Option<PathBuf>,
     pub tectonic: Option<PathBuf>,
     /// Auto-detect and offer `justfile` recipes for this workspace.
@@ -182,6 +184,8 @@ pub struct WorkspacePrefs {
 impl Default for WorkspacePrefs {
     fn default() -> Self {
         Self {
+            keys: None,
+            typst_display_math: false,
             typst: None,
             tectonic: None,
             justfile_enabled: true,
@@ -460,6 +464,12 @@ impl Prefs {
                         .map(str::to_owned)
                 };
                 let entry = WorkspacePrefs {
+                    keys: obj
+                        .get("keybindings")
+                        .and_then(Value::as_str)
+                        .and_then(Keybindings::from_id),
+                    typst_display_math: obj.get("displayMath").and_then(Value::as_str)
+                        == Some("typst"),
                     typst: str_opt("typst").map(PathBuf::from),
                     tectonic: str_opt("tectonic").map(PathBuf::from),
                     justfile_enabled: obj
@@ -596,6 +606,12 @@ impl Prefs {
                 continue;
             }
             let mut obj = Map::new();
+            if let Some(keys) = ws.keys {
+                obj.insert("keybindings".into(), keys.id().into());
+            }
+            if ws.typst_display_math {
+                obj.insert("displayMath".into(), "typst".into());
+            }
             if let Some(p) = &ws.typst {
                 obj.insert("typst".into(), p.to_string_lossy().into());
             }
@@ -635,6 +651,10 @@ impl Prefs {
             .get(&workspace_key(path))
             .cloned()
             .unwrap_or_default()
+    }
+
+    pub fn canonical_workspace_prefs(&self, path: &Path) -> Option<&WorkspacePrefs> {
+        self.workspaces.get(path.to_string_lossy().as_ref())
     }
 
     /// Updates the per-workspace override for `path`, removing the entry when back to defaults.

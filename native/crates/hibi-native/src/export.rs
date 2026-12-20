@@ -193,14 +193,7 @@ pub fn note_pdf(s: &mut State, tx: &mut Tx) {
     };
     let root = path
         .as_ref()
-        .and_then(|p| {
-            s.workspace
-                .as_ref()
-                .map(|workspace| &workspace.root)
-                .filter(|root| p.starts_with(root))
-                .map(PathBuf::as_path)
-                .or_else(|| p.parent())
-        })
+        .and_then(|p| s.workspace_for_file(p).or_else(|| p.parent()))
         .map(Path::to_owned);
     let from = path
         .as_ref()
@@ -235,6 +228,11 @@ pub fn note_pdf(s: &mut State, tx: &mut Tx) {
         }
     }
     let plain = extension(&note.title) == "txt";
+    let display_math = if s.typst_display_math(i) {
+        DisplayMath::Typst(typeset::compiler(s, Some(i), Engine::Typst).map(|tool| tool.path))
+    } else {
+        DisplayMath::Latex
+    };
     save(s, tx, "PDF", "pdf", title.clone(), move |path| {
         let source = match conversion {
             Some((program, reader)) => {
@@ -247,6 +245,7 @@ pub fn note_pdf(s: &mut State, tx: &mut Tx) {
             root,
             from,
             nav: None,
+            display_math,
         };
         let body = render(&renderer, &source, plain, options)?;
         Ok(Done::Pdf {
@@ -299,10 +298,22 @@ struct Links {
     root: Option<PathBuf>,
     from: String,
     nav: Option<Rc<Navigation>>,
+    display_math: DisplayMath,
+}
+
+#[derive(Clone)]
+enum DisplayMath {
+    Latex,
+    Typst(Option<PathBuf>),
 }
 
 impl Links {
     fn resolve(&self, kind: &str, value: &str) -> Option<String> {
+        if kind == "blockMath"
+            && let DisplayMath::Typst(program) = &self.display_math
+        {
+            return Some(export_typst_math(program.as_deref(), value));
+        }
         if matches!(kind, "inlineMath" | "blockMath") {
             return export_math(kind == "blockMath", value);
         }
@@ -366,6 +377,31 @@ impl Links {
             nav.hashed,
         ))
     }
+}
+
+fn export_typst_math(program: Option<&Path>, source: &str) -> String {
+    let alt = escape(source);
+    let Some(pages) = program
+        .and_then(|program| hibi_typeset::typst_math_png(program, source, [38, 38, 48], 16).ok())
+    else {
+        return format!("<pre><code>{alt}</code></pre>");
+    };
+    use std::fmt::Write;
+    let mut html = String::from("<div class=\"typst-math\">");
+    for page in pages {
+        // Typst outputs 2× PNGs. Use the width from the PNG's IHDR.
+        let Some(width) = page.get(16..20).and_then(|bytes| bytes.try_into().ok()) else {
+            continue;
+        };
+        let width = u32::from_be_bytes(width) as f32 / 2.0;
+        let data = STANDARD.encode(page);
+        let _ = write!(
+            html,
+            r#"<img class="math" src="data:image/png;base64,{data}" alt="{alt}" style="display:block;width:{width}px;max-width:100%;height:auto">"#
+        );
+    }
+    html.push_str("</div>");
+    html
 }
 
 /// Where a link to a page goes: its `#page=…` or, from a folder, its route below the site's.

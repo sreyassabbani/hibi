@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use hibi_theme::{Rgba8, metrics, type_scale};
-use hibi_typeset::{Drawing, Project, Rgb, Style};
+use hibi_typeset::{Drawing, Project, Rgb, Snippet, Style};
 use hibi_workspace::tools::{self, Tool};
 use rune::image::PdfPreview;
 use rune::{
@@ -142,7 +142,7 @@ pub enum Job {
     External {
         engine: Engine,
         source: String,
-        block: bool,
+        snippet: Option<Snippet>,
         project: Project,
         /// The compiler to run.
         program: PathBuf,
@@ -167,12 +167,12 @@ impl Job {
             Self::External {
                 engine,
                 source,
-                block,
+                snippet,
                 project,
                 program,
                 revision,
             } => match engine {
-                Engine::Typst if !block => {
+                Engine::Typst if snippet.is_none() => {
                     let reusable = watcher
                         .as_ref()
                         .is_some_and(|w| w.alive() && w.matches(program, project, *revision));
@@ -200,7 +200,9 @@ impl Job {
                         }
                     }
                 }
-                Engine::Typst => hibi_typeset::typst(program, source, *block, project, moot),
+                Engine::Typst => snippet
+                    .expect("Typst snippet job")
+                    .draw(program, source, project, moot),
                 Engine::Latex => latex_pages(program, source, project, moot),
                 Engine::Pandoc => {
                     let reader = hibi_workspace::markup_reader(&project.entry)
@@ -223,14 +225,14 @@ impl Job {
                 Self::External {
                     engine: e,
                     source: a,
-                    block: x,
+                    snippet: x,
                     project: p,
                     ..
                 },
                 Self::External {
                     engine: f,
                     source: b,
-                    block: y,
+                    snippet: y,
                     project: q,
                     ..
                 },
@@ -242,7 +244,7 @@ impl Job {
     fn document(&self) -> Option<&Project> {
         match self {
             Self::External {
-                block: false,
+                snippet: None,
                 project,
                 ..
             } => Some(project),
@@ -531,8 +533,7 @@ fn rgb(c: Rgba8) -> Rgb {
 /// The folder a note's Typst reads from: the workspace, or for a note opened on its own the
 /// project around it, or its own folder.
 fn root(s: &State, path: &Path) -> Option<PathBuf> {
-    let workspace = s.workspace.as_ref().map(|ws| ws.root.as_path());
-    if let Some(root) = workspace.filter(|root| path.starts_with(root)) {
+    if let Some(root) = s.workspace_for_file(path) {
         return Some(root.to_owned());
     }
     let folder = path.parent()?;
@@ -682,11 +683,14 @@ impl Ctx<'_> {
         self.highlight_code("latex", range);
     }
 
-    pub(super) fn block_math_source(&mut self, i: usize) {
+    pub(super) fn block_math_source(&mut self, i: usize, lang: &str) {
         for &child in &self.kids[i] {
             let range = self.range(child);
             match self.kind(child) {
-                "MathText" => self.latex_source(range),
+                "MathText" => {
+                    self.style(Span::new(range.start, range.end).mono());
+                    self.highlight_code(lang, range);
+                }
                 "MathMark" => {
                     self.style(
                         Span::new(range.start, range.end)
@@ -709,7 +713,7 @@ impl Ctx<'_> {
     }
 
     /// A `$$` block, centered on its own line as KaTeX's display math is.
-    pub(super) fn block_math(&mut self, i: usize, s: &State, index: usize) -> bool {
+    pub(super) fn block_math(&mut self, i: usize, s: &State, index: usize, typst: bool) -> bool {
         let range = self.range(i);
         let latex: String = self.kids[i]
             .iter()
@@ -719,11 +723,14 @@ impl Ctx<'_> {
         if latex.trim().is_empty() {
             return false;
         }
-        let status = s.typeset.get(self.math_job(&latex, Style::Display, EM));
         let at = self.kids[i]
             .iter()
             .find(|&&k| self.kind(k) == "MathText")
             .map_or(range.start, |&k| self.range(k).start);
+        if typst {
+            return self.typst_snippet(s, index, range, at, latex, true);
+        }
+        let status = s.typeset.get(self.math_job(&latex, Style::Display, EM));
         match status {
             Status::Ready(sheets) if !self.touched(&range) => {
                 let drawn = row()
@@ -753,7 +760,7 @@ impl Ctx<'_> {
         }
     }
 
-    /// A ```` ```typst ```` fence, drawn on white as in Electron.
+    /// An explicit Typst fence always uses Typst.
     pub(super) fn typst_block(&mut self, i: usize, s: &State, index: usize) -> bool {
         let range = self.range(i);
         let typst = self.child(i, "CodeInfo").is_some_and(|info| {
@@ -776,6 +783,18 @@ impl Ctx<'_> {
         let at = self
             .child(i, "CodeText")
             .map_or(range.start, |k| self.range(k).start);
+        self.typst_snippet(s, index, range, at, source, false)
+    }
+
+    fn typst_snippet(
+        &mut self,
+        s: &State,
+        index: usize,
+        range: Range<usize>,
+        at: usize,
+        source: String,
+        math: bool,
+    ) -> bool {
         let Some(tool) = compiler(s, Some(index), Engine::Typst) else {
             let note = setup(
                 format!("typst-setup-{}", range.start),
@@ -790,8 +809,16 @@ impl Ctx<'_> {
         let status = s.typeset.get(Job::External {
             engine: Engine::Typst,
             source: source.clone(),
-            block: true,
-            project: project(s, index),
+            snippet: Some(Snippet {
+                math,
+                ink: rgb(self.theme.ink),
+                size: EM as u32,
+            }),
+            project: if math {
+                Project::default()
+            } else {
+                project(s, index)
+            },
             program: tool.path,
             revision: s.typeset.revision.get(),
         });
@@ -800,12 +827,13 @@ impl Ctx<'_> {
                 let drawn = col()
                     .key(format!("typst-{}", range.start))
                     .w_full()
-                    .items_center()
+                    .gap(metrics::SPACE_1)
                     .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
                     .children(sheets.iter().map(|sheet| {
-                        picture(sheet, &source)
-                            .fill(rune::Color::WHITE)
-                            .radius(metrics::RADIUS_CONTROL)
+                        row()
+                            .w_full()
+                            .scroll_x()
+                            .child(picture(sheet, &source).max_w(f32::MAX).shrink_by(0.0))
                     }));
                 self.conceal(range.clone());
                 let name = ("typst", &self.src[range.clone()]);
@@ -954,7 +982,7 @@ pub fn pages(s: &State, index: usize, engine: Engine, theme: &hibi_theme::Colors
     let status = s.typeset.get(Job::External {
         engine,
         source: s.notes[index].edit.text.clone(),
-        block: false,
+        snippet: None,
         project: project.clone(),
         program: tool.path,
         revision: s.typeset.revision.get(),
@@ -1048,7 +1076,7 @@ mod tests {
             typesetter.request(Job::External {
                 engine: Engine::Typst,
                 source: source.into(),
-                block: false,
+                snippet: None,
                 project: Project {
                     root: None,
                     entry: entry.into(),

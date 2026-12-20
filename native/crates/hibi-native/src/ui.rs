@@ -7,7 +7,7 @@ use rune::{
 };
 use rune_kit::{
     Button, ButtonVariant, DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette,
-    PopupRowMetrics, StateColors,
+    PopupRowMetrics, Select, StateColors,
 };
 
 use crate::{SANS, UI, color};
@@ -193,6 +193,15 @@ pub fn menu_kit(k: &Kit) -> Kit {
     menu.radius.md = metrics::RADIUS_POPOVER;
     menu.radius.lg = metrics::RADIUS_POPOVER;
     menu
+}
+
+pub fn select(control: Select, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let mut listbox = k.clone();
+    // Rune insets the options by four points and draws the listbox without a border.
+    listbox.radius.md = metrics::RADIUS_CONTROL + metrics::MENU_PADDING;
+    control
+        .build(&listbox, overlays)
+        .radius(metrics::RADIUS_CONTROL)
 }
 
 /// Destructive buttons share the theme's danger ink and a tinted hover surface.

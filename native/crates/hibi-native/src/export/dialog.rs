@@ -468,8 +468,8 @@ impl View<'_> {
             .appearance(SelectAppearance::Field)
             .width(220.0)
             .open_state(open, move |s: &mut State| state(form(s)))
-            .on_choose(move |s: &mut State, id: &str, _: &mut Tx| choose(form(s), id))
-            .build(self.k, &mut self.menus);
+            .on_choose(move |s: &mut State, id: &str, _: &mut Tx| choose(form(s), id));
+        let select = crate::ui::select(select, self.k, &mut self.menus);
         self.setting(key, label, description, select)
     }
 

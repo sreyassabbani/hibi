@@ -12,7 +12,8 @@ fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
     if change(s, |prefs| prefs.mode = mode) {
         // Recolor the whole window in one frame. A tween would pass through muddy greys.
         tx.instant();
-        s.ui.sync(tx);
+        let keys = s.editing_keys();
+        s.ui.sync(keys, tx);
     }
 }
 
@@ -70,8 +71,8 @@ fn scheme_select(s: &State, k: &Kit, overlays: &mut Vec<El>, appearance: Appeara
             Appearance::Light => &mut s.ui.light_select,
             Appearance::Dark => &mut s.ui.dark_select,
         })
-        .on_choose(move |s: &mut State, id: &str, tx: &mut Tx| choose(s, appearance, id, tx))
-        .build(k, overlays);
+        .on_choose(move |s: &mut State, id: &str, tx: &mut Tx| choose(s, appearance, id, tx));
+    let select = crate::ui::select(select, k, overlays);
     row()
         .key(format!("{key}-choice"))
         .gap(metrics::SPACE_2)

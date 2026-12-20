@@ -290,6 +290,38 @@ impl State {
         }
     }
 
+    pub fn editing_keys(&self) -> crate::prefs::Keybindings {
+        self.workspace
+            .as_ref()
+            .and_then(|ws| self.ui.prefs.canonical_workspace_prefs(&ws.root))
+            .and_then(|prefs| prefs.keys)
+            .unwrap_or(self.ui.prefs.editor.keys)
+    }
+
+    pub fn workspace_for_file(&self, path: &Path) -> Option<&Path> {
+        self.workspace
+            .as_ref()
+            .map(|ws| &ws.root)
+            .filter(|root| path.starts_with(root))
+            .or_else(|| {
+                self.recent
+                    .iter()
+                    .filter(|root| path.starts_with(root))
+                    .max_by_key(|root| root.as_os_str().len())
+            })
+            .map(PathBuf::as_path)
+    }
+
+    pub fn typst_display_math(&self, index: usize) -> bool {
+        let workspace = match &self.notes[index].origin {
+            Origin::File(path) => self.workspace_for_file(path),
+            Origin::Sample | Origin::Draft => self.workspace.as_ref().map(|ws| ws.root.as_path()),
+        };
+        workspace
+            .and_then(|root| self.ui.prefs.canonical_workspace_prefs(root))
+            .is_some_and(|prefs| prefs.typst_display_math)
+    }
+
     /// Whether a dialog or the palette owns the keyboard and pointer.
     pub fn modal(&self) -> bool {
         self.confirm_quit

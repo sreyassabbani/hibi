@@ -17,6 +17,7 @@ pub(super) struct Workspace {
     pub files: Vec<String>,
     pub drafts: HashMap<String, String>,
     pub pandoc: Option<PathBuf>,
+    pub(super) display_math: DisplayMath,
 }
 
 pub(super) struct Site {
@@ -80,6 +81,16 @@ impl Workspace {
             .unwrap_or("Workspace")
             .to_owned();
         let pandoc = typeset::compiler(s, None, Engine::Pandoc).map(|tool| tool.path);
+        let display_math = if s
+            .ui
+            .prefs
+            .canonical_workspace_prefs(&root)
+            .is_some_and(|prefs| prefs.typst_display_math)
+        {
+            DisplayMath::Typst(typeset::compiler(s, None, Engine::Typst).map(|tool| tool.path))
+        } else {
+            DisplayMath::Latex
+        };
         let files = s
             .workspace_files()
             .into_iter()
@@ -109,6 +120,7 @@ impl Workspace {
             files,
             drafts,
             pandoc,
+            display_math,
         })
     }
 
@@ -166,6 +178,7 @@ impl Workspace {
                 root: Some(self.root.clone()),
                 from: name.clone(),
                 nav: Some(Rc::clone(&nav)),
+                display_math: self.display_math.clone(),
             };
             let body = render(&renderer, &source, plain, links)?;
             let (body, headings) = anchored(&body, hashed);

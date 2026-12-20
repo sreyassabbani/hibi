@@ -152,7 +152,7 @@ pub fn prompt(s: &mut State, ask: Ask, prefill: &str, tx: &mut Tx) {
 }
 
 fn prompt_key(s: &State) -> &'static str {
-    match s.ui.prefs.editor.keys {
+    match s.editing_keys() {
         Keybindings::Helix => "helix-command",
         _ => "vim-command",
     }
@@ -169,7 +169,7 @@ fn submit(s: &mut State, tx: &mut Tx) {
     };
     s.focus_active(tx);
     match prompt.ask {
-        Ask::Command if s.ui.prefs.editor.keys == Keybindings::Helix => {
+        Ask::Command if s.editing_keys() == Keybindings::Helix => {
             helix::command(s, &prompt.input.text, tx)
         }
         Ask::Command => vim::command(s, &prompt.input.text, tx),
@@ -181,7 +181,7 @@ pub fn overlay(s: &State, kit: &Kit, overlays: &mut Vec<El>) {
     let Some(prompt) = &s.modes.prompt else {
         return;
     };
-    let helix = s.ui.prefs.editor.keys == Keybindings::Helix;
+    let helix = s.editing_keys() == Keybindings::Helix;
     let (title, placeholder) = match prompt.ask {
         Ask::Command if helix => ("Helix command", "Enter a command"),
         Ask::Command => ("Vim command", "Enter a command"),
@@ -274,7 +274,7 @@ fn close(s: &mut State, tx: &mut Tx) {
 
 /// Handles a key for the chosen keybindings while a note has the keyboard.
 pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    match s.ui.prefs.editor.keys {
+    match s.editing_keys() {
         Keybindings::Standard => false,
         Keybindings::Vim => vim::key(s, event, tx),
         Keybindings::Helix => helix::key(s, event, tx),
@@ -300,7 +300,7 @@ pub fn status(s: &State, i: usize) -> Option<(&'static str, String)> {
     if !s.ui.prefs.editor.mode_status {
         return None;
     }
-    match s.ui.prefs.editor.keys {
+    match s.editing_keys() {
         Keybindings::Standard => None,
         Keybindings::Vim => vim::status(s, i).map(|label| ("vim-mode", label)),
         Keybindings::Helix => helix::status(s, i).map(|label| ("helix-mode", label)),

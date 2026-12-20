@@ -262,7 +262,7 @@ fn overview(panel: &Panel, kit: &Kit) -> El {
 }
 
 fn select_type(kind: &str, choosing: &SelectState, kit: &Kit, overlays: &mut Vec<El>) -> El {
-    Select::options(
+    let select = Select::options(
         "properties-type",
         TYPES.map(|(id, label)| SelectOption::new(id, label)),
     )
@@ -288,8 +288,8 @@ fn select_type(kind: &str, choosing: &SelectState, kit: &Kit, overlays: &mut Vec
             *kind = id.into();
             value.replace_text(if id == "boolean" { "false" } else { "" });
         }
-    })
-    .build(kit, overlays)
+    });
+    crate::ui::select(select, kit, overlays)
 }
 
 fn buttons(label: &str, kit: &Kit) -> El {

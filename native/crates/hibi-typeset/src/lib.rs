@@ -11,7 +11,7 @@ mod typst_watch;
 pub use external::{MAX_PAGES, Project};
 pub use latex::latex_pdf;
 pub use math::{FormulaSvg, Style, formula, formula_svg};
-pub use typst::{typst, typst_pdf};
+pub use typst::{Snippet, typst, typst_math_png, typst_pdf};
 pub use typst_watch::TypstWatch;
 
 /// An opaque sRGB color.

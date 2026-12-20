@@ -34,8 +34,8 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
             {
                 change(s, |prefs| prefs.autosave.delay = delay);
             }
-        })
-        .build(k, overlays);
+        });
+    let delay = crate::ui::select(delay, k, overlays);
     let indent = Select::options(
         "indent-unit",
         Indent::ALL.map(|i| SelectOption::new(i.label(), i.label())),
@@ -50,8 +50,8 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         if let Some(indent) = Indent::ALL.into_iter().find(|i| i.label() == id) {
             change(s, |prefs| prefs.editor.indent = indent);
         }
-    })
-    .build(k, overlays);
+    });
+    let indent = crate::ui::select(indent, k, overlays);
     let view = Select::options(
         "default-view",
         [
@@ -71,8 +71,8 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         {
             s.set_views(view);
         }
-    })
-    .build(k, overlays);
+    });
+    let view = crate::ui::select(view, k, overlays);
     let recovery = super::recovery::rows(s, theme, k, overlays);
     col()
         .key("editor")

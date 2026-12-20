@@ -25,6 +25,7 @@ fn math_in_exports_uses_the_native_typesetter() {
             root: None,
             from: "Math.md".into(),
             nav: None,
+            display_math: DisplayMath::Latex,
         },
     )
     .unwrap();
@@ -54,6 +55,7 @@ fn workspace_export_uses_drafts_embeds_images_and_rewrites_links() {
             "---\nsecret: omitted\n---\n# Unsaved\n\n[[Two]] and ![Photo](sample.png)\n\n<script>raw</script>\n\n[bad](javascript:bad())".into(),
         )]),
         pandoc: None,
+        display_math: DisplayMath::Latex,
     };
     let site = workspace
         .build(options("Workspace & notes"), false)
@@ -90,6 +92,7 @@ fn static_site_uses_separate_pages_and_relative_links_without_overwriting() {
             files: vec!["notes/Other & café.md".into(), "README.md".into()],
             drafts: HashMap::new(),
             pandoc: None,
+            display_math: DisplayMath::Latex,
         }
         .build(options, false)
         .unwrap()
@@ -138,6 +141,7 @@ fn a_large_folder_keeps_one_copy_of_its_sidebar() {
         files,
         drafts: HashMap::new(),
         pandoc: None,
+        display_math: DisplayMath::Latex,
     }
     .build(options, false)
     .unwrap()

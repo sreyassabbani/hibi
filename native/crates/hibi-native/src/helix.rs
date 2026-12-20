@@ -36,7 +36,7 @@ fn mode(s: &State, i: usize) -> Mode {
 
 /// Whether the note in use takes keys as commands, so typing suggestions stay away.
 pub fn commanding(s: &State) -> bool {
-    s.ui.prefs.editor.keys == Keybindings::Helix
+    s.editing_keys() == Keybindings::Helix
         && s.active_note().is_some_and(|i| mode(s, i) != Mode::Insert)
 }
 
@@ -69,7 +69,7 @@ pub fn status(s: &State, i: usize) -> Option<String> {
 
 /// Draws the selection and block cursor at the text's height outside insert mode.
 pub fn decorate(s: &State, i: usize, field: El, theme: &Colors) -> El {
-    if s.ui.prefs.editor.keys != Keybindings::Helix || mode(s, i) == Mode::Insert {
+    if s.editing_keys() != Keybindings::Helix || mode(s, i) == Mode::Insert {
         return field;
     }
     field

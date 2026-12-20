@@ -14,6 +14,7 @@ use super::{
     subheading, toggle_row,
 };
 use crate::justfile::{self, Action};
+use crate::prefs::Keybindings;
 use crate::preview::typeset::{Engine, workspace_compiler};
 use crate::session::State;
 use crate::workspace::folder_name;
@@ -269,8 +270,8 @@ fn recipe_row(
                     Action::Clean => w.clean_recipe = value.clone(),
                 });
             });
-        })
-        .build(k, overlays);
+        });
+    let select = crate::ui::select(select, k, overlays);
     let run_path = path.to_path_buf();
     let run_recipe = action.recipe(&wp).map(str::to_owned);
     let controls = row()
@@ -372,6 +373,36 @@ fn detail(
 ) -> El {
     let lower = s.ui.prefs.lowercase_ui;
     let wp = s.ui.prefs.workspace_prefs(path);
+    let keys_path = path.to_owned();
+    let keys = Select::options(
+        "workspace-keys",
+        std::iter::once(SelectOption::new(NONE_ID, "Use global setting"))
+            .chain(Keybindings::ALL.map(|keys| SelectOption::new(keys.id(), keys.label()))),
+    )
+    .label("Keybindings")
+    .current(Some(wp.keys.map_or(NONE_ID, Keybindings::id)))
+    .appearance(SelectAppearance::Field)
+    .width(168.0)
+    .open_state(&s.ui.workspace_keys_select, |s: &mut State| {
+        &mut s.ui.workspace_keys_select
+    })
+    .on_choose(move |s: &mut State, id: &str, _: &mut Tx| {
+        change(s, |prefs| {
+            prefs.edit_workspace(&keys_path, |wp| wp.keys = Keybindings::from_id(id))
+        });
+    });
+    let math_path = path.to_owned();
+    let math = Switch::new(wp.typst_display_math)
+        .label("Typst display math")
+        .hide_label()
+        .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
+            change(s, |prefs| {
+                prefs.edit_workspace(&math_path, |wp| {
+                    wp.typst_display_math = !wp.typst_display_math;
+                })
+            });
+        })
+        .build(k);
     let found_just = justfile::find(path);
     let use_justfile = found_just.is_some() && wp.justfile_enabled;
     let toggle_path = path.to_path_buf();
@@ -436,6 +467,35 @@ fn detail(
     let mut out = col()
         .key("workspace-detail")
         .w_full()
+        .child(subheading(theme, &ui::case(lower, "Editor")))
+        .child(
+            group(
+                theme,
+                "workspace-editor",
+                vec![
+                    setting(
+                        theme,
+                        "ws-keys",
+                        &ui::case(lower, "Keybindings"),
+                        String::new(),
+                        ui::select(keys, k, overlays),
+                    ),
+                    setting_with_detail(
+                        theme,
+                        "ws-display-math",
+                        &ui::case(lower, "Typst display math"),
+                        Some(code_detail(
+                            theme,
+                            "Use Typst in standalone ",
+                            "$$",
+                            " blocks. Inline math uses LaTeX.",
+                        )),
+                        math,
+                    ),
+                ],
+            )
+            .mb(metrics::SPACE_5),
+        )
         .child(subheading(theme, &ui::case(lower, "Compilers")))
         .child(
             group(

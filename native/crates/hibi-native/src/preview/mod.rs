@@ -367,6 +367,7 @@ impl Preview {
         let tree = Tree::of(note);
         let mut cx = Ctx::new(&note.edit.text, &note.nodes, &tree, active, theme);
         cx.out.window = window;
+        let typst_math = s.typst_display_math(index);
         let mut drawn_to = 0;
         for i in 0..cx.nodes.len() {
             // Nodes inside a widget are already part of it.
@@ -380,7 +381,13 @@ impl Preview {
                 }
                 "Table" => cx.table(i, index),
                 "Image" => cx.image(i, s, index, images),
-                "BlockMath" => cx.block_math(i, s, index),
+                "BlockMath" => {
+                    let drawn = cx.block_math(i, s, index, typst_math);
+                    if !drawn {
+                        cx.block_math_source(i, if typst_math { "typst" } else { "latex" });
+                    }
+                    drawn
+                }
                 "FencedCode" => cx.typst_block(i, s, index),
                 _ => false,
             };
@@ -598,7 +605,6 @@ impl Ctx<'_> {
             "ListMark" => self.list_mark(i),
             "TaskMarker" => self.task(i),
             "Blockquote" => self.blockquote(i),
-            "BlockMath" => self.block_math_source(i),
             "FencedCode" | "CodeBlock" => self.code_block(i),
             "HorizontalRule" => self.rule(i),
             "Hashtag" => {

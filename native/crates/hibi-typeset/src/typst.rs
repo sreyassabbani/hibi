@@ -8,7 +8,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{Drawing, SCALE, straight};
+use crate::{Drawing, Rgb, SCALE, straight};
 
 use crate::external::{MAX_PAGES, MAX_SOURCE, Project, Scratch, run, stage};
 
@@ -79,6 +79,86 @@ pub fn typst(
     project: &Project,
     moot: &dyn Fn() -> bool,
 ) -> Result<Vec<Drawing>, String> {
+    let page = block.then_some(SNIPPET_PAGE);
+    drawings(typst_png(program, source, page, project, moot)?)
+}
+
+fn drawings(pages: Vec<Vec<u8>>) -> Result<Vec<Drawing>, String> {
+    pages
+        .into_iter()
+        .map(|png| {
+            let pixels = tiny_skia::Pixmap::decode_png(&png).map_err(|err| err.to_string())?;
+            Ok(Drawing {
+                rgba: straight(&pixels),
+                pixels: [pixels.width(), pixels.height()],
+                width: pixels.width() as f32 / SCALE as f32,
+                ascent: pixels.height() as f32 / SCALE as f32,
+                descent: 0.0,
+            })
+        })
+        .collect()
+}
+
+const SNIPPET_PAGE: &str = "#set page(width: auto, height: auto, margin: 1pt, fill: none)";
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Snippet {
+    pub math: bool,
+    pub ink: Rgb,
+    pub size: u32,
+}
+
+impl Snippet {
+    fn png(
+        self,
+        program: &Path,
+        source: &str,
+        project: &Project,
+        moot: &dyn Fn() -> bool,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let [r, g, b] = self.ink;
+        let size = self.size;
+        let page = format!("{SNIPPET_PAGE}; #set text(size: {size}pt, fill: rgb({r}, {g}, {b}))");
+        if self.math {
+            let equation = format!("$ {}\n$", source.trim());
+            typst_png(program, &equation, Some(&page), &Project::default(), moot)
+        } else {
+            typst_png(program, source, Some(&page), project, moot)
+        }
+    }
+
+    pub fn draw(
+        self,
+        program: &Path,
+        source: &str,
+        project: &Project,
+        moot: &dyn Fn() -> bool,
+    ) -> Result<Vec<Drawing>, String> {
+        drawings(self.png(program, source, project, moot)?)
+    }
+}
+
+pub fn typst_math_png(
+    program: &Path,
+    source: &str,
+    ink: Rgb,
+    size: u32,
+) -> Result<Vec<Vec<u8>>, String> {
+    Snippet {
+        math: true,
+        ink,
+        size,
+    }
+    .png(program, source, &Project::default(), &|| false)
+}
+
+fn typst_png(
+    program: &Path,
+    source: &str,
+    page: Option<&str>,
+    project: &Project,
+    moot: &dyn Fn() -> bool,
+) -> Result<Vec<Vec<u8>>, String> {
     if source.len() > MAX_SOURCE {
         return Err("This Typst document is too large to preview.".into());
     }
@@ -89,10 +169,9 @@ pub fn typst(
     fs::create_dir(&pages).map_err(failed)?;
     let name = Path::new(&project.entry)
         .file_name()
-        .filter(|_| !block)
+        .filter(|_| page.is_none())
         .map_or_else(|| "hibi-block.typ".into(), |n| n.to_string_lossy());
-    let (text, skipped) = if block {
-        let page = "#set page(width: auto, height: auto, margin: 8pt)";
+    let (text, skipped) = if let Some(page) = page {
         (format!("{page}\n{source}"), 1)
     } else {
         (source.to_owned(), 0)
@@ -123,17 +202,7 @@ pub fn typst(
     }
     files
         .iter()
-        .map(|file| {
-            let png = fs::read(file).map_err(failed)?;
-            let pixels = tiny_skia::Pixmap::decode_png(&png).map_err(|err| err.to_string())?;
-            Ok(Drawing {
-                rgba: straight(&pixels),
-                pixels: [pixels.width(), pixels.height()],
-                width: pixels.width() as f32 / SCALE as f32,
-                ascent: pixels.height() as f32 / SCALE as f32,
-                descent: 0.0,
-            })
-        })
+        .map(|file| fs::read(file).map_err(failed))
         .collect()
 }
 
