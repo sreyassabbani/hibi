@@ -485,6 +485,13 @@ fn select(s: &mut State, i: usize) {
     let Some(entry) = panel.entries.get(i) else {
         return;
     };
+    // The entries name steps by place, which an edit or a reload since may have moved.
+    if panel.revision != note.tree.revision {
+        panel.selected = None;
+        panel.preview.clear();
+        panel.error = Some(STALE.into());
+        return;
+    }
     let current = &note.edit.text;
     let hunks = match entry.target {
         Target::Step(step) | Target::Point(step) => Ok(note.tree.hunks(note.tree.current, step)),
@@ -560,7 +567,7 @@ fn act(s: &mut State, tx: &mut Tx) {
         };
     if !done {
         if let Some(panel) = &mut s.history.panel {
-            panel.error = Some("The note changed while History was open. Open it again.".into());
+            panel.error = Some(STALE.into());
         }
         return;
     }
@@ -614,6 +621,8 @@ fn confirm_clear(k: &Kit, overlays: &mut Vec<El>) {
         .child(actions)
         .build(k, overlays);
 }
+
+const STALE: &str = "The note changed while History was open. Open it again.";
 
 const LIST: &str = "history-entries";
 

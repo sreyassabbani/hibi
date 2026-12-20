@@ -35,16 +35,37 @@ impl Change {
             return None;
         }
         let (a, b) = (from.as_bytes(), to.as_bytes());
-        let mut start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        // Whole chunks first: this runs on each keystroke, over the whole note.
+        const CHUNK: usize = 4096;
+        let same = a
+            .chunks_exact(CHUNK)
+            .zip(b.chunks_exact(CHUNK))
+            .take_while(|(x, y)| x == y)
+            .count()
+            * CHUNK;
+        let mut start = same
+            + a[same..]
+                .iter()
+                .zip(&b[same..])
+                .take_while(|(x, y)| x == y)
+                .count();
         while !from.is_char_boundary(start) || !to.is_char_boundary(start) {
             start -= 1;
         }
-        let mut end = a[start..]
-            .iter()
-            .rev()
-            .zip(b[start..].iter().rev())
+        let (x, y) = (&a[start..], &b[start..]);
+        let same = x
+            .rchunks_exact(CHUNK)
+            .zip(y.rchunks_exact(CHUNK))
             .take_while(|(x, y)| x == y)
-            .count();
+            .count()
+            * CHUNK;
+        let mut end = same
+            + x[..x.len() - same]
+                .iter()
+                .rev()
+                .zip(y[..y.len() - same].iter().rev())
+                .take_while(|(x, y)| x == y)
+                .count();
         while !from.is_char_boundary(a.len() - end) || !to.is_char_boundary(b.len() - end) {
             end -= 1;
         }
@@ -309,11 +330,81 @@ impl Tree {
             line.into_iter()
                 .find(|&at| self.text_of(at).as_deref() == Some(expect))
         });
-        let Some(to) = found else { return false };
+        // Several Rune steps were recorded as one: keep the state between them too.
+        let Some(to) = found else {
+            return back && self.split(expect);
+        };
         self.point(to);
         self.current = to;
         self.text = expect.to_owned();
         self.revision += 1;
+        true
+    }
+
+    /// Puts a state reading `text` between the current step and its parent, and goes there.
+    fn split(&mut self, text: &str) -> bool {
+        let Some(i) = self.current else { return false };
+        let mut parent = self.text.clone();
+        if !self.steps[i].change.revert(&mut parent) {
+            return false;
+        }
+        let (Some(first), Some(second)) = (
+            Change::between(&parent, text),
+            Change::between(text, &self.text),
+        ) else {
+            return false;
+        };
+        let mut between = self.steps[i].clone();
+        between.change = first;
+        between.saved = None;
+        // It goes before step `i`, so the steps from there on move up one.
+        let moved = |at: &mut Option<usize>| *at = at.map(|n| if n >= i { n + 1 } else { n });
+        for step in &mut self.steps {
+            moved(&mut step.parent);
+            moved(&mut step.next);
+        }
+        moved(&mut self.root_next);
+        let parent = self.steps[i].parent;
+        if self.next_of(parent) == Some(i + 1) {
+            self.set_next(parent, Some(i));
+        }
+        between.next = Some(i + 1);
+        between.parent = parent;
+        self.steps[i].parent = Some(i);
+        self.steps[i].joined = false;
+        self.steps[i].change = second;
+        self.steps.insert(i, between);
+        self.current = Some(i);
+        self.text = text.to_owned();
+        self.revision += 1;
+        true
+    }
+
+    /// Whether every step fits the state it leaves from, as a stored tree must.
+    pub fn fits(&self) -> bool {
+        let Some(mut text) = self.text_of(None) else {
+            return false;
+        };
+        let mut children = vec![Vec::new(); self.steps.len() + 1];
+        for (i, step) in self.steps.iter().enumerate() {
+            children[step.parent.map_or(0, |p| p + 1)].push(i);
+        }
+        // Each step is applied on the way down and taken back on the way up.
+        let mut walk: Vec<(usize, bool)> = children[0].iter().map(|&i| (i, false)).collect();
+        while let Some((i, done)) = walk.pop() {
+            let change = &self.steps[i].change;
+            if done {
+                if !change.revert(&mut text) {
+                    return false;
+                }
+                continue;
+            }
+            if !change.apply(&mut text) {
+                return false;
+            }
+            walk.push((i, true));
+            walk.extend(children[i + 1].iter().map(|&child| (child, false)));
+        }
         true
     }
 

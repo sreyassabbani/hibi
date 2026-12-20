@@ -277,6 +277,30 @@ fn a_change_while_history_is_open_is_not_overwritten() {
 }
 
 #[test]
+fn a_reload_while_history_is_open_leaves_old_entries_unusable() {
+    let dir = fixture();
+    let mut rt = notes(&dir);
+    branch(&mut rt);
+    command(&mut rt, 's');
+    history(&mut rt);
+    click(&mut rt, "history-steps");
+    std::fs::write(dir.0.join("workspace/Alpha.md"), "Another app's text.\n").unwrap();
+    rt.update(|s, _| {
+        s.reload_from_disk(0);
+    });
+    settle(&mut rt);
+    assert_eq!(text(&rt), "Another app's text.\n");
+    click(&mut rt, "history-step--1");
+    assert_eq!(
+        element(&rt, "history-error").text.unwrap(),
+        "The note changed while History was open. Open it again."
+    );
+    press(&mut rt, Key::End);
+    press(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "Another app's text.\n");
+}
+
+#[test]
 fn vim_undo_and_redo_keep_the_same_branches() {
     let dir = fixture();
     let mut rt = notes(&dir);

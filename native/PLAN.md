@@ -173,12 +173,17 @@ devenv --from path:/Users/sreysus/config/envs/rust shell -- cargo test --release
   **Export workspace to static folder** writes individual HTML pages with
   relative links and a shared CSS file into a fresh directory.
   Markdown exports render inline and display math as vector images.
-  **File → History** opens saved snapshots and can move through the active
-  Rune undo and redo stack, with a preview of changes from the current text.
-  Restoring a saved snapshot is an undoable buffer edit. Saved files keep a
-  bounded undo stack across restarts unless that is disabled in
-  **Settings → Editor → Undo history**. Electron also keeps abandoned undo
-  branches and identifies points from unsaved editing.
+  **File → History** opens saved snapshots and an undo tree with **Points**
+  (saves and automatic restore points grouped from unsaved editing, including
+  abandoned branches) and **All steps**, with a preview of changes from the
+  current text. Restoring a snapshot or returning to an earlier state or branch
+  is an undoable buffer edit; both panes of a split and Vim's `u`/`Ctrl-r` share
+  the same stack. Saved files keep a bounded undo tree across restarts (loading
+  older linear history files too) unless disabled in
+  **Settings → Editor → Undo history**, which also provides **Clear undo
+  history**. Unsaved edits are written atomically off the UI thread to crash
+  recovery copies in `Hibi Native`, offered on relaunch without overwriting a
+  file that changed on disk, and configurable in **Settings → Editor**.
 - **Vim.** **Settings → Editor → Vim** enables normal, insert, character
   visual and line visual modes in source panes. Common motions, edit
   operators, the unnamed register, basic file commands and ranged Ex

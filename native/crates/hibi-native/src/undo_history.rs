@@ -121,12 +121,7 @@ fn decode(value: &Value, text: &str) -> Option<Tree> {
             .iter()
             .enumerate()
             .all(|(i, s)| child(Some(i), s.next) && (s.parent.is_some() || !s.joined));
-    // The line through the current state must fit the text. Branches are checked as used.
-    let mut end = tree.current;
-    while let Some(next) = tree.next_of(end).filter(|_| sound) {
-        end = Some(next);
-    }
-    (sound && tree.text_of(None).is_some() && tree.text_of(end).is_some()).then_some(tree)
+    (sound && tree.fits()).then_some(tree)
 }
 
 /// Gives a newly opened note its kept steps, in the tree and in Rune's history. Anything
@@ -297,7 +292,15 @@ pub fn prune_missing(root: &Path, now: u64) -> io::Result<()> {
     for dir in folders(root)? {
         let Some(path) = note_of(&dir) else { continue };
         let marker = dir.join(MISSING);
-        match path.try_exists() {
+        // iCloud Drive before macOS 14 swaps a note it evicts for `.name.icloud`.
+        let evicted = path.file_name().map(|name| {
+            path.with_file_name(format!(".{}.icloud", name.to_string_lossy()))
+        });
+        let there = match path.try_exists() {
+            Ok(false) => evicted.map_or(Ok(false), |evicted| evicted.try_exists()),
+            there => there,
+        };
+        match there {
             Ok(true) => remove(&marker)?,
             Ok(false) => {
                 let holds = path

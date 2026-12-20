@@ -89,6 +89,84 @@ fn steps_and_bytes_stay_bounded_and_the_newest_step_always_stays() {
 }
 
 #[test]
+fn two_rune_steps_recorded_as_one_are_told_apart_at_the_first_undo() {
+    let mut edit = TextEdit::new("start ");
+    edit.set_caret(6);
+    let mut tree = Tree::new("start ");
+    edit.undo_group(|e| e.insert("one "));
+    edit.undo_group(|e| e.insert("two "));
+    tree.observe(&edit, 0);
+    assert_eq!(tree.steps.len(), 1);
+    edit.undo();
+    tree.observe(&edit, 0);
+    assert_eq!(tree.text, "start one ");
+    assert_eq!(tree.steps.len(), 2);
+    edit.undo();
+    tree.observe(&edit, 0);
+    assert_eq!((tree.text.as_str(), tree.current), ("start ", None));
+    edit.redo();
+    edit.redo();
+    tree.observe(&edit, 0);
+    assert_eq!(tree.text, "start one two ");
+    assert!(tree.fits());
+}
+
+#[test]
+fn a_damaged_branch_is_found_out() {
+    let mut tree = Tree::new("");
+    push(&mut tree, "a");
+    push(&mut tree, "ab");
+    tree.current = Some(0);
+    tree.text = "a".into();
+    push(&mut tree, "ac");
+    assert!(tree.fits());
+    tree.steps[1].change.at = 99;
+    assert!(!tree.fits());
+}
+
+#[test]
+fn replacements_are_found_across_long_texts() {
+    let long = "é0123456789".repeat(2000);
+    for at in [0, 4095, 4096, 4097, long.len() / 2, long.len()] {
+        let at = (0..=at).rev().find(|&i| long.is_char_boundary(i)).unwrap();
+        let mut to = long.clone();
+        to.insert_str(at, "new");
+        let change = Change::between(&long, &to).unwrap();
+        let mut applied = long.clone();
+        assert!(change.apply(&mut applied));
+        assert_eq!(applied, to);
+        assert!(change.units() <= 3, "{change:?}");
+        assert_eq!(Change::between(&to, &long).unwrap().units(), 3);
+    }
+}
+
+/// `cargo test --release -p hibi-native keystroke_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn keystroke_cost() {
+    for size in [10_000, 100_000, 1_000_000] {
+        let mut edit = TextEdit::new(&"a line of note text\n".repeat(size / 20));
+        let mut tree = Tree::new(&edit.text);
+        edit.set_caret(edit.text.len() / 2);
+        // Fill Rune's history, which is when each keystroke has to be probed.
+        for _ in 0..200 {
+            edit.undo_group(|e| e.insert("x"));
+            tree.observe(&edit, 0);
+        }
+        edit.insert("y");
+        tree.observe(&edit, 0);
+        let mut spent = std::time::Duration::ZERO;
+        for _ in 0..100 {
+            edit.insert("z");
+            let start = std::time::Instant::now();
+            tree.observe(&edit, 0);
+            spent += start.elapsed();
+        }
+        println!("{size} bytes: {:?} a keystroke", spent / 100);
+    }
+}
+
+#[test]
 fn typing_joins_until_a_pause_a_save_or_a_paste() {
     let mut tree = Tree::new("");
     tree.record("a", true, 0);

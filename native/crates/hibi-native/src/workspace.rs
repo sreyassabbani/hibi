@@ -557,6 +557,12 @@ impl State {
         true
     }
 
+    /// Takes the file's text as the watcher does, without waiting for it.
+    #[cfg(test)]
+    pub fn reload_from_disk(&mut self, i: usize) {
+        self.sync_from_disk(i);
+    }
+
     /// Discards the buffer in favor of the file's text, from the notice's Reload button.
     pub fn reload_note(&mut self, i: usize) {
         let note = &mut self.notes[i];
@@ -575,7 +581,9 @@ impl Note {
         self.edit.set_caret(caret);
         // Another app's text ends the history, as its steps no longer fit.
         self.edit.clear_history();
+        let revision = self.tree.revision + 1;
         self.tree = crate::undo_tree::Tree::new(&self.edit.text);
+        self.tree.revision = revision;
         self.conflict = None;
         self.edited_at = None;
         self.reparse(parser);
