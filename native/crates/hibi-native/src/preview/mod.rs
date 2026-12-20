@@ -16,6 +16,8 @@ mod tables;
 mod tests;
 pub mod typeset;
 mod window;
+#[cfg(test)]
+mod window_tests;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
