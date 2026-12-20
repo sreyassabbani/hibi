@@ -265,6 +265,7 @@ impl State {
             || self.history.open()
             || self.recovery.offering()
             || self.properties.is_some()
+            || self.export.dialog.is_some()
             || self.modes.command_open()
     }
 

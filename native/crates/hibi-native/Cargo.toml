@@ -6,7 +6,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+aes-gcm = "0.10"
 base64 = "0.22"
+getrandom = "0.4"
+pbkdf2 = "0.12"
 regex = "1"
 sha2 = "0.10"
 tempfile = "3"
