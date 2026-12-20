@@ -13,6 +13,7 @@ mod frontmatter;
 mod frontmatter_panel;
 mod history;
 mod icons;
+mod link_updates;
 mod links;
 mod menus;
 mod moves;

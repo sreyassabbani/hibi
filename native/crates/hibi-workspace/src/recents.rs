@@ -85,6 +85,27 @@ impl Recents {
         self.write(&saved)
     }
 
+    /// Follows a folder that moved from `from` to `to`, with the known folders inside it.
+    pub fn relocate(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        let mut saved = self.read();
+        let mut changed = false;
+        for item in &mut saved {
+            let Ok(below) = item.path.strip_prefix(from) else {
+                continue;
+            };
+            item.path = if below.as_os_str().is_empty() {
+                to.to_owned()
+            } else {
+                to.join(below)
+            };
+            changed = true;
+        }
+        if changed {
+            self.write(&saved)?;
+        }
+        Ok(())
+    }
+
     fn read(&self) -> Vec<Saved> {
         let Ok(text) = std::fs::read_to_string(&self.file) else {
             return Vec::new();

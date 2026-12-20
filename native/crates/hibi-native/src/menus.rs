@@ -8,7 +8,7 @@ use hibi_theme::metrics;
 use rune::{El, PointerPress, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, TextInput, context_menu};
 
-use crate::moves::{leaf, selected_roots};
+use crate::moves::{Queue, leaf, selected_roots};
 use crate::session::{Origin, State, Tab};
 use crate::{UI, editing, formatting};
 
@@ -47,6 +47,8 @@ enum Prompt {
     Trash {
         paths: Vec<String>,
     },
+    /// A vault with automatic link updates off asks before each move.
+    Links(Queue),
 }
 
 struct LinkPrompt {
@@ -109,6 +111,54 @@ fn ask_place(s: &mut State, paths: Vec<String>, copy: bool, tx: &mut Tx) {
         error: None,
     });
     tx.focus_when_shown(DESTINATION, false);
+}
+
+const UPDATE_LINKS: &str = "links-update";
+
+pub fn ask_about_links(s: &mut State, queue: Queue, tx: &mut Tx) {
+    s.menus.prompt = Some(Prompt::Links(queue));
+    tx.focus_when_shown(UPDATE_LINKS, false);
+}
+
+/// Runs the waiting move, with or without its link updates.
+fn answer_links(s: &mut State, update: bool, tx: &mut Tx) {
+    let Some(Prompt::Links(queue)) = s.menus.prompt.take() else {
+        return;
+    };
+    s.focus_active(tx);
+    if let Err(stopped) = s.run_moves(queue, Some(update), tx) {
+        s.error = Some(stopped.message);
+    }
+}
+
+fn links_dialog(k: &Kit, overlays: &mut Vec<El>) {
+    let keep = Button::new("Leave links unchanged")
+        .on_press(|s: &mut State, tx: &mut Tx| answer_links(s, false, tx))
+        .build(k)
+        .key("links-keep");
+    let update = Button::new("Update links")
+        .variant(ButtonVariant::Contrast)
+        .on_press(|s: &mut State, tx: &mut Tx| answer_links(s, true, tx))
+        .build(k)
+        .key(UPDATE_LINKS)
+        .default_button();
+    Dialog::alert("links-prompt", "Update links to this file?")
+        .description("Automatic link updates are off for this vault.")
+        .open(true)
+        .width(400.0)
+        .fit()
+        .close_button(false)
+        .on_close_tx(|s: &mut State, tx: &mut Tx| answer_links(s, false, tx))
+        .child(
+            row()
+                .w_full()
+                .padding(metrics::SPACE_4)
+                .gap(metrics::SPACE_2)
+                .justify_end()
+                .child(keep)
+                .child(update),
+        )
+        .build(k, overlays);
 }
 
 struct Item {
@@ -484,6 +534,7 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
             error,
         }) => place_dialog(paths, *copy, destination, error.as_deref(), k, overlays),
         Some(Prompt::Trash { paths }) => trash_dialog(s, paths, k, overlays),
+        Some(Prompt::Links(_)) => links_dialog(k, overlays),
         None => {}
     }
 }
@@ -522,7 +573,7 @@ fn place(s: &mut State, tx: &mut Tx) {
     // What goes wrong before anything happened stays in the dialog, to be corrected.
     let failed = match paths.as_slice() {
         [path] => s
-            .place_entry(path, &to, copy)
+            .place_entry(path, &to, copy, tx)
             .err()
             .map(|err| err.to_string()),
         _ => {
@@ -530,7 +581,7 @@ fn place(s: &mut State, tx: &mut Tx) {
             let result = if copy {
                 s.copy_into(&paths, folder)
             } else {
-                s.move_into(&paths, folder)
+                s.move_into(&paths, folder, tx)
             };
             match result {
                 Err(stopped) if stopped.done > 0 => {
@@ -543,6 +594,8 @@ fn place(s: &mut State, tx: &mut Tx) {
         }
     };
     match failed {
+        // A question about links may have taken this dialog's place.
+        None if matches!(s.menus.prompt, Some(Prompt::Links(_))) => {}
         None => dismiss(s, tx),
         Some(message) => {
             if let Some(Prompt::Place { error, .. }) = &mut s.menus.prompt {

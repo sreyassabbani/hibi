@@ -112,6 +112,11 @@ fn resolve_folder(root: &Path, rel: &str) -> io::Result<PathBuf> {
 
 /// Gives an entry a new name in its folder. A file keeps its extension when the name has none.
 pub fn rename(root: &Path, rel: &str, name: &str) -> io::Result<String> {
+    move_to(root, rel, &renamed(root, rel, name)?)
+}
+
+/// Where renaming `rel` to `name` would put it.
+pub fn renamed(root: &Path, rel: &str, name: &str) -> io::Result<String> {
     validate_name(name)?;
     let from = resolve(root, rel)?;
     let mut name = name.to_owned();
@@ -120,37 +125,54 @@ pub fn rename(root: &Path, rel: &str, name: &str) -> io::Result<String> {
             name = format!("{name}.{}", extension.to_string_lossy());
         }
     }
-    let to = from.with_file_name(&name);
-    relocate(root, &from, &to)
+    Ok(relative(root, &from.with_file_name(&name)))
 }
 
 /// Moves an entry to `destination`, which includes its new name.
 pub fn move_to(root: &Path, rel: &str, destination: &str) -> io::Result<String> {
+    let (from, to, same_item) = checked(root, rel, destination)?;
+    if from != to {
+        if same_item {
+            fs::rename(&from, &to)?;
+        } else {
+            rename_exclusive(&from, &to)?;
+        }
+    }
+    Ok(relative(root, &to))
+}
+
+/// Whether [`move_to`] would be refused, without moving anything.
+pub fn check_move(root: &Path, rel: &str, destination: &str) -> io::Result<()> {
+    checked(root, rel, destination).map(|_| ())
+}
+
+/// Both ends of a move, and whether they are one item on disk.
+fn checked(root: &Path, rel: &str, destination: &str) -> io::Result<(PathBuf, PathBuf, bool)> {
     let from = resolve(root, rel)?;
     let to = resolve(root, destination)?;
     validate_name(&to.file_name().unwrap_or_default().to_string_lossy())?;
-    relocate(root, &from, &to)
-}
-
-fn relocate(root: &Path, from: &Path, to: &Path) -> io::Result<String> {
     if from == to {
-        return Ok(relative(root, to));
+        return Ok((from, to, true));
     }
-    check_target(from, to)?;
-    // On a case-insensitive disk, changing only a name's case finds the item itself there.
-    let same_item = match (from.symlink_metadata(), to.symlink_metadata()) {
-        (Ok(a), Ok(b)) => {
-            use std::os::unix::fs::MetadataExt;
-            (a.dev(), a.ino()) == (b.dev(), b.ino())
-        }
-        _ => false,
-    };
-    if same_item {
-        fs::rename(from, to)?;
-    } else {
-        rename_exclusive(from, to)?;
+    check_target(&from, &to)?;
+    // On a case-insensitive disk, changing only a name's case finds the item itself there. Two
+    // names of one hard-linked file are not that: renaming between them would do nothing.
+    let case_only = from.parent() == to.parent()
+        && from.file_name().zip(to.file_name()).is_some_and(|(a, b)| {
+            a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+        });
+    let same_item = case_only
+        && match (from.symlink_metadata(), to.symlink_metadata()) {
+            (Ok(a), Ok(b)) => {
+                use std::os::unix::fs::MetadataExt;
+                (a.dev(), a.ino()) == (b.dev(), b.ino())
+            }
+            _ => false,
+        };
+    if !same_item && exists(&to) {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, TAKEN));
     }
-    Ok(relative(root, to))
+    Ok((from, to, same_item))
 }
 
 fn check_target(from: &Path, to: &Path) -> io::Result<()> {

@@ -225,7 +225,7 @@ fn dropped(s: &mut State, id: &str, dragged: &Dragged, tx: &mut Tx) {
     if !s.accepts(dragged, &folder) {
         return;
     }
-    if let Err(stopped) = s.move_into(&dragged.paths, &folder) {
+    if let Err(stopped) = s.move_into(&dragged.paths, &folder, tx) {
         s.error = Some(stopped.message);
     }
     if !folder.is_empty()

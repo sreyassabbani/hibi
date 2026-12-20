@@ -549,7 +549,7 @@ impl State {
 
     /// Brings a note in line with its file after an outside change. A clean buffer reloads
     /// silently. A buffer with unsaved edits is never touched: the note keeps its text and warns.
-    fn sync_from_disk(&mut self, i: usize) -> bool {
+    pub(crate) fn sync_from_disk(&mut self, i: usize) -> bool {
         let Origin::File(path) = &self.notes[i].origin else {
             return false;
         };
@@ -566,7 +566,12 @@ impl State {
         let parser = &self.parser;
         let note = &mut self.notes[i];
         if disk == note.original {
-            return note.conflict.take() == Some(Conflict::Missing);
+            // A file that came back is no longer missing. An outside edit stays flagged until
+            // Save or Reload answers it, or autosave would replace it after the next event.
+            return note
+                .conflict
+                .take_if(|conflict| *conflict == Conflict::Missing)
+                .is_some();
         }
         if note.changed() {
             note.original = disk;

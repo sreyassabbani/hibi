@@ -117,6 +117,25 @@ impl History {
         self.panel.is_some()
     }
 
+    /// Keeps a moved file's saved versions and undo with it.
+    pub fn relocate(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let (Some(old), Some(new)) = (self.directory(from), self.directory(to)) else {
+            return Ok(());
+        };
+        if !old.is_dir() {
+            return Ok(());
+        }
+        if !new.exists() {
+            return fs::rename(old, new);
+        }
+        // Versions of an earlier file at this path stay beside the moved ones.
+        for entry in fs::read_dir(&old)? {
+            let entry = entry?;
+            fs::rename(entry.path(), new.join(entry.file_name()))?;
+        }
+        fs::remove_dir(old)
+    }
+
     /// Record the old bytes before replacing a file.
     pub fn before(&self, path: &Path, source: &str) -> io::Result<()> {
         self.keep(path, source, true, true)
