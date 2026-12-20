@@ -343,28 +343,6 @@ fn marked(
     }
 }
 
-/// `mod+alt+left` as keycaps: `⌘ ⌥ ←`.
-fn key_caps(key: &str) -> Vec<String> {
-    key.split('+')
-        .map(|part| {
-            match part {
-                "mod" => "⌘",
-                "alt" => "⌥",
-                "shift" => "⇧",
-                "ctrl" => "⌃",
-                "left" => "←",
-                "right" => "→",
-                "up" => "↑",
-                "down" => "↓",
-                "enter" => "↵",
-                "escape" => "esc",
-                other => return other.to_uppercase(),
-            }
-            .to_owned()
-        })
-        .collect()
-}
-
 fn keycaps(keys: &[&str], k: &Kit) -> El {
     Keybind::new(keys).build(k)
 }
@@ -422,8 +400,9 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
         Action::Run(i) => {
             let command = &commands::all()[i.to_owned()];
             line = line.child(text(command.menu).font(small).color(muted));
-            if !command.key.is_empty() {
-                let caps = key_caps(command.key);
+            // The shortcut in effect, which the person may have changed in Settings.
+            let caps = s.ui.keymap.keycaps(*i);
+            if !caps.is_empty() {
                 let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
                 line = line.child(keycaps(&caps, k));
             }

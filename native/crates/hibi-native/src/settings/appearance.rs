@@ -1,0 +1,211 @@
+//! The Appearance page: the window mode and the light and dark colorschemes.
+
+use hibi_theme::{Appearance, Colorscheme, Mode, metrics, type_scale};
+use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
+use rune_kit::{
+    Kit, SegmentedControl, Select, SelectAppearance, SelectOption, SelectState, glyphs,
+};
+
+use super::{divider, setting};
+use crate::session::State;
+use crate::{SANS, color};
+
+fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
+    // Recolor the whole window in one frame. A tween would pass through muddy in-between greys.
+    tx.instant();
+    s.ui.prefs.mode = mode;
+    s.ui.sync(tx);
+    save(s);
+}
+
+fn choose(s: &mut State, appearance: Appearance, id: &str, tx: &mut Tx) {
+    if s.ui.prefs.set_scheme(appearance, id) {
+        tx.instant();
+        save(s);
+    }
+}
+
+fn swatches(scheme: &Colorscheme) -> El {
+    let c = &scheme.colors;
+    let mut strip = row().key("swatches").gap(3.0).a11y_hidden();
+    for (name, value) in [
+        ("background", c.background),
+        ("surface", c.surface),
+        ("ink", c.ink),
+        ("accent", c.accent),
+    ] {
+        strip = strip.child(
+            el().key(name)
+                .size(12.0, 12.0)
+                .radius(metrics::RADIUS_CONTROL)
+                .fill(color(value))
+                .border(1.0, color(c.border)),
+        );
+    }
+    strip
+}
+
+fn scheme_select(s: &State, k: &Kit, overlays: &mut Vec<El>, appearance: Appearance) -> El {
+    let (key, state) = match appearance {
+        Appearance::Light => ("light-scheme", &s.ui.light_select),
+        Appearance::Dark => ("dark-scheme", &s.ui.dark_select),
+    };
+    let selected = s.ui.prefs.scheme_for(appearance);
+    let mut options = Vec::new();
+    for (group, list) in colorscheme_groups(appearance) {
+        for scheme in list {
+            let option = SelectOption::new(scheme.id, scheme.name);
+            options.push(if group.is_empty() {
+                option
+            } else {
+                option.group(group)
+            });
+        }
+    }
+    let select = Select::options(key, options)
+        .label(format!("{} colorscheme", Mode::from(appearance).label()))
+        .current(Some(selected.id))
+        .appearance(SelectAppearance::Field)
+        .width(200.0)
+        .open_state(state, move |s: &mut State| match appearance {
+            Appearance::Light => &mut s.ui.light_select,
+            Appearance::Dark => &mut s.ui.dark_select,
+        })
+        .on_choose(move |s: &mut State, id: &str, tx: &mut Tx| choose(s, appearance, id, tx))
+        .build(k, overlays);
+    row()
+        .key(format!("{key}-choice"))
+        .gap(metrics::SPACE_2)
+        .center_y()
+        .child(swatches(selected))
+        .child(select)
+}
+
+pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let theme = &active.colors;
+    let modes = Mode::ALL.map(Mode::label);
+    let mode = SegmentedControl::new(&modes, Mode::ALL.iter().position(|m| *m == s.ui.prefs.mode))
+        .label("Appearance")
+        .width(Some(240.0))
+        .segment_key(0, "mode-system")
+        .segment_key(1, "mode-light")
+        .segment_key(2, "mode-dark")
+        .on_pick(|s: &mut State, i: usize, tx: &mut Tx| set_mode(s, Mode::ALL[i], tx))
+        .build(k)
+        .key("mode");
+
+    let scheme_row = |appearance: Appearance, overlays: &mut Vec<El>| {
+        let selected = s.ui.prefs.scheme_for(appearance);
+        let label = format!("{} colorscheme", Mode::from(appearance).label());
+        setting(
+            theme,
+            &format!("{}-row", appearance.id()),
+            &label,
+            format!("{} · {}", selected.author, selected.license.name),
+            scheme_select(s, k, overlays, appearance),
+        )
+    };
+    let card = col()
+        .key("appearance-group")
+        .w_full()
+        .px(metrics::SPACE_4)
+        .fill(color(theme.surface))
+        .border(1.0, color(theme.border))
+        .radius(metrics::RADIUS_CONTROL)
+        .child(setting(
+            theme,
+            "mode-row",
+            "Appearance",
+            "Match your computer’s appearance or choose light or dark.".into(),
+            mode,
+        ))
+        .child(divider(theme, "divider-1".into()))
+        .child(scheme_row(Appearance::Light, overlays))
+        .child(divider(theme, "divider-2".into()))
+        .child(scheme_row(Appearance::Dark, overlays));
+    col()
+        .key("appearance")
+        .w_full()
+        .child(card)
+        .child(license(s, active, k))
+}
+
+/// Electron's collapsed "license and credits" details for the colorscheme in use.
+fn license(s: &State, active: &Colorscheme, k: &Kit) -> El {
+    let theme = &active.colors;
+    let muted = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8);
+    let open = s.ui.license;
+    let summary = row()
+        .key("license-toggle")
+        .role("button")
+        .label(format!("{} · license and credits", active.name))
+        .focusable(true)
+        .gap(metrics::SPACE_1)
+        .center_y()
+        .h(24.0)
+        .radius(metrics::RADIUS_CONTROL)
+        .on_press(|s: &mut State, _: &mut Tx| s.ui.license = !s.ui.license)
+        .child(
+            icon(
+                if open {
+                    &glyphs::CHEVRON_DOWN
+                } else {
+                    &glyphs::CHEVRON_RIGHT
+                },
+                12.0,
+            )
+            .color(k.c.icon_muted)
+            .a11y_hidden(),
+        )
+        .child(
+            text(format!("{} · license and credits", active.name))
+                .font(muted)
+                .color(color(theme.muted))
+                .a11y_hidden(),
+        )
+        .child(spacer());
+    let mut block = col()
+        .key("license")
+        .w_full()
+        .mt(metrics::SPACE_3)
+        .mb(metrics::SPACE_5)
+        .child(summary);
+    if open {
+        block = block
+            .child(
+                text(format!("{} · {}", active.author, active.license.name))
+                    .font(muted)
+                    .color(color(theme.muted))
+                    .mt(metrics::SPACE_3),
+            )
+            .child(
+                col()
+                    .key("license-text")
+                    .w_full()
+                    .mt(metrics::SPACE_3)
+                    .padding(metrics::SPACE_3)
+                    .fill(color(theme.surface))
+                    .radius(metrics::RADIUS_CONTROL)
+                    .child(
+                        text(active.license.text.trim_end())
+                            .font(
+                                TextStyle::new(type_scale::XS, 400.0)
+                                    .family(rune::Family::Named(type_scale::FONT_MONO))
+                                    .lh(16.5),
+                            )
+                            .color(color(theme.ink))
+                            .wrap(),
+                    ),
+            );
+        if let Some(source) = active.license.source {
+            block = block.child(
+                text(source)
+                    .font(muted)
+                    .color(color(theme.muted))
+                    .mt(metrics::SPACE_2)
+                    .wrap(),
+            );
+        }
+    }
+    block
+}

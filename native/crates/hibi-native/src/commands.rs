@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use rune::{Chord, FileDialogOptions, KeyEvent, MenuItem, Shortcut, Tx};
+use rune::{Chord, FileDialogOptions, KeyEvent, MenuItem, Shortcut, ShortcutError, Tx};
 
 use crate::{State, palette};
 
@@ -175,21 +176,283 @@ pub fn all() -> &'static [Command] {
     &COMMANDS
 }
 
-pub fn menu() -> impl Iterator<Item = MenuItem<State>> {
-    COMMANDS.iter().map(|c| {
-        let item = MenuItem::new(c.label, c.run).key_equivalent(c.shortcut.clone());
-        if c.menu.is_empty() {
-            item
-        } else {
-            item.menu(c.menu)
+// ---- The binding layer -------------------------------------------------------------------------
+//
+// `COMMANDS` holds each command's default key. Everything below is a lookup layer over that table,
+// so rows other features add to it get configurable shortcuts without touching this code.
+
+/// Electron's id, label and settings category for the commands it also has, in the order its
+/// Hotkeys list shows them (`src/shared/hotkeys.ts`). Native ids that differ from Electron's are
+/// mapped here, and preferences are saved under Electron's id.
+const ELECTRON: &[(&str, &str, &str, &str)] = &[
+    ("command-palette", "palette", "Command palette", "app"),
+    ("new-note", "new", "New document", "file"),
+    ("new-tab", "new-tab", "New tab", "file"),
+    ("close-tab", "close-tab", "Close tab", "file"),
+    ("quick-open", "quick-open", "Quick open…", "file"),
+    ("open", "open", "Open document…", "file"),
+    ("open-workspace", "open-workspace", "Open workspace…", "file"),
+    ("save", "save", "Save document", "file"),
+    ("import", "import", "Import into workspace…", "file"),
+    ("save-as", "saveAs", "Save as…", "file"),
+    ("export-pdf", "export-pdf", "Export as PDF…", "file"),
+    ("history", "history", "History", "file"),
+    ("find", "find", "Find in document", "edit"),
+    ("workspace-search", "workspace-search", "Search in workspace", "edit"),
+    ("settings", "settings", "Open settings", "preferences"),
+    ("focus-notifications", "focus-notifications", "Focus notifications", "app"),
+    ("previous-tab", "previous-tab", "Previous tab", "view"),
+    ("next-tab", "next-tab", "Next tab", "view"),
+    ("back", "back", "Go back", "view"),
+    ("forward", "forward", "Go forward", "view"),
+    ("toggle-sidebar", "toggle-sidebar", "Toggle sidebar", "view"),
+    ("toggle-right-sidebar", "toggle-right-sidebar", "Toggle right sidebar", "view"),
+    ("show-backlinks", "show-backlinks", "Toggle backlinks", "view"),
+    ("toggle-zen", "toggle-zen", "Toggle zen mode", "view"),
+    ("normal", "normal", "Normal view", "view"),
+    ("side-by-side", "side-by-side", "Side-by-side view", "view"),
+    ("markdown", "markdown", "Source view", "view"),
+    ("toggle-titlebar", "toggle-titlebar", "Toggle top bar auto-hide", "appearance"),
+];
+
+/// What the Hotkeys list shows for a command.
+pub struct Info {
+    /// The key preferences use: Electron's id for the command.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: &'static str,
+}
+
+pub fn info(c: &Command) -> Info {
+    match ELECTRON.iter().find(|(native, ..)| *native == c.id) {
+        Some(&(_, id, label, category)) => Info {
+            id,
+            label,
+            category,
+        },
+        None => Info {
+            id: c.id,
+            label: c.label.trim_end_matches('…'),
+            category: if c.menu.is_empty() {
+                "app"
+            } else {
+                c.menu
+            },
+        },
+    }
+}
+
+/// Command indexes in Electron's list order, with commands it doesn't know after them.
+pub fn listed() -> Vec<usize> {
+    let rank = |c: &Command| {
+        ELECTRON
+            .iter()
+            .position(|(native, ..)| *native == c.id)
+            .unwrap_or(ELECTRON.len())
+    };
+    let mut order: Vec<usize> = (0..COMMANDS.len()).collect();
+    order.sort_by_key(|&i| rank(&COMMANDS[i]));
+    order
+}
+
+/// Electron's `shortcutError` rules that the recorder doesn't already enforce. The modifier
+/// requirement is the recorder's; a conflict is the keymap's.
+pub fn refusal(command: usize, shortcut: &Shortcut) -> Option<ShortcutError> {
+    let named = |keys: &str| keys.parse::<Shortcut>().ok();
+    if named("mod+w").as_ref() == Some(shortcut) && COMMANDS[command].id != "close-tab" {
+        return Some(ShortcutError::InvalidAccelerator("closes-tabs".into()));
+    }
+    const RESERVED: &[&str] = &[
+        "mod+a",
+        "mod+c",
+        "mod+v",
+        "mod+x",
+        "mod+z",
+        "mod+shift+z",
+        "mod+shift+v",
+        "mod+y",
+        "mod+q",
+        "mod+h",
+        "mod+m",
+        "mod+r",
+        "mod+shift+r",
+        "mod+shift+i",
+        "mod+0",
+        "mod+-",
+        "mod+=",
+        "mod+shift+=",
+        "mod+alt+h",
+    ];
+    RESERVED
+        .iter()
+        .any(|keys| named(keys).as_ref() == Some(shortcut))
+        .then(|| ShortcutError::InvalidAccelerator("reserved".into()))
+}
+
+/// Why a refused shortcut was refused, in Electron's words.
+pub fn refusal_message(error: &ShortcutError) -> Option<&'static str> {
+    match error {
+        ShortcutError::InvalidAccelerator(why) if why == "closes-tabs" => {
+            Some("This shortcut closes tabs. Choose another combination.")
         }
-    })
+        ShortcutError::InvalidAccelerator(why) if why == "reserved" => Some(
+            "This shortcut is reserved for editing or window controls. Choose another combination.",
+        ),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+struct Slot {
+    shortcut: Option<Shortcut>,
+    chord: Option<Chord>,
+}
+
+impl Slot {
+    fn parse(key: &str) -> Self {
+        match (key.parse(), key.parse()) {
+            (Ok(shortcut), Ok(chord)) => Self {
+                shortcut: Some(shortcut),
+                chord: Some(chord),
+            },
+            _ => Self {
+                shortcut: None,
+                chord: None,
+            },
+        }
+    }
+}
+
+/// The shortcut each command answers to now: its default unless preferences override it. The
+/// native menu, the window key handler and the palette all read this one table.
+#[derive(Clone)]
+pub struct Keymap {
+    slots: Vec<Slot>,
+    /// Bumped whenever the table changes, so the native menu knows to follow.
+    pub epoch: u64,
+}
+
+impl Keymap {
+    pub fn new(overrides: &BTreeMap<String, String>) -> Self {
+        let mut chosen: Vec<Option<Slot>> = vec![None; COMMANDS.len()];
+        let mut claimed: Vec<Shortcut> = Vec::new();
+        // Chosen shortcuts win over defaults, as in Electron's `restoreHotkeys`. Among chosen
+        // ones the earlier command keeps a duplicate.
+        for (i, c) in COMMANDS.iter().enumerate() {
+            let Some(key) = overrides.get(info(c).id) else {
+                continue;
+            };
+            let slot = Slot::parse(key);
+            if let Some(shortcut) = &slot.shortcut {
+                if claimed.contains(shortcut) {
+                    chosen[i] = Some(Slot::parse(""));
+                    continue;
+                }
+                claimed.push(shortcut.clone());
+            }
+            chosen[i] = Some(slot);
+        }
+        let slots = COMMANDS
+            .iter()
+            .zip(chosen)
+            .map(|(c, slot)| {
+                slot.unwrap_or_else(|| {
+                    let default = Slot::parse(c.key);
+                    match &default.shortcut {
+                        Some(s) if claimed.contains(s) => Slot::parse(""),
+                        _ => default,
+                    }
+                })
+            })
+            .collect();
+        Self { slots, epoch: 0 }
+    }
+
+    pub fn shortcut(&self, command: usize) -> Option<&Shortcut> {
+        self.slots.get(command)?.shortcut.as_ref()
+    }
+
+    /// The keycaps the palette and menus show, such as `⌘ ⌥ ←`. Empty when unassigned.
+    pub fn keycaps(&self, command: usize) -> Vec<String> {
+        self.shortcut(command)
+            .map(Shortcut::keycaps)
+            .unwrap_or_default()
+    }
+
+    /// The command that already has `shortcut`, other than `except`.
+    pub fn owner(&self, shortcut: &Shortcut, except: usize) -> Option<usize> {
+        (0..self.slots.len()).find(|&i| i != except && self.shortcut(i) == Some(shortcut))
+    }
+
+    pub fn default_shortcut(command: usize) -> Option<Shortcut> {
+        Slot::parse(COMMANDS[command].key).shortcut
+    }
+
+    pub fn is_default(&self, command: usize) -> bool {
+        self.shortcut(command) == Self::default_shortcut(command).as_ref()
+    }
+
+    fn find(&self, event: &KeyEvent, tx: &Tx) -> Option<usize> {
+        self.slots.iter().position(|slot| {
+            slot.chord
+                .as_ref()
+                .is_some_and(|chord| chord.matches_tx(event, tx))
+        })
+    }
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Self::new(&BTreeMap::new())
+    }
+}
+
+/// Puts `shortcut` (or nothing) on `command` in `overrides`, dropping the override when it is the
+/// command's default.
+pub fn rebind(
+    overrides: &mut BTreeMap<String, String>,
+    command: usize,
+    shortcut: Option<&Shortcut>,
+) {
+    let id = info(&COMMANDS[command]).id;
+    if shortcut == Keymap::default_shortcut(command).as_ref() {
+        overrides.remove(id);
+    } else {
+        overrides.insert(
+            id.into(),
+            shortcut.map(Shortcut::to_string).unwrap_or_default(),
+        );
+    }
+}
+
+/// The native menu for `keymap`. `plain` leaves off the key equivalents, so AppKit doesn't
+/// swallow a chord while a shortcut is being recorded.
+pub fn menu(keymap: &Keymap, plain: bool) -> Vec<MenuItem<State>> {
+    COMMANDS
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut item = MenuItem::new(c.label, c.run);
+            if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {
+                item = item.key_equivalent(shortcut.clone());
+            }
+            if c.menu.is_empty() {
+                item
+            } else {
+                item.menu(c.menu)
+            }
+        })
+        .collect()
 }
 
 pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(c) = COMMANDS.iter().find(|c| c.chord.matches_tx(event, tx)) else {
+    // A recorder is waiting for a chord, which must not run the command it names.
+    if s.ui.recording() {
+        return false;
+    }
+    let Some(i) = s.ui.keymap.find(event, tx) else {
         return false;
     };
-    (c.run)(s, tx);
+    (COMMANDS[i].run)(s, tx);
     true
 }

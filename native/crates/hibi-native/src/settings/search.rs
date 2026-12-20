@@ -1,0 +1,195 @@
+//! The search field above the settings categories (`SettingsScreen.tsx`, `settings-index.ts`).
+//!
+//! Typing replaces the category list with the settings that match every word, grouped by page.
+//! Picking one opens its page and scrolls to its row. The hotkey filter on the Hotkeys page is a
+//! separate field that narrows that page's own list.
+
+use hibi_theme::{Colors, metrics, type_scale};
+use rune::{El, Key, KeyEvent, TextStyle, Tx, col, icon, text};
+use rune_kit::shell::SidebarRow;
+use rune_kit::{Kit, TextInput, glyphs};
+
+use super::{Section, nav_row};
+use crate::session::State;
+use crate::{SANS, color, commands};
+
+/// One row the search can find. `key` is the element key of the row on its page.
+struct Entry {
+    section: Section,
+    key: String,
+    label: String,
+    keywords: String,
+}
+
+fn entry(section: Section, key: &str, label: &str, keywords: &str) -> Entry {
+    Entry {
+        section,
+        key: key.into(),
+        label: label.into(),
+        keywords: keywords.into(),
+    }
+}
+
+/// Every searchable row, in page order. A page that gains a row lists it here.
+fn index() -> Vec<Entry> {
+    let mut entries = vec![
+        entry(
+            Section::Workspace,
+            "setting-reopen-workspace",
+            "Reopen last workspace",
+            "startup launch open recent folder",
+        ),
+        entry(
+            Section::Editor,
+            "setting-autosave",
+            "Autosave",
+            "saving drafts files",
+        ),
+        entry(
+            Section::Editor,
+            "setting-autosave-delay",
+            "Save after",
+            "autosave delay seconds wait",
+        ),
+        entry(
+            Section::Appearance,
+            "mode-row",
+            "Appearance",
+            "light dark system match computer",
+        ),
+        entry(
+            Section::Appearance,
+            "light-row",
+            "Light colorscheme",
+            "theme colors",
+        ),
+        entry(
+            Section::Appearance,
+            "dark-row",
+            "Dark colorscheme",
+            "theme colors",
+        ),
+    ];
+    for i in commands::listed() {
+        let info = commands::info(&commands::all()[i]);
+        entries.push(entry(
+            Section::Hotkeys,
+            &format!("hotkey-row-{}", info.id),
+            info.label,
+            info.category,
+        ));
+    }
+    entries
+}
+
+fn terms(s: &State) -> Vec<String> {
+    s.ui.search
+        .text
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn active(s: &State) -> bool {
+    !terms(s).is_empty()
+}
+
+/// The matches, grouped by page in sidebar order.
+fn matches(s: &State) -> Vec<(Section, Vec<Entry>)> {
+    let terms = terms(s);
+    let mut found = Vec::new();
+    for section in Section::ALL {
+        let hits: Vec<Entry> = index()
+            .into_iter()
+            .filter(|e| e.section == section)
+            .filter(|e| {
+                let haystack =
+                    format!("{} {} {}", section.label(), e.label, e.keywords).to_lowercase();
+                terms.iter().all(|t| haystack.contains(t))
+            })
+            .collect();
+        if !hits.is_empty() {
+            found.push((section, hits));
+        }
+    }
+    found
+}
+
+pub fn field(s: &State, k: &Kit) -> El {
+    TextInput::new(&s.ui.search)
+        .label("Search settings")
+        .placeholder("Search settings…")
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.ui.search)
+        .on_key_preview(|s: &mut State, event: &KeyEvent, _: &mut Tx| {
+            // Escape clears the query, as in Electron, and leaves the page alone.
+            if event.key == Key::Escape && active(s) {
+                s.ui.search = Default::default();
+                s.ui.picked = None;
+                return true;
+            }
+            false
+        })
+        .build(k)
+        .key("settings-search")
+}
+
+fn pick(s: &mut State, section: Section, key: &str, tx: &mut Tx) {
+    s.ui.section = section;
+    s.ui.picked = Some((section, key.to_owned()));
+    // A hotkey filter would hide the row, so it gives way.
+    s.ui.hotkey_filter = Default::default();
+    tx.scroll_into_view_in("settings-content", key.to_owned());
+}
+
+/// The sidebar rows for the current query: a muted page heading over each page's matches.
+pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
+    let found = matches(s);
+    if found.is_empty() {
+        let muted = color(theme.muted);
+        return vec![
+            col()
+                .key("settings-search-empty")
+                .w_full()
+                .items_center()
+                .gap(metrics::SPACE_2)
+                .py(metrics::SPACE_5)
+                .child(icon(&glyphs::SEARCH, 32.0).color(muted).a11y_hidden())
+                .child(
+                    text("No matching settings")
+                        .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
+                        .color(muted),
+                ),
+        ];
+    }
+    let mut out = Vec::new();
+    for (section, hits) in found {
+        // The page itself is a row too, so a match on its name still reaches it.
+        out.push(
+            nav_row(section, false, k)
+                .key(format!("search-section-{}", section.key()))
+                .opacity(0.7),
+        );
+        for hit in hits {
+            let key = hit.key.clone();
+            let selected = s.ui.picked.as_ref() == Some(&(section, key.clone()));
+            let mut row = SidebarRow::new(&hit.label)
+                .height(metrics::SIDEBAR_ROW_HEIGHT)
+                .selected(selected)
+                .on_select(move |s: &mut State, tx: &mut Tx| pick(s, section, &key, tx))
+                .build(k)
+                .key(format!("search-hit-{}", hit.key))
+                .radius(metrics::RADIUS_CONTROL)
+                .pl(metrics::SPACE_5)
+                .pr(metrics::SPACE_1);
+            if selected {
+                row = row
+                    .hover(rune::Color::TRANSPARENT)
+                    .press(rune::Color::TRANSPARENT);
+            }
+            out.push(row);
+        }
+    }
+    out
+}

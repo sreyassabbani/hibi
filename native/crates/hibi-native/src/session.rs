@@ -149,6 +149,7 @@ impl State {
             waker: None,
             palette: Palette::default(),
         };
+        s.autosave = crate::settings::autosave(&s.ui.prefs);
         if let Some(path) = path {
             s.open_file(path)?;
         }
@@ -246,6 +247,7 @@ impl State {
     /// Reads preferences from `path` instead of the default location.
     pub fn with_prefs(mut self, path: Option<PathBuf>) -> Self {
         self.ui = Ui::load(path);
+        self.autosave = crate::settings::autosave(&self.ui.prefs);
         self
     }
 

@@ -163,7 +163,8 @@ fn main() -> ExitCode {
                     eprintln!("Hibi: Couldn’t open workspace {dir:?}. {err}");
                 }
             }
-            None => state.restore_workspace(),
+            None if state.ui.prefs.reopen_workspace => state.restore_workspace(),
+            None => {}
         }
     }
     if let Ok(id) = std::env::var("HIBI_THEME") {
@@ -178,14 +179,17 @@ fn main() -> ExitCode {
 }
 
 /// The Settings screen over the sample notes with default preferences, whatever is saved.
-fn settings_scene(s: &mut State, mode: Mode) {
+fn settings_scene(s: &mut State, mode: Mode, section: settings::Section) {
     s.ui = settings::Ui::new(prefs::Prefs::default());
     s.ui.prefs.mode = mode;
     s.ui.open = true;
+    s.ui.section = section;
     s.samples();
 }
 
-fn app(state: State) -> App<State> {
+fn app(mut state: State) -> App<State> {
+    let menu = commands::menu(&state.ui.keymap, false);
+    let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
         min_size: Some((640.0, 420.0)),
         fonts: &[GEIST, GEIST_MONO],
@@ -218,8 +222,38 @@ fn app(state: State) -> App<State> {
                 s.ui.forced = Some(DEFAULT_DARK);
                 s.samples();
             }),
-            ("settings-light", |s| settings_scene(s, Mode::Light)),
-            ("settings-dark", |s| settings_scene(s, Mode::Dark)),
+            ("settings-light", |s| {
+                settings_scene(s, Mode::Light, settings::Section::Appearance)
+            }),
+            ("settings-dark", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Appearance)
+            }),
+            ("settings-hotkeys-light", |s| {
+                settings_scene(s, Mode::Light, settings::Section::Hotkeys)
+            }),
+            ("settings-hotkeys-dark", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Hotkeys)
+            }),
+            ("settings-editor-light", |s| {
+                settings_scene(s, Mode::Light, settings::Section::Editor)
+            }),
+            ("settings-editor-dark", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Editor)
+            }),
+            ("settings-workspace-light", |s| {
+                settings_scene(s, Mode::Light, settings::Section::Workspace)
+            }),
+            ("settings-workspace-dark", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Workspace)
+            }),
+            ("settings-search-light", |s| {
+                settings_scene(s, Mode::Light, settings::Section::Hotkeys);
+                s.ui.search = rune::TextEdit::new("tab");
+            }),
+            ("settings-search-dark", |s| {
+                settings_scene(s, Mode::Dark, settings::Section::Hotkeys);
+                s.ui.search = rune::TextEdit::new("tab");
+            }),
             ("preview", preview::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),
@@ -256,9 +290,11 @@ fn app(state: State) -> App<State> {
             }
         })
         .font_smoothing(FontSmoothing::WindfoilChromium);
-    for item in commands::menu() {
+    for item in menu {
         app = app.menu_item(item);
     }
+    // The settings replace the menu's key equivalents when a shortcut changes.
+    *slot.borrow_mut() = Some(app.handle());
     #[cfg(target_os = "macos")]
     let app = app.titlebar(rune::Titlebar::new(TITLEBAR_HEIGHT).traffic_lights(12.0, 11.0));
     app
