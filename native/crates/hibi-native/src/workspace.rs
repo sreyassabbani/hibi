@@ -446,6 +446,8 @@ impl State {
         let note = &mut self.notes[i];
         note.edited_at = Some(tx.clock());
         note.save_failed = false;
+        self.recovery.changed(tx);
+        let note = &self.notes[i];
         let autosave = self.ui.prefs.autosave;
         if autosave.enabled && matches!(note.origin, Origin::File(_)) {
             tx.wake_at_key(AUTOSAVE_WAKE, tx.clock() + autosave.delay as f64);

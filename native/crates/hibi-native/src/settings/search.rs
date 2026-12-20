@@ -113,6 +113,30 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-keep-recovery",
+            "Keep unsaved text for recovery",
+            "crash restore copies unsaved privacy",
+        ),
+        entry(
+            Section::Editor,
+            "setting-recovery-days",
+            "Delete unclaimed copies after",
+            "recovery retention expire",
+        ),
+        entry(
+            Section::Editor,
+            "setting-recovery-megabytes",
+            "Recovery copies size limit",
+            "recovery storage disk space",
+        ),
+        entry(
+            Section::Editor,
+            "setting-recovery-open",
+            "Open unsaved text at launch",
+            "recovery restore startup",
+        ),
+        entry(
+            Section::Editor,
             "setting-keep-undo",
             "Keep undo history",
             "save persist past versions redo history",

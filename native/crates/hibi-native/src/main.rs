@@ -22,6 +22,7 @@ mod palette;
 mod panes;
 mod prefs;
 mod preview;
+mod recovery;
 mod session;
 mod settings;
 #[cfg(test)]
@@ -119,6 +120,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     if s.confirm_quit {
         shell::confirm_quit(&kit, &mut overlays);
+    } else if s.recovery.offering() {
+        recovery::overlay(s, theme, cx.window_size(), &kit, &mut overlays);
     } else if s.history.open() {
         history::overlay(s, cx.window_size(), &kit, &mut overlays);
     } else if s.properties.is_some() {
@@ -144,6 +147,7 @@ fn main() -> ExitCode {
     };
     // Keep scripted runs and demo scenes independent of the user's settings and workspace.
     let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
+    let mut recovery_folder = None;
     if !capture {
         let mut prefs = prefs::Prefs::load(prefs::Prefs::default_path());
         if let Some(home) = std::env::home_dir() {
@@ -153,6 +157,7 @@ fn main() -> ExitCode {
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
             state.use_history(dir.join("history"));
+            recovery_folder = Some(dir.join("recovery"));
         }
     }
     if path.is_none() && !capture {
@@ -166,6 +171,10 @@ fn main() -> ExitCode {
             None if state.ui.prefs.reopen_workspace => state.restore_workspace(),
             None => {}
         }
+    }
+    // After the workspace, so recovered notes are the ones in front.
+    if let Some(folder) = recovery_folder {
+        state.use_recovery(folder);
     }
     if let Ok(id) = std::env::var("HIBI_THEME") {
         if let Some(scheme) = hibi_theme::colorscheme(&id) {
@@ -211,7 +220,8 @@ fn app(state: State) -> App<State> {
             let images = s.images.decoded() | s.typeset.receive();
             let workspace = s.poll(now, tx);
             let exported = export::poll(s, now, tx);
-            sidebar::poll(s, now, tx) || workspace || synced || images || exported
+            let recovered = recovery::poll(s, now);
+            sidebar::poll(s, now, tx) || workspace || synced || images || exported || recovered
         }),
         scenes: &[
             ("samples", State::samples),
@@ -221,6 +231,9 @@ fn app(state: State) -> App<State> {
                 s.tabs = vec![session::Tab::Blank(0)];
             }),
             ("side-by-side", panes::beside_scene),
+            ("history", history::points_scene),
+            ("history-steps", history::steps_scene),
+            ("recovery", recovery::scene),
             ("split", panes::split_scene),
             ("workspace", |s| s.workspace_scene(false)),
             ("workspace-conflict", |s| s.workspace_scene(true)),
@@ -320,6 +333,7 @@ fn app(state: State) -> App<State> {
             if s.defer_exit() {
                 CloseResponse::Defer
             } else {
+                s.flush_writes();
                 CloseResponse::Close
             }
         })
@@ -327,6 +341,7 @@ fn app(state: State) -> App<State> {
             if s.defer_exit() {
                 QuitResponse::Defer
             } else {
+                s.flush_writes();
                 QuitResponse::Quit
             }
         })

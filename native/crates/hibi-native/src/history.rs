@@ -430,6 +430,48 @@ pub fn show(s: &mut State, tx: &mut Tx) {
     tx.focus(LIST, false);
 }
 
+/// A capture of History over a note with an abandoned branch.
+pub fn points_scene(s: &mut State) {
+    s.samples();
+    let edit = |s: &mut State, seconds: u64, change: fn(&mut TextEdit)| {
+        s.history.skew += seconds * 1000;
+        let now = s.history.now();
+        let note = &mut s.notes[0];
+        change(&mut note.edit);
+        note.tree.observe(&note.edit, now);
+        note.reparse(&s.parser);
+    };
+    edit(s, 0, |e| {
+        e.set_caret(e.text.len());
+        e.undo_group(|e| e.insert("\nThe first thought of the morning, kept.\n"));
+    });
+    edit(s, 20, |e| {
+        e.undo_group(|e| e.insert("Then a second thought, which was taken back.\n"));
+    });
+    edit(s, 20, TextEdit::undo);
+    edit(s, 30, |e| {
+        e.undo_group(|e| e.insert("A different direction altogether.\n"));
+    });
+    s.history.panel = Some(Panel {
+        note: 0,
+        versions: Vec::new(),
+        all_steps: false,
+        entries: Vec::new(),
+        selected: None,
+        preview: Vec::new(),
+        revision: 0,
+        error: None,
+    });
+    list(s, false);
+    select(s, 0);
+}
+
+pub fn steps_scene(s: &mut State) {
+    points_scene(s);
+    list(s, true);
+    select(s, 2);
+}
+
 fn close(s: &mut State, tx: &mut Tx) {
     s.history.panel = None;
     s.focus_active(tx);

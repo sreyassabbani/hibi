@@ -11,6 +11,7 @@ mod appearance;
 mod dependencies;
 mod general;
 mod hotkeys;
+mod recovery;
 mod search;
 
 use std::cell::RefCell;
@@ -280,6 +281,8 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
 
 /// Changes preferences and saves them. If saving fails, the previous choice stays in effect and
 /// the page says why, so what Settings shows always matches the file.
+pub use recovery::confirm as confirm_recovery;
+
 fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
     let mut prefs = s.ui.prefs.clone();
     edit(&mut prefs);

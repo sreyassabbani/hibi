@@ -73,6 +73,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         }
     })
     .build(k, overlays);
+    let recovery = super::recovery::rows(s, theme, k, overlays);
     col()
         .key("editor")
         .w_full()
@@ -157,7 +158,10 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     String::new(),
                     delay,
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(recovery)
+            .collect(),
         ))
         .child(section(
             theme,

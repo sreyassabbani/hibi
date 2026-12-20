@@ -19,6 +19,7 @@ const KEY: &str = "colorscheme";
 const HOTKEYS: &str = "hotkeys";
 const AUTOSAVE: &str = "autosave";
 const STARTUP: &str = "startup";
+const RECOVERY: &str = "recovery";
 const EDITOR: &str = "editor";
 const WINDOW: &str = "window";
 const WORKSPACE: &str = "workspace";
@@ -137,6 +138,7 @@ pub struct Prefs {
     /// uses the command's default. Values are Rune shortcut strings such as `super+slash`.
     pub hotkeys: BTreeMap<String, String>,
     pub autosave: Autosave,
+    pub recovery: crate::recovery::Settings,
     pub editor: Editor,
     /// List files of every type in the sidebar, not only notes.
     pub all_files: bool,
@@ -169,6 +171,7 @@ impl Default for Prefs {
             dark: default_id(Appearance::Dark).into(),
             hotkeys: BTreeMap::new(),
             autosave: Autosave::default(),
+            recovery: Default::default(),
             editor: Editor::default(),
             all_files: true,
             typst: None,
@@ -318,6 +321,7 @@ impl Prefs {
         prefs.tectonic = tool("tectonic");
         prefs.pandoc = tool("pandoc");
         prefs.editor = editor;
+        prefs.recovery = crate::recovery::Settings::from_json(prefs.root.get(RECOVERY));
         prefs.all_files = all_files;
         prefs.status_bar = status_bar;
         prefs.focus_outlines = focus_outlines;
@@ -376,6 +380,7 @@ impl Prefs {
         let table = object(&mut root, AUTOSAVE);
         table.insert("enabled".into(), self.autosave.enabled.into());
         table.insert("delay".into(), self.autosave.delay.into());
+        root.insert(RECOVERY.into(), self.recovery.to_json());
         object(&mut root, STARTUP).insert("reopenWorkspace".into(), self.reopen_workspace.into());
         let table = object(&mut root, EDITOR);
         table.insert("spellCheck".into(), self.editor.spell_check.into());

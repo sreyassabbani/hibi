@@ -191,6 +191,7 @@ pub struct State {
     pub search: Search,
     pub export: crate::export::Export,
     pub history: crate::history::History,
+    pub recovery: crate::recovery::Journal,
     pub properties: Option<crate::frontmatter_panel::Panel>,
     pub vim: crate::vim::Vim,
     pub backlinks: Backlinks,
@@ -233,6 +234,7 @@ impl State {
             search: Search::default(),
             export: Default::default(),
             history: Default::default(),
+            recovery: Default::default(),
             properties: None,
             vim: Default::default(),
             backlinks: Backlinks::default(),
@@ -258,6 +260,7 @@ impl State {
             || self.palette.is_open()
             || self.menus.is_open()
             || self.history.open()
+            || self.recovery.offering()
             || self.properties.is_some()
             || self.vim.command_open()
     }
@@ -278,6 +281,12 @@ impl State {
                 (name.to_string_lossy().into_owned(), false)
             }
         }
+    }
+
+    /// Waits for app data still being written, as before quitting.
+    pub fn flush_writes(&self) {
+        self.history.writer.flush();
+        self.recovery.writer.flush();
     }
 
     pub fn defer_exit(&mut self) -> bool {

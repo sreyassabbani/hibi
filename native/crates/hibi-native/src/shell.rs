@@ -31,7 +31,11 @@ pub fn confirm_quit(k: &Kit, overlays: &mut Vec<El>) {
         .child(
             Button::new("Discard and quit")
                 .variant(ButtonVariant::Danger)
-                .on_press(|_: &mut State, tx: &mut Tx| tx.quit())
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.recovery.discard_written();
+                    s.flush_writes();
+                    tx.quit();
+                })
                 .build(k)
                 .key("discard-quit"),
         );
