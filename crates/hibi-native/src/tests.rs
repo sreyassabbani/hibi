@@ -814,3 +814,25 @@ fn typed_properties_preserve_yaml_comments_and_the_document_body() {
     command(&mut rt, 'z');
     assert_eq!(rt.state.notes[0].edit.text, source);
 }
+
+#[test]
+fn tab_titles_start_at_the_left() {
+    let rt = samples();
+    let elements = rt.elements();
+    let tab = elements
+        .iter()
+        .find(|el| el.key.as_deref() == Some("t-note-0"))
+        .expect("the first tab")
+        .rect;
+    let title = elements
+        .iter()
+        .find(|el| {
+            el.key.as_deref() == Some("label")
+                && (tab[0]..tab[0] + tab[2]).contains(&el.rect[0])
+                && el.rect[1] < tab[1] + tab[3]
+        })
+        .expect("its title")
+        .rect;
+    let gap = title[0] - tab[0];
+    assert!((8.0..16.0).contains(&gap), "{gap}");
+}

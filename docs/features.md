@@ -118,14 +118,16 @@ is off by default. Daily notes keep the layout the workspace already uses, such
 as `Journal/YYYY/MM/DD.md` or `YYYY-MM-DD.md`, and `YYYY/MM/DD.md` when there
 are none.
 
-- **`@2026.12.20`** is a link to that day's note. Open it like any link, with
-  ⌘-click or ⇧↵. A day without a note gets an empty one, and the day lists the
-  notes that mention it under backlinks. In code, math, front matter and other
-  links it is only text.
+- **`@2026.12.20`** is a link to that day's note. The `@` hides until the caret
+  is on its line. Open it like any link, with ⌘-click or ⇧↵. A day without a
+  note gets an empty one, and the day lists the notes that mention it under
+  backlinks. In code, math, front matter and other links it is only text.
 - **`@`.** After a space, an opening bracket or quote, or at the start of a line,
-  `@` suggests Today, Yesterday and Tomorrow. It also takes their first letters,
-  weekday names (the latest such day, today included), and `20`, `12.20` or
-  `26.12.20`. Accepting writes the whole date.
+  `@` suggests Today, Yesterday and Tomorrow. Keep typing a day's name in plain
+  English, such as `fri`, `last fri`, `day before yesterday`, `two weeks ago`,
+  `in 3 days` or `dec 14`, or a date such as `12.20`. Accepting writes the date.
+- **Quick Open** finds days by the same names, and opens or creates their notes.
+  A note whose name starts with what you typed comes first.
 - **Open today’s note** creates the note empty if it is missing.
 
 **Daily log** ends today's note with the notes created, modified and deleted

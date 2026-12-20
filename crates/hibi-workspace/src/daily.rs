@@ -17,6 +17,7 @@
 //! blocks, so every other byte of a note stays as it is.
 
 mod changes;
+mod phrases;
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -26,6 +27,7 @@ pub use jiff::{Span, Zoned, civil::Date};
 use unicode_normalization::UnicodeNormalization;
 
 pub use changes::{Day, Memory, Report, Request, collect};
+pub use phrases::{LONGEST, named_days};
 
 /// How a daily note's date reads everywhere: `2026.12.20`.
 pub fn label(date: Date) -> String {
@@ -159,7 +161,7 @@ fn shift(date: Date, days: i64) -> Option<Date> {
 
 /// The days `query`, the text after `@`, can mean, each with the word that names it. Nothing
 /// when it isn't a day being typed, such as the rest of an email address.
-pub fn days(query: &str, today: Date) -> Vec<(&'static str, Date)> {
+fn days(query: &str, today: Date) -> Vec<(&'static str, Date)> {
     let query = query.to_ascii_lowercase();
     let starts = |word: &str| word.to_ascii_lowercase().starts_with(&query);
     let words = WORDS

@@ -44,7 +44,7 @@ pub struct Look {
 
 pub struct Item {
     pub id: String,
-    pub label: &'static str,
+    pub label: String,
     /// Shown muted at the right.
     pub detail: Option<String>,
 }
@@ -108,7 +108,7 @@ pub fn overlay(
     let rows = items.into_iter().enumerate().map(|(position, item)| {
         let accept = accept.clone();
         let label = item.detail.as_ref().map_or_else(
-            || item.label.to_owned(),
+            || item.label.clone(),
             |detail| format!("{} {detail}", item.label),
         );
         let row = row()

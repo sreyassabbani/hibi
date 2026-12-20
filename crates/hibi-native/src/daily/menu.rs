@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use hibi_theme::Colors;
-use hibi_workspace::daily::{Date, days, exact, label, starts_mention};
+use hibi_workspace::daily::{Date, LONGEST, exact, label, named_days, starts_mention};
 use rune::{Cx, El, KeyEvent, Tx};
 use rune_kit::Kit;
 
@@ -19,14 +19,11 @@ const LOOK: Look = Look {
     name: "Daily notes",
 };
 
-/// No day takes more than this to name.
-const LONGEST: usize = 16;
-
 struct Current {
     index: usize,
     /// The `@` and what is typed after it.
     range: Range<usize>,
-    days: Vec<(&'static str, Date)>,
+    days: Vec<(String, Date)>,
 }
 
 fn current(s: &State) -> Option<Current> {
@@ -53,7 +50,7 @@ fn current(s: &State) -> Option<Current> {
         .iter()
         .rev()
         .take(LONGEST)
-        .take_while(|b| b.is_ascii_alphanumeric() || b"./-".contains(b))
+        .take_while(|b| b.is_ascii_alphanumeric() || b" ./-".contains(b))
         .count();
     let start = (end - typed).checked_sub(1)?;
     if edit.text.as_bytes()[start] != b'@' {
@@ -72,7 +69,7 @@ fn current(s: &State) -> Option<Current> {
     {
         return None;
     }
-    let days = days(query, s.daily.today());
+    let days = named_days(query, s.daily.today());
     (!days.is_empty()).then_some(Current {
         index,
         range: start..end,
@@ -127,10 +124,10 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &
     let items = current
         .days
         .iter()
-        .map(|&(word, date)| Item {
-            id: word.to_ascii_lowercase(),
-            label: word,
-            detail: Some(label(date)),
+        .map(|(phrase, date)| Item {
+            id: phrase.to_ascii_lowercase().replace(' ', "-"),
+            label: phrase.clone(),
+            detail: Some(label(*date)),
         })
         .collect();
     let days = current.days;

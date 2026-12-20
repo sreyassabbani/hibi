@@ -4,7 +4,10 @@ use hibi_theme::{Colors, metrics, motion, type_scale};
 use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, Dialog, Kit, glyphs,
-    shell::{TabGroup, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TabWords},
+    shell::{
+        TabDensity, TabGroup, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip,
+        TabWords,
+    },
 };
 
 use crate::{
@@ -228,17 +231,23 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             let mut item = TabItem::new(tab.key(), title.clone())
                 .status(changed.then_some(TabItemStatus::Unread))
                 .close_label(format!("Close {title}"));
+            let bare = !self_split && is_note && hide_icons && ui::is_md(raw_title);
             if self_split {
                 item = item.icon(&icons::COLUMNS);
-            } else if is_note && hide_icons && ui::is_md(raw_title) {
-                // Supply an empty avatar so Rune's TabItem doesn't draw a placeholder square outline.
+            } else if bare {
+                // Rune draws a placeholder without one. `flush_left` takes its space back.
                 item = item.avatar(el().size(0.0, 0.0));
             } else {
                 item = item.icon(&icons::FILE_TEXT);
             }
             let pair = paired[i];
             let is_selected = s.active == Some(tab);
-            item.decorate(move |el, _| {
+            item.decorate(move |el, density| {
+                let el = if bare && density != TabDensity::IconOnly {
+                    flush_left(el)
+                } else {
+                    el
+                };
                 let el = if pair == Some(true) && !is_selected {
                     el.fill(partner_tint).radius(metrics::RADIUS_CONTROL)
                 } else {
@@ -286,6 +295,18 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .trailing_action(plus);
     // The layer carries a tab dragged off the strip.
     crate::split_drag::strip(strip).build_layered(k, overlays)
+}
+
+/// Takes the empty icon's space out of a tab, so its title starts at the left.
+fn flush_left(mut tab: El) -> El {
+    for pill in &mut tab.children {
+        if pill.key.as_deref() == Some("pill") {
+            pill.children
+                .retain(|child| child.key.as_deref() != Some("avatar"));
+            *pill = std::mem::replace(pill, el()).pl(metrics::SPACE_3);
+        }
+    }
+    tab
 }
 
 /// The page of a new tab, and of a window with no tabs (`BlankTabPage.tsx`). Known workspaces

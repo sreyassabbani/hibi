@@ -762,3 +762,116 @@ fn the_lists_show_quietly_and_reveal_without_moving_text() {
     assert_eq!(text(&rt), note);
     assert_eq!(label("2026-12-20".parse().unwrap()), "2026.12.20");
 }
+
+#[test]
+fn at_takes_phrases_and_lets_prose_be() {
+    let dir = vault();
+    let mut rt = writing(&dir);
+    for (phrase, written) in [
+        ("@day be", "@2026.12.18"),
+        ("@two weeks ago", "@2026.12.06"),
+        ("@last f", "@2026.12.18"),
+        ("@in 3 days", "@2026.12.23"),
+    ] {
+        clear(&mut rt);
+        typed(&mut rt, phrase);
+        assert!(rt.find("daily-menu").is_some(), "{phrase}");
+        press(&mut rt, Key::Enter, Mods::NONE);
+        assert_eq!(text(&rt), written);
+    }
+    for prose in [
+        "@today we",
+        "@2026.12.20 and",
+        "@friday then",
+        "@sam said two",
+    ] {
+        clear(&mut rt);
+        typed(&mut rt, prose);
+        assert!(rt.find("daily-menu").is_none(), "{prose}");
+    }
+}
+
+#[test]
+fn the_at_sign_hides_away_from_the_caret() {
+    let dir = vault();
+    dir.file("Note.md", "See @2026.12.19.\n\nEnd");
+    let mut rt = writing(&dir);
+    rt.click("note-editor");
+    rt.frame(DT);
+    let shown = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .filter_map(|el| el.text)
+            .find(|text| text.contains("See "))
+            .unwrap()
+    };
+    rt.state.notes[0]
+        .edit
+        .set_caret("See @2026.12.19.\n\nEnd".len());
+    rt.frame(DT);
+    assert!(
+        shown(&rt).starts_with("See 2026.12.19."),
+        "{:?}",
+        shown(&rt)
+    );
+    rt.update(|s: &mut State, _| s.notes[0].edit.set_caret(6));
+    rt.frame(DT);
+    assert!(
+        shown(&rt).starts_with("See @2026.12.19."),
+        "{:?}",
+        shown(&rt)
+    );
+}
+
+#[test]
+fn quick_open_finds_days_by_name() {
+    let dir = vault();
+    dir.file("Monads.md", "");
+    dir.file("Today.md", "");
+    let mut rt = writing(&dir);
+    let ask = |rt: &mut Runtime<State>, query: &str| -> Vec<String> {
+        rt.update(|s: &mut State, tx| {
+            if !s.palette.is_open() {
+                crate::palette::quick_open(s, tx);
+            }
+            crate::palette::set_query(s, query);
+        });
+        rt.frame(DT);
+        rt.state
+            .palette
+            .rows()
+            .map(|(path, _)| path.to_owned())
+            .collect()
+    };
+    assert_eq!(ask(&mut rt, "yesterday")[0], "Yesterday");
+    assert_eq!(
+        ask(&mut rt, "day before yesterday")[0],
+        "Day before yesterday"
+    );
+    assert_eq!(ask(&mut rt, "two weeks ago")[0], "Two weeks ago");
+    // Notes keep their place: by their whole name, or while the phrase is unfinished.
+    assert_eq!(ask(&mut rt, "today")[..2], ["Today.md", "Today"]);
+    assert_eq!(ask(&mut rt, "mon")[..2], ["Monads.md", "Monday"]);
+    assert_eq!(ask(&mut rt, "monads"), ["Monads.md"]);
+    assert!(ask(&mut rt, "").iter().all(|row| row.ends_with(".md")));
+
+    let title = |rt: &Runtime<State>| {
+        let i = rt.state.active_note().unwrap();
+        rt.state.notes[i].title.clone()
+    };
+    ask(&mut rt, "yesterday");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!((title(&rt).as_str(), text(&rt)), ("19.md", "Saturday\n"));
+    // A day without a note gets one.
+    ask(&mut rt, "two weeks ago");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(title(&rt), "06.md");
+    assert!(dir.0.join("2026/12/06.md").is_file());
+
+    let mut rt = open(&dir, false, false, false);
+    assert!(
+        ask(&mut rt, "yesterday")
+            .iter()
+            .all(|row| row != "Yesterday")
+    );
+}

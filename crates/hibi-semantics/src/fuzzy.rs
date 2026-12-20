@@ -75,7 +75,7 @@ impl Target {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Match {
     pub score: f64,
     /// Merged matched ranges of the path.

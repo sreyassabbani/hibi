@@ -8,6 +8,9 @@ publish = false
 [dependencies]
 # Civil dates for daily notes.
 jiff = "0.2"
+# Reads phrases such as "two weeks ago". Only its English is used.
+dateoxide-core = { version = "0.7.1", default-features = false }
+chrono = { version = "0.4", default-features = false }
 unicode-normalization = "0.1"
 # FSEvents on macOS. Recursion and event coalescing come from the OS.
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }

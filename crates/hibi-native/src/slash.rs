@@ -207,7 +207,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &
         .iter()
         .map(|command| Item {
             id: command.id.into(),
-            label: command.label,
+            label: command.label.into(),
             detail: None,
         })
         .collect();

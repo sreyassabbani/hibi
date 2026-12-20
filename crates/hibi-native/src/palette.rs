@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use hibi_semantics::fuzzy::{Match, Target, fuzzy_match, rank_targets, utf16_to_byte_ranges};
 use hibi_theme::{Colors, metrics, type_scale};
+use hibi_workspace::daily::{Date, Layout, label, named_days};
 use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, icon, rich,
     row, spacer, text, text_input,
@@ -103,6 +104,11 @@ pub fn open_item(s: &mut State, item: &Item, tx: &mut Tx) {
 #[derive(Clone)]
 enum Action {
     Open(Item),
+    /// A day's note, which may not exist yet.
+    Day {
+        date: Date,
+        exists: bool,
+    },
     /// An index into `commands::all()`.
     Run(usize),
 }
@@ -120,8 +126,11 @@ pub struct Palette {
     mode: Option<Mode>,
     pub query: TextEdit,
     entries: Vec<Entry>,
+    /// One for each entry but the days, which the query makes up.
     targets: Vec<Target>,
     results: Vec<(usize, Match)>,
+    /// Today and where its workspace keeps daily notes, if it has them.
+    days: Option<(Date, Layout)>,
     pub selected: usize,
 }
 
@@ -133,6 +142,7 @@ impl Default for Palette {
             entries: Vec::new(),
             targets: Vec::new(),
             results: Vec::new(),
+            days: None,
             selected: 0,
         }
     }
@@ -178,6 +188,57 @@ impl Palette {
             Some(Mode::Commands) => rank_targets(query, &self.targets, usize::MAX),
             _ => rank_targets(query, &self.targets, MAX_FILE_RESULTS),
         };
+        self.find_days();
+    }
+
+    /// Adds the days the query names, such as `two weeks ago`. Notes whose own name starts with
+    /// the query come first.
+    fn find_days(&mut self) {
+        /// More than this would bury the files.
+        const MOST: usize = 3;
+        self.entries.truncate(self.targets.len());
+        let query = self.query.text.trim_start();
+        let Some((today, layout)) = &self.days else {
+            return;
+        };
+        if self.mode != Some(Mode::QuickOpen)
+            || query.len() < 3
+            || query.bytes().all(|b| b.is_ascii_digit())
+        {
+            return;
+        }
+        let named = named_days(query, *today);
+        let whole = |name: &str| name.eq_ignore_ascii_case(query.trim_end());
+        let starts = |path: &str| {
+            let stem = ui::display_name(split_path(path).1, true).to_lowercase();
+            let query = query.trim_end().to_lowercase();
+            // A finished phrase is only outranked by a note called exactly that.
+            if named.iter().any(|(name, _)| whole(name)) {
+                stem == query
+            } else {
+                stem.starts_with(&query)
+            }
+        };
+        let files = self.results.iter();
+        let mut at = files
+            .take_while(|(i, _)| starts(&self.entries[*i].path))
+            .count();
+        for (name, date) in named.iter().take(MOST) {
+            let path = layout.path(*date);
+            let exists = self.entries.iter().any(|entry| entry.path == path);
+            self.results
+                .insert(at, (self.entries.len(), Match::default()));
+            at += 1;
+            self.entries.push(Entry {
+                path: name.clone(),
+                open: false,
+                recent: None,
+                action: Action::Day {
+                    date: *date,
+                    exists,
+                },
+            });
+        }
     }
 
     fn step(&mut self, delta: isize) {
@@ -225,6 +286,7 @@ pub fn show(s: &mut State, mode: Mode) {
             })
             .collect(),
     };
+    s.palette.days = crate::daily::enabled(s).then(|| (s.daily.today(), crate::daily::layout(s)));
     s.palette.start(mode, entries);
 }
 
@@ -261,6 +323,10 @@ fn accept(s: &mut State, index: usize, right: bool, tx: &mut Tx) {
     match action {
         Action::Open(item) if right => s.open_right(|s, tx| open_item(s, &item, tx), tx),
         Action::Open(item) => open_item(s, &item, tx),
+        Action::Day { date, .. } if right => {
+            s.open_right(|s, tx| crate::daily::open_day(s, date, tx), tx);
+        }
+        Action::Day { date, .. } => crate::daily::open_day(s, date, tx),
         Action::Run(i) => (commands::all()[i].run)(s, tx),
     }
 }
@@ -387,7 +453,7 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
         name.to_owned()
     };
     let glyph = match &entry.action {
-        Action::Open(_) => &icons::FILE_TEXT,
+        Action::Open(_) | Action::Day { .. } => &icons::FILE_TEXT,
         Action::Run(i) => category_icon(commands::all()[*i].category),
     };
 
@@ -449,6 +515,14 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             }
         }
         Action::Open(_) => {}
+        Action::Day { date, exists } => {
+            let detail = if *exists {
+                label(*date)
+            } else {
+                format!("{} · {}", ui::case(lower, "New"), label(*date))
+            };
+            line = line.child(text(detail).font(small).color(muted));
+        }
     }
     line
 }

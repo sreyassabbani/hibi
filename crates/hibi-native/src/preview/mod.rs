@@ -411,7 +411,9 @@ impl Preview {
         cx.inline_math(s, index);
         if crate::daily::enabled(s) {
             for (range, _) in crate::daily::mentions(cx.src, cx.nodes) {
-                cx.link_text(range);
+                let revealed = cx.touched(&range);
+                cx.link_text(range.start + 1..range.end);
+                cx.syntax(range.start..range.start + 1, EM, revealed);
             }
         }
         cx.gaps();
