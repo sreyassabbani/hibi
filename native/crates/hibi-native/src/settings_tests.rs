@@ -373,7 +373,26 @@ fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
     command(&mut rt, ',');
     rt.click("settings-workspace");
     rt.frame(DT);
-    assert!(rt.find("workspaces-list").is_some());
+    let (x, y) = rt.find("workspace-item-0").expect("workspace row");
+    rt.pointer_move(x, y);
+    rt.frame(DT);
+    let elements = rt.elements();
+    let element = |key| {
+        elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap()
+    };
+    let card = element("workspaces-list");
+    let row = element("workspace-item-0");
+    assert_eq!(row.role, "button");
+    assert!(row.radius > 0.0 && card.radius > row.radius);
+    assert!(row.effective_fill.is_some(), "hover highlights the row");
+    let [x, y, width, height] = row.rect;
+    let [left, top, card_width, card_height] = card.rect;
+    assert!(x > left && y > top);
+    assert!(x + width < left + card_width && y + height < top + card_height);
+
     rt.click("workspace-item-0");
     rt.frame(DT);
     assert!(rt.find("workspace-detail").is_some());

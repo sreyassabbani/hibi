@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, FileDialogOptions, TextStyle, Tx, col, icon, row, spacer, text};
-use rune_kit::{Button, Kit, Select, SelectAppearance, SelectOption, Switch, glyphs};
+use rune_kit::{Button, Kit, ListRow, Select, SelectAppearance, SelectOption, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::justfile::{self, Action};
@@ -72,23 +72,28 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
         let rows: Vec<El> = known
             .into_iter()
             .enumerate()
-            .map(|(i, (path, is_active))| workspace_row(s, i, path, is_active, theme, k))
+            .map(|(i, (path, is_active))| workspace_row(s, i, path, is_active, k))
             .collect();
         out = out
             .child(subheading(theme, &ui::case(lower, "Workspaces")))
-            .child(group(theme, "workspaces-list", rows));
+            .child(
+                col()
+                    .key("workspaces-list")
+                    .role("group")
+                    .label("Workspaces")
+                    .w_full()
+                    .padding(metrics::SPACE_1)
+                    .gap(metrics::SPACE_1)
+                    .fill(color(theme.surface))
+                    .border(1.0, color(theme.border))
+                    .radius(metrics::RADIUS_POPOVER)
+                    .children(rows),
+            );
     }
     out
 }
 
-fn workspace_row(
-    s: &State,
-    index: usize,
-    path: PathBuf,
-    is_active: bool,
-    theme: &Colors,
-    k: &Kit,
-) -> El {
+fn workspace_row(s: &State, index: usize, path: PathBuf, is_active: bool, k: &Kit) -> El {
     let name = folder_name(&path);
     let mut meta = path.display().to_string();
     let prefs = s.ui.prefs.workspace_prefs(&path);
@@ -103,42 +108,15 @@ fn workspace_row(
     if has_override {
         meta.push_str(" · Customized");
     }
-    let open_path = path.clone();
-    row()
+    ListRow::new(name)
         .key(format!("workspace-item-{index}"))
+        .description(meta)
+        .leading(icon(&icons::FOLDER, metrics::ICON_SIZE).color(k.c.icon_muted))
+        .chevron()
+        .on_press(move |s: &mut State, tx: &mut Tx| open(s, path.clone(), tx))
+        .build(k)
         .role("button")
-        .label(format!("Configure {name}"))
-        .focusable(true)
-        .w_full()
-        .min_h(60.0)
-        .py(12.0)
-        .gap(metrics::SPACE_3)
-        .center_y()
-        .hover(k.c.hover)
-        .press_fill(k.c.pressed)
-        .on_press(move |s: &mut State, _: &mut Tx| {
-            s.ui.selected_workspace = Some(open_path.clone());
-        })
-        .child(icon(&icons::FOLDER, metrics::ICON_SIZE).color(color(theme.muted)))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    text(name)
-                        .font(TextStyle::new(type_scale::UI, 500.0).family(SANS).lh(18.0))
-                        .color(color(theme.ink))
-                        .truncate(),
-                )
-                .child(
-                    text(meta)
-                        .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
-                        .color(color(theme.muted))
-                        .truncate(),
-                ),
-        )
-        .child(icon(&glyphs::CHEVRON_RIGHT, 14.0).color(k.c.icon_muted))
+        .radius(metrics::RADIUS_CONTROL)
 }
 
 fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Colors, k: &Kit) -> El {
