@@ -26,18 +26,27 @@ backlinks and autosave, whether the edit came from typing or a command.
 Notes over 12 KB draw full decorations only around the viewport, caret and
 selection, with spacers of known height elsewhere.
 
-## The parser runs in QuickJS
+## The parser
 
 Hibi reads Obsidian's Markdown: wikilinks, callouts, tags, math and highlights.
-Those rules already exist as extensions to Lezer and Marked, two JavaScript
-parsers, and swapping in a stock Rust parser would change how notes render. So
-`hibi-lezer-md` embeds QuickJS, a small JavaScript engine, and runs the parsers
-in it. It loads only the two bundles in this repository and never runs anything
-from a workspace.
+`hibi-lezer-md` is a Rust port of the parser the Electron app uses, Lezer's
+Markdown grammar with Hibi's extensions, so notes read the same in both. It
+parses the whole note on every edit, which takes about 1 ms for 63 KB.
 
-The editor's parser keeps its last tree and reads back only the blocks that
-changed. Math and code highlighting don't use it. Rebuild the bundles with
-`npm ci && npm run build` in `tools/parser`.
+`tests/oracle.rs` compares it with the original JavaScript, node for node, on
+random notes. To try more of them, and a folder of your own:
+
+```sh
+HIBI_FUZZ=200000 HIBI_CORPUS=~/notes cargo test --release -p hibi-lezer-md --test oracle
+```
+
+The one known difference is front matter that isn't valid YAML, where the two
+YAML libraries can disagree on whether it is a mapping.
+
+Two things still run JavaScript, in an embedded QuickJS that starts when one is
+first used: exporting Markdown as HTML, and reading or editing YAML properties.
+It loads only the bundles in this repository and never runs anything from a
+workspace. Rebuild them with `npm ci && npm run build` in `tools/parser`.
 
 ## Typesetting
 

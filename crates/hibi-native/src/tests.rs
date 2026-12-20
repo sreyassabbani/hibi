@@ -468,7 +468,7 @@ fn editing_cost_breakdown() {
         .find(|&i| text.is_char_boundary(i));
     time("parse after typing", &mut || {
         edited.insert(middle.unwrap(), 'a');
-        drop(state.parser.edit(&edited));
+        drop(state.parser.parse(&edited));
     });
     time("preview", &mut || {
         drop(Preview::document(

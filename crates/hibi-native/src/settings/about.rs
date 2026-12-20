@@ -99,6 +99,11 @@ fn all() -> Vec<Credit> {
             license: "ISC",
             text: include_str!("../../../../assets/Lucide-LICENSE.txt"),
         },
+        Credit {
+            name: "Lezer Markdown",
+            license: "MIT",
+            text: include_str!("../../../hibi-lezer-md/LEZER-LICENSES.txt"),
+        },
     ];
     // Schemes of one family share a license, so each family is listed once.
     for scheme in BUNDLED {

@@ -4,7 +4,10 @@
   "description": "Builds the JavaScript that crates/hibi-lezer-md embeds.",
   "type": "module",
   "scripts": {
-    "build": "esbuild preview.js --bundle --minify --outfile=../../crates/hibi-lezer-md/src/preview.js && esbuild export.js --bundle --minify --legal-comments=inline --outfile=../../crates/hibi-lezer-md/src/export.js"
+    "build": "npm run properties && npm run export && npm run oracle",
+    "properties": "esbuild properties.js --bundle --minify --outfile=../../crates/hibi-lezer-md/src/properties.js",
+    "export": "esbuild export.js --bundle --minify --legal-comments=inline --outfile=../../crates/hibi-lezer-md/src/export.js",
+    "oracle": "esbuild preview.js --bundle --minify --outfile=../../crates/hibi-lezer-md/tests/oracle.js"
   },
   "dependencies": {
     "@lezer/common": "1.5.4",

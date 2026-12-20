@@ -108,7 +108,7 @@ impl Note {
             self.nodes.clear();
             return;
         }
-        self.nodes = parser.edit(&self.edit.text).unwrap_or_else(|err| {
+        self.nodes = parser.parse(&self.edit.text).unwrap_or_else(|err| {
             eprintln!("Hibi preview: {err}");
             Vec::new()
         });

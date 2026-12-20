@@ -15,9 +15,11 @@ fn decode<T: serde::de::DeserializeOwned>(result: rquickjs::Result<String>) -> R
 impl Parser {
     /// A property's key, type and display value, in document order.
     pub fn properties(&self, yaml: &str) -> Result<Vec<(String, String, String)>, String> {
-        decode(self.context.with(|ctx| {
-            let function: Function = ctx.globals().get("previewPropertyList")?;
-            function.call((yaml,))
+        decode(self.yaml().and_then(|js| {
+            js.with(|ctx| {
+                let function: Function = ctx.globals().get("previewPropertyList")?;
+                function.call((yaml,))
+            })
         }))
     }
 
@@ -29,23 +31,27 @@ impl Parser {
         value: &str,
         create: bool,
     ) -> Result<String, String> {
-        decode(self.context.with(|ctx| {
-            let function: Function = ctx.globals().get("previewUpdateProperty")?;
-            function.call((yaml, key, kind, value, create))
+        decode(self.yaml().and_then(|js| {
+            js.with(|ctx| {
+                let function: Function = ctx.globals().get("previewUpdateProperty")?;
+                function.call((yaml, key, kind, value, create))
+            })
         }))
     }
 
     pub fn validate_properties(&self, yaml: &str) -> Result<(), String> {
-        decode::<bool>(self.context.with(|ctx| {
-            let function: Function = ctx.globals().get("previewValidateProperties")?;
-            function.call((yaml,))
+        decode::<bool>(self.yaml().and_then(|js| {
+            js.with(|ctx| {
+                let function: Function = ctx.globals().get("previewValidateProperties")?;
+                function.call((yaml,))
+            })
         }))
         .map(|_| ())
     }
 
     /// Tags and their zero-based lines within the YAML block.
     pub fn property_tags(&self, yaml: &str) -> rquickjs::Result<Vec<(String, usize)>> {
-        self.context.with(|ctx| {
+        self.yaml()?.with(|ctx| {
             let function: Function = ctx.globals().get("previewPropertyTags")?;
             let tags: Vec<Vec<String>> = function.call((yaml,))?;
             Ok(tags
