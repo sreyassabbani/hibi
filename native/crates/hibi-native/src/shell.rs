@@ -368,9 +368,9 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
                     .color(color(theme.muted)),
             )
     });
-    let vim = counted.and_then(|i| crate::vim::status(s, i)).map(|label| {
+    let mode = counted.and_then(|i| crate::modes::status(s, i)).map(|(key, label)| {
         text(label)
-            .key("vim-mode")
+            .key(key)
             .role("status")
             .font(small)
             .color(color(theme.muted))
@@ -395,7 +395,7 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             .center_y()
             .fill(color(theme.background))
             .children(count)
-            .children(vim)
+            .children(mode)
             .child(spacer())
             .children(error),
     )

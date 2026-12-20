@@ -3,12 +3,12 @@
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, Kit, Select, SelectAppearance, SelectOption, Slider, Switch};
+use rune_kit::{Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
 use crate::panes::View;
-use crate::prefs::{Autosave, Editor, Indent};
+use crate::prefs::{Autosave, Editor, Indent, Keybindings};
 use crate::session::State;
 
 fn delay_label(seconds: u64) -> String {
@@ -225,16 +225,61 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     .build(k).key("clear-undo-history"),
             )],
         ))
-        .child(section(
+        .child(section(theme, "Keyboard", "keyboard-settings", keyboard(s, theme, k)))
+}
+
+/// The choice of keybindings, and the options of the modal ones.
+fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
+    let chosen = s.ui.prefs.editor.keys;
+    let labels = Keybindings::ALL.map(Keybindings::label);
+    let picker = SegmentedControl::new(
+        &labels,
+        Keybindings::ALL.iter().position(|keys| *keys == chosen),
+    )
+    .label("Keybindings")
+    .segment_key(0, "keys-standard")
+    .segment_key(1, "keys-vim")
+    .segment_key(2, "keys-helix")
+    .on_pick(|s: &mut State, i: usize, _: &mut Tx| {
+        if let Some(&keys) = Keybindings::ALL.get(i) {
+            change(s, |prefs| prefs.editor.keys = keys);
+        }
+    })
+    .build(k)
+    .key("keybindings");
+    let description = match chosen {
+        Keybindings::Standard => "The usual keys.",
+        Keybindings::Vim => "Vim keys, in source view.",
+        Keybindings::Helix => "Helix keys: select with a motion, then act on the selection.",
+    };
+    let mut rows = vec![setting(
+        theme,
+        "setting-keybindings",
+        "Keybindings",
+        description.into(),
+        picker,
+    )];
+    if chosen != Keybindings::Standard {
+        rows.push(toggle_row(
+            s,
             theme,
-            "Vim",
-            "vim-settings",
-            vec![
-                toggle_row(s, theme, k, "vim-enabled", "Vim mode", "Use Vim keys in source view.", |p| &mut p.editor.vim),
-                toggle_row(s, theme, k, "vim-insert", "Start in Insert mode", "Start new source buffers ready to type.", |p| &mut p.editor.vim_insert),
-                toggle_row(s, theme, k, "vim-status", "Show Vim mode", "Show the mode and pending command in the status bar.", |p| &mut p.editor.vim_status),
-            ],
-        ))
+            k,
+            "modal-insert",
+            "Start in Insert mode",
+            "Start new buffers ready to type.",
+            |p| &mut p.editor.start_in_insert,
+        ));
+        rows.push(toggle_row(
+            s,
+            theme,
+            k,
+            "modal-status",
+            "Show the mode",
+            "Show the mode and pending command in the status bar.",
+            |p| &mut p.editor.mode_status,
+        ));
+    }
+    rows
 }
 
 fn padding(points: u64, theme: &Colors, k: &Kit) -> El {

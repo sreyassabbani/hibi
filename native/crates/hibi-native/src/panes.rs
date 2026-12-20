@@ -486,6 +486,16 @@ fn show_caret(s: &State, pane: Pane, tx: &mut Tx) {
 }
 
 impl State {
+    /// Where the pane in use was last drawn, in window points.
+    pub fn view_rect(&self) -> [f32; 4] {
+        self.panes.places[self.pane().index()].rect.get()
+    }
+
+    /// How far down the pane in use is scrolled.
+    pub fn scrolled_to(&self) -> f32 {
+        self.panes.places[self.pane().index()].scroll.get().offset[1]
+    }
+
     fn tab_of(&self, side: Side) -> Option<Tab> {
         match self.panes.split {
             Some(split) => Some(split.tabs[side as usize]),
@@ -743,6 +753,11 @@ fn editor(
             preview::press(pane.editor(), index, button, point, tx);
         });
     let field = preview.decorate(field, theme);
+    let field = if in_use {
+        crate::helix::decorate(s, index, field, theme)
+    } else {
+        field
+    };
     let field = if in_use {
         field.text_highlights(editor_find::highlights(s, index, kit))
     } else {

@@ -126,7 +126,7 @@ fn outdent_line(edit: &mut TextEdit, line: &Range<usize>, step: usize) -> bool {
 }
 
 /// The indentation a note already uses, or `fallback`.
-fn unit(text: &str, fallback: &'static str) -> &'static str {
+pub fn unit(text: &str, fallback: &'static str) -> &'static str {
     text.lines()
         .find_map(|line| match line.as_bytes() {
             [b'\t', ..] => Some("\t"),

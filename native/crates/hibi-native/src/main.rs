@@ -11,11 +11,13 @@ mod files;
 mod formatting;
 mod frontmatter;
 mod frontmatter_panel;
+mod helix;
 mod history;
 mod history_points;
 mod icons;
 mod links;
 mod menus;
+mod modes;
 mod note_index;
 mod other_file;
 mod palette;
@@ -130,9 +132,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         history::overlay(s, cx.window_size(), &kit, &mut overlays);
     } else if s.properties.is_some() {
         frontmatter_panel::overlay(s, &kit, &mut overlays);
-    } else if s.vim.command_open() {
-        vim::overlay(s, &kit, &mut overlays);
+    } else if s.modes.command_open() {
+        modes::overlay(s, &kit, &mut overlays);
     } else {
+        helix::overlay(s, cx, theme, &kit, &mut overlays);
         slash::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
@@ -312,6 +315,10 @@ fn app(state: State) -> App<State> {
             }),
             ("preview-math", preview::math),
             ("typst", preview::typst_scene),
+            ("helix", |s| helix::scene(s, helix::Mode::Normal, "")),
+            ("helix-select", |s| helix::scene(s, helix::Mode::Select, "")),
+            ("helix-space", |s| helix::scene(s, helix::Mode::Normal, " ")),
+            ("helix-match", |s| helix::scene(s, helix::Mode::Normal, "m")),
             ("editor-find", editor_find::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),

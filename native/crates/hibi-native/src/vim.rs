@@ -2,13 +2,11 @@
 mod substitute;
 
 use std::ops::Range;
-use std::path::{Component, Path};
 
-use hibi_theme::metrics;
-use rune::{El, Key, KeyEvent, Mods, TextEdit, Tx, col};
-use rune_kit::{Dialog, Kit, TextInput};
+use rune::{Key, KeyEvent, Mods, TextEdit, Tx};
 
-use crate::{State, commands, editing, editor_find};
+use crate::modes::{self, Ask, Registers, UNNAMED, line, line_start, line_tail, next, previous};
+use crate::{State, editing, editor_find};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -29,19 +27,6 @@ pub struct Buffer {
     operator_count: usize,
 }
 
-#[derive(Default)]
-pub struct Vim {
-    register: String,
-    linewise: bool,
-    command: Option<TextEdit>,
-}
-
-impl Vim {
-    pub fn command_open(&self) -> bool {
-        self.command.is_some()
-    }
-}
-
 impl Buffer {
     fn mode(&self, start_in_insert: bool) -> Mode {
         self.mode.unwrap_or(if start_in_insert {
@@ -59,12 +44,11 @@ impl Buffer {
 }
 
 pub fn status(s: &State, i: usize) -> Option<String> {
-    let prefs = s.ui.prefs.editor;
-    if !prefs.vim || !prefs.vim_status || !s.in_source(i) {
+    if !s.in_source(i) {
         return None;
     }
     let vim = &s.notes[i].vim;
-    let mode = match vim.mode(prefs.vim_insert) {
+    let mode = match vim.mode(s.ui.prefs.editor.start_in_insert) {
         Mode::Normal => "NORMAL",
         Mode::Insert => "INSERT",
         Mode::Visual {
@@ -74,40 +58,7 @@ pub fn status(s: &State, i: usize) -> Option<String> {
             whole_line: true, ..
         } => "VISUAL LINE",
     };
-    let count = (vim.count > 0)
-        .then(|| vim.count.to_string())
-        .unwrap_or_default();
-    Some(if vim.pending.is_empty() && count.is_empty() {
-        mode.to_owned()
-    } else {
-        format!("{mode}   {}{count}", vim.pending)
-    })
-}
-
-fn next(text: &str, at: usize) -> usize {
-    at + text[at..].chars().next().map_or(0, char::len_utf8)
-}
-
-fn previous(text: &str, at: usize) -> usize {
-    text[..at].char_indices().next_back().map_or(0, |(i, _)| i)
-}
-
-fn line(text: &str, at: usize) -> Range<usize> {
-    let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let end = text[at..].find('\n').map_or(text.len(), |n| n + at);
-    start..end
-}
-
-fn line_start(text: &str, range: Range<usize>) -> usize {
-    range.start + (text[range.clone()].len() - text[range].trim_start().len())
-}
-
-fn line_tail(text: &str, range: &Range<usize>) -> usize {
-    range.end
-        - usize::from(
-            text.as_bytes().get(range.end.saturating_sub(1)) == Some(&b'\r')
-                && range.start < range.end,
-        )
+    Some(modes::label(mode, &vim.pending, vim.count))
 }
 
 fn contents(text: &str, at: usize) -> u8 {
@@ -154,16 +105,8 @@ fn word(text: &str, mut at: usize, motion: char) -> usize {
     at
 }
 
-fn inner_word(text: &str, mut at: usize) -> Range<usize> {
-    let kind = contents(text, at);
-    while at > 0 && contents(text, previous(text, at)) == kind {
-        at = previous(text, at);
-    }
-    let mut end = at;
-    while end < text.len() && contents(text, end) == kind {
-        end = next(text, end);
-    }
-    at..end
+fn inner_word(text: &str, at: usize) -> Range<usize> {
+    modes::run(text, at, contents)
 }
 
 fn motion(text: &str, at: usize, command: char, count: usize) -> Option<usize> {
@@ -247,7 +190,7 @@ fn select(edit: &mut TextEdit, mode: Mode, at: usize) -> Mode {
 }
 
 fn apply_operator(
-    vim: &mut Vim,
+    registers: &mut Registers,
     edit: &mut TextEdit,
     op: char,
     range: Range<usize>,
@@ -256,8 +199,7 @@ fn apply_operator(
     if range.is_empty() {
         return false;
     }
-    vim.register = edit.text[range.clone()].to_owned();
-    vim.linewise = linewise;
+    registers.set(UNNAMED, vec![edit.text[range.clone()].to_owned()], linewise);
     if op == 'y' {
         edit.set_caret(range.start);
         return false;
@@ -275,14 +217,14 @@ fn apply_operator(
 
 pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let prefs = s.ui.prefs.editor;
-    if !prefs.vim || s.modal() || s.ui.open || !tx.focus_within(s.editor()) {
+    if s.modal() || s.ui.open || !tx.focus_within(s.editor()) {
         return false;
     }
     let Some(i) = s.active_note().filter(|&i| s.in_source(i)) else {
         return false;
     };
     let note = &mut s.notes[i];
-    let mode = note.vim.mode(prefs.vim_insert);
+    let mode = note.vim.mode(prefs.start_in_insert);
     let edit = &mut note.edit;
     if event.key == Key::Escape && !edit.is_composing() {
         if mode == Mode::Insert && edit.anchor == edit.focus {
@@ -364,7 +306,7 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             })
         };
         if let Some(range) = range {
-            changed = apply_operator(&mut s.vim, edit, op, range, linewise);
+            changed = apply_operator(&mut s.modes.registers, edit, op, range, linewise);
             note.vim.mode = Some(if op == 'c' {
                 Mode::Insert
             } else {
@@ -382,7 +324,7 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && matches!(command, 'c' | 'd' | 'x' | 'y')
     {
         let range = edit.anchor.min(edit.focus)..edit.anchor.max(edit.focus);
-        changed = apply_operator(&mut s.vim, edit, command, range, whole_line);
+        changed = apply_operator(&mut s.modes.registers, edit, command, range, whole_line);
         note.vim.mode = Some(if command == 'c' {
             Mode::Insert
         } else {
@@ -440,7 +382,7 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             'x' => {
                 let end = motion(&edit.text, at, 'l', count).unwrap();
-                changed = apply_operator(&mut s.vim, edit, 'd', at..end.max(at), false);
+                changed = apply_operator(&mut s.modes.registers, edit, 'd', at..end.max(at), false);
             }
             'u' => {
                 changed = edit.history_len().0 > 0;
@@ -448,12 +390,11 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     edit.undo();
                 }
             }
-            'p' | 'P' if !s.vim.register.is_empty() => {
-                let mut contents = s
-                    .vim
-                    .register
-                    .repeat(count.min(1024 * 1024 / s.vim.register.len()).max(1));
-                let to = if s.vim.linewise {
+            'p' | 'P' if s.modes.registers.get(UNNAMED).is_some() => {
+                let register = s.modes.registers.get(UNNAMED).unwrap();
+                let (linewise, value) = (register.linewise, register.values.join("\n"));
+                let mut contents = value.repeat(count.min(1024 * 1024 / value.len()).max(1));
+                let to = if linewise {
                     if command == 'P' {
                         row.start
                     } else if row.end < edit.text.len() {
@@ -467,7 +408,7 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 } else {
                     next(&edit.text, at).min(line_tail(&edit.text, &row))
                 };
-                if s.vim.linewise && to < edit.text.len() && !contents.ends_with('\n') {
+                if linewise && to < edit.text.len() && !contents.ends_with('\n') {
                     contents.push('\n');
                 }
                 editing::replace(edit, to..to, &contents);
@@ -475,12 +416,12 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             '/' | '?' => editor_find::open(s, tx),
             ':' => {
-                let mut input = TextEdit::default();
-                if matches!(mode, Mode::Visual { .. }) {
-                    input.insert("'<,'>");
-                }
-                s.vim.command = Some(input);
-                tx.focus_when_shown("vim-command", false);
+                let range = if matches!(mode, Mode::Visual { .. }) {
+                    "'<,'>"
+                } else {
+                    ""
+                };
+                modes::prompt(s, Ask::Command, range, tx);
             }
             _ => {}
         }
@@ -491,107 +432,26 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn dismiss(s: &mut State, tx: &mut Tx) {
-    s.vim.command = None;
-    s.focus_active(tx);
-}
-
-fn submit(s: &mut State, tx: &mut Tx) {
-    let Some(command) = s.vim.command.take() else {
+/// Runs a line entered at `:`.
+pub fn command(s: &mut State, entered: &str, tx: &mut Tx) {
+    let command = entered.trim().trim_start_matches(':');
+    if modes::file_command(s, command, tx) {
         return;
-    };
-    s.focus_active(tx);
-    let command = command.text.trim().trim_start_matches(':');
-    match command {
-        "w" | "write" => s.save_active(tx),
-        "e" | "edit" => commands::open(s, tx),
-        "enew" => s.new_note(tx),
-        "q" | "q!" | "quit" => close(s, tx),
-        "wq" | "x" => {
-            s.save_active(tx);
-            if s.error.is_none()
-                && s.active_note().is_some_and(|i| {
-                    matches!(s.notes[i].origin, crate::session::Origin::File(_))
-                        && !s.notes[i].changed()
-                })
-            {
-                close(s, tx);
-            }
-        }
-        edit if edit.starts_with("e ") => {
-            let relative = Path::new(edit[2..].trim());
-            let file = s
-                .workspace
-                .as_ref()
-                .filter(|_| {
-                    !relative.as_os_str().is_empty()
-                        && relative
-                            .components()
-                            .all(|part| matches!(part, Component::Normal(_)))
-                })
-                .and_then(|ws| {
-                    ws.root
-                        .join(relative)
-                        .canonicalize()
-                        .ok()
-                        .filter(|path| path.starts_with(&ws.root))
-                });
-            match file {
-                Some(path) => match s.open_file(&path) {
-                    Ok(()) => s.focus_active(tx),
-                    Err(err) => s.error = Some(format!("Couldn’t open the note. {err}")),
-                },
-                None => {
-                    s.error = Some("Enter a file path relative to the current workspace.".into())
+    }
+    if !substitute::recognizes(command) {
+        s.error = Some(format!("Unknown Vim command: {command}"));
+    } else if let Some(i) = s.active_note().filter(|&i| s.in_source(i)) {
+        let note = &mut s.notes[i];
+        let visual = matches!(note.vim.mode(false), Mode::Visual { .. });
+        let revision = note.edit.content_revision();
+        match substitute::apply(&mut note.edit, command, visual) {
+            Ok(()) => {
+                note.vim.mode = Some(Mode::Normal);
+                if note.edit.content_revision() != revision {
+                    s.edited(i, tx);
                 }
             }
+            Err(err) => s.error = Some(err),
         }
-        "" => {}
-        ex if substitute::recognizes(ex) => {
-            if let Some(i) = s.active_note().filter(|&i| s.in_source(i)) {
-                let note = &mut s.notes[i];
-                let visual = matches!(note.vim.mode(false), Mode::Visual { .. });
-                let revision = note.edit.content_revision();
-                match substitute::apply(&mut note.edit, ex, visual) {
-                    Ok(()) => {
-                        note.vim.mode = Some(Mode::Normal);
-                        if note.edit.content_revision() != revision {
-                            s.edited(i, tx);
-                        }
-                    }
-                    Err(err) => s.error = Some(err),
-                }
-            }
-        }
-        _ => s.error = Some(format!("Unknown Vim command: {command}")),
     }
-}
-
-fn close(s: &mut State, tx: &mut Tx) {
-    if s.notes.iter().any(|note| note.changed()) {
-        s.confirm_quit = true;
-    } else {
-        tx.quit();
-    }
-}
-
-pub fn overlay(s: &State, kit: &Kit, overlays: &mut Vec<El>) {
-    let Some(command) = &s.vim.command else {
-        return;
-    };
-    let input = TextInput::new(command)
-        .label("Vim command")
-        .placeholder("Enter a command")
-        .width(None)
-        .on_edit(|s: &mut State| s.vim.command.as_mut().unwrap())
-        .on_submit(submit)
-        .build(kit)
-        .key("vim-command");
-    Dialog::new("vim-command-dialog", "Vim command")
-        .open(true)
-        .width(425.0)
-        .fit()
-        .on_close_tx(dismiss)
-        .child(col().padding(metrics::SPACE_4).child(input))
-        .build(kit, overlays);
 }

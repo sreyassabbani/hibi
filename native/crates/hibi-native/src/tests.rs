@@ -719,7 +719,7 @@ fn vim_changes_words_and_uses_the_shared_undo_stack_only_in_source() {
     command(&mut rt, 'n');
     rt.ime(Ime::Commit("hello world".into()));
     rt.update(|s: &mut State, tx| {
-        s.ui.prefs.editor.vim = true;
+        s.ui.prefs.editor.keys = crate::prefs::Keybindings::Vim;
         s.show_view(crate::panes::View::Source, tx);
         s.notes[0].edit.set_caret(0);
         s.focus_active(tx);
@@ -764,7 +764,7 @@ fn vim_substitution_honors_line_ranges_and_undoes_in_one_step() {
     rt.update(|s: &mut State, tx| {
         s.notes[0].edit.replace_text_recorded(original);
         s.edited(0, tx);
-        s.ui.prefs.editor.vim = true;
+        s.ui.prefs.editor.keys = crate::prefs::Keybindings::Vim;
         s.show_view(crate::panes::View::Source, tx);
         s.notes[0].edit.set_caret(0);
         s.focus_active(tx);

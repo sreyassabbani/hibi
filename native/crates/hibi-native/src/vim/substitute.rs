@@ -47,7 +47,7 @@ fn range(edit: &TextEdit, address: &str, visual: bool) -> Option<Range<usize>> {
         "%" => Some(0..source.len()),
         "'<,'>" if visual => {
             let selected = editing::selection(edit);
-            let last = super::previous(source, selected.end).max(selected.start);
+            let last = crate::modes::previous(source, selected.end).max(selected.start);
             Some(editing::line_at(source, selected.start).start..editing::line_at(source, last).end)
         }
         _ => {
