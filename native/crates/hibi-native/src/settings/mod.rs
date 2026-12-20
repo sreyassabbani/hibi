@@ -19,6 +19,7 @@ pub use workspaces::open as open_workspace;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use hibi_theme::{Appearance, Colors, Colorscheme, Mode, metrics, type_scale};
@@ -549,9 +550,25 @@ fn code_detail(theme: &Colors, before: &str, code: &str, after: &str) -> El {
         .wrap_anywhere()
         .spans([Span::new(start, end)
             .mono()
-            .color(color(theme.code_ink))
-            .bg(color(theme.code_background), 3.0)])
+            .color(color(theme.muted))
+            .bg(color(theme.muted).alpha(0.12), 3.0)])
         .span_styles([SpanStyle::new(start, end).family(type_scale::FONT_MONO)])
+}
+
+fn display_path(path: &Path) -> String {
+    if let Some(home) = std::env::home_dir()
+        && let Ok(relative) = path.strip_prefix(home)
+    {
+        if relative.as_os_str().is_empty() {
+            return "~".into();
+        }
+        return format!(
+            "~{sep}{}",
+            relative.display(),
+            sep = std::path::MAIN_SEPARATOR
+        );
+    }
+    path.display().to_string()
 }
 
 fn setting_with_detail(

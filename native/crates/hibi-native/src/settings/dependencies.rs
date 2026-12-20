@@ -7,7 +7,7 @@ use hibi_workspace::tools::Origin;
 use rune::{El, FileDialogOptions, Tx, row};
 use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
 
-use super::{change, code_detail, detail_text, group, setting_with_detail};
+use super::{change, code_detail, detail_text, display_path, group, setting_with_detail};
 use crate::icons;
 use crate::preview::typeset::{Engine, compiler};
 use crate::session::State;
@@ -54,15 +54,10 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
                 Origin::Project => "From this project’s environment",
                 Origin::System => "Found on this computer",
             };
-            code_detail(
-                theme,
-                &format!("{origin}: "),
-                &tool.path.to_string_lossy(),
-                "",
-            )
+            code_detail(theme, &format!("{origin}: "), &display_path(&tool.path), "")
         }
         None => match chosen {
-            Some(path) => code_detail(theme, "No executable at ", &path.to_string_lossy(), ""),
+            Some(path) => code_detail(theme, "No executable at ", &display_path(path), ""),
             None => detail_text(
                 theme,
                 format!("Install {label}, then check again, or choose the program."),
