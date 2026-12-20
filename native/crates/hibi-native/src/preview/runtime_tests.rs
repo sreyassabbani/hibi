@@ -165,3 +165,132 @@ fn wikilink_targets_ignore_case_extension_folders_and_anchors() {
     rt.update(|s: &mut State, tx| s.open_link("Missing", tx));
     assert_eq!(rt.state.active_note(), Some(0));
 }
+
+#[test]
+fn table_click_reveals_the_cell_source_and_edits_share_undo() {
+    let source = "Before\n\n| Name | Value |\n| :--- | ---: |\n| **Å** | `é\\|b` |\n| |\n\nAfter";
+    let start = source.find('|').unwrap();
+    let table = format!("table-{start}");
+    let body_cell = format!("{table}-1-1");
+    let mut rt = runtime(source);
+    let role = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.map(|e| e.role.to_string())
+    };
+    assert_eq!(role(&rt, &table).as_deref(), Some("table"));
+    assert_eq!(
+        role(&rt, &format!("{table}-0-0")).as_deref(),
+        Some("columnheader")
+    );
+    assert_eq!(role(&rt, &body_cell).as_deref(), Some("cell"));
+    let shown = rt
+        .elements()
+        .iter()
+        .find_map(|e| (e.key.as_deref() == Some(&body_cell)).then(|| e.text.clone()));
+    assert_eq!(shown.flatten().as_deref(), Some("é|b"));
+
+    rt.click(&body_cell);
+    rt.frame(2.0 * DT);
+    let at = source.find("`é").unwrap();
+    assert_eq!(rt.state.notes[0].edit.focus, at);
+    assert!(gone(&mut rt, &table));
+    rt.ime(rune::Ime::Commit("Q".into()));
+    rt.frame(3.0 * DT);
+    let mut edited = source.to_owned();
+    edited.insert(at, 'Q');
+    assert_eq!(text(&rt), edited);
+
+    rt.click("source-toggle");
+    assert!(rt.state.source);
+    command(&mut rt, 'z', Mods::NONE);
+    assert_eq!(text(&rt), source);
+    rt.click("preview-toggle");
+    command(&mut rt, 'a', Mods::NONE);
+    assert_eq!(rt.state.notes[0].edit.anchor, 0);
+    assert_eq!(rt.state.notes[0].edit.focus, source.len());
+    assert!(gone(&mut rt, &table));
+}
+
+#[test]
+fn file_image_draws_below_its_source_line_and_keeps_the_editable_destination() {
+    use rune::rune_a11y::Role;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir =
+        Fixture(std::env::temp_dir().join(format!("hibi-preview-image-{}", std::process::id())));
+    std::fs::create_dir(&dir.0).unwrap();
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#3b82f6"/></svg>"##;
+    std::fs::write(dir.0.join("blue tile.svg"), svg).unwrap();
+    let note = dir.0.join("note.md");
+    let source = "Before\n\n![Blue tile](blue%20tile.svg)\n\n![Remote](https://invalid.invalid/a.png)\n\n![Missing](missing.png)\n\nAfter";
+    std::fs::write(&note, source).unwrap();
+    let mut state = State::load(Some(&note)).unwrap().with_prefs(None);
+    state.notes[0].edit.set_caret(source.len());
+    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(false, 2.0));
+    let image = format!("image-{}", source.find("![Blue").unwrap());
+    let remote = format!("image-{}", source.find("![Remote").unwrap());
+    let missing = format!("image-{}", source.find("![Missing").unwrap());
+    for n in 0..200 {
+        rt.frame(n as f64 * DT);
+        if has_element(&rt, &image) && has_element(&rt, &missing) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!has_element(&rt, &remote));
+    let tree = rt.accessibility_tree();
+    let img = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.author_id() == Some(image.as_str()))
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(img.role(), Role::Image);
+    assert_eq!(img.label(), Some("Blue tile"));
+    let bounds = img.bounds().unwrap();
+    assert!((bounds.width() - 120.0).abs() < 1.0, "{bounds:?}");
+    assert!((bounds.height() - 60.0).abs() < 1.0, "{bounds:?}");
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.author_id() == Some(missing.as_str()) && n.label() == Some("Missing"))
+    );
+
+    rt.click(&image);
+    rt.frame(4.0);
+    assert_eq!(
+        rt.state.notes[0].edit.focus,
+        source.find("Blue tile").unwrap()
+    );
+    assert!(has_element(&rt, &image));
+    rt.ime(rune::Ime::Commit("A ".into()));
+    rt.frame(4.0 + DT);
+    assert!(text(&rt).contains("![A Blue tile](blue%20tile.svg)"));
+    command(&mut rt, 'z', Mods::NONE);
+    assert_eq!(text(&rt), source);
+    rt.click("source-toggle");
+    assert!(gone(&mut rt, &image));
+}
+
+/// Whether `key` is off screen once its exit has played.
+fn gone(rt: &mut Runtime<State>, key: &str) -> bool {
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+    !has_element(rt, key)
+}
+
+fn has_element(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|element| element.key.as_deref() == Some(key))
+}

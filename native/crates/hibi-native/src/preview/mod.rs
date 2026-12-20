@@ -7,9 +7,11 @@
 
 mod blocks;
 mod code;
+mod images;
 mod inline;
 #[cfg(test)]
 mod runtime_tests;
+mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +23,7 @@ use rune::{Color, El, LineFill, PointerButton, PointerEvent, Span, SpanStyle, Tx
 
 use crate::color;
 use crate::session::State;
+pub use images::Images;
 
 /// The editor's font size, which every `em` below is relative to.
 pub const EM: f32 = hibi_theme::type_scale::EDITOR;
@@ -71,6 +74,12 @@ pub struct Preview {
     pub fills: Vec<LineFill>,
     pub gaps: Vec<Gap>,
     pub hits: Vec<Hit>,
+    widgets: Vec<Widget>,
+}
+
+struct Widget {
+    at: usize,
+    child: El,
 }
 
 /// The tree behind a flat, preorder node list.
@@ -226,6 +235,62 @@ impl Preview {
         }
         cx.gaps();
         cx.out
+    }
+
+    /// The preview of an open note, with its tables and local images drawn as widgets. They
+    /// decorate the same input, which keeps owning the selection, edits and undo history.
+    pub fn document(s: &State, index: usize, theme: &Colors) -> Self {
+        let note = &s.notes[index];
+        let active = if s.ui.prefs.editor.markers {
+            note.active_lines()
+        } else {
+            usize::MAX..usize::MAX
+        };
+        let mut cx = Ctx::new(&note.edit.text, &note.nodes, active, theme);
+        let mut images = s.images.begin();
+        let mut drawn_to = 0;
+        for i in 0..cx.nodes.len() {
+            // Nodes inside a widget are already part of it.
+            if cx.nodes[i].from < drawn_to {
+                continue;
+            }
+            let drawn = match cx.kind(i) {
+                "Table" => cx.table(i, index),
+                "Image" => cx.image(i, s, index, &mut images),
+                _ => false,
+            };
+            if drawn {
+                drawn_to = cx.range(i).end;
+            } else {
+                cx.node(i);
+            }
+        }
+        cx.gaps();
+        cx.out
+    }
+
+    pub fn decorate(self, editor: El, theme: &Colors) -> El {
+        let mut editor = editor
+            .conceal(self.concealed)
+            .replace_ranges(self.replacements)
+            .spans(self.styles)
+            .span_styles(self.spacing)
+            .strikes(self.strikes)
+            .line_fills(self.fills);
+        for widget in self.widgets {
+            editor = editor.line_widget_auto(widget.at, widget.child);
+        }
+        for gap in self.gaps {
+            editor = editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme));
+        }
+        editor
+    }
+}
+
+fn reveal_source(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
+    if s.active_note() == Some(index) {
+        s.notes[index].edit.set_caret(at);
+        tx.focus(crate::EDITOR, false);
     }
 }
 
@@ -383,6 +448,23 @@ pub fn showcase_at(s: &mut State, needle: &str) {
     };
     note.edit.set_caret(at);
     note.reparse(&s.parser);
+}
+
+/// A table and a local image, for the `preview-media` scene.
+pub fn media(s: &mut State) {
+    s.workspace_scene(false);
+    let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
+        return;
+    };
+    let image = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120" rx="8" fill="#8caaee"/></svg>"##;
+    let text = "# Seeds\n\n| Plant | Sow | Days |\n| :--- | :---: | ---: |\n| **Basil** | April | 60 |\n| Chives | March | `80` |\n\n![A blue bed](bed.svg)\n\nThe caret rests here.\n";
+    let _ = std::fs::write(root.join("bed.svg"), image);
+    let _ = std::fs::write(root.join("Seeds.md"), text);
+    if s.open_file(&root.join("Seeds.md")).is_ok()
+        && let Some(i) = s.active_note()
+    {
+        s.notes[i].edit.set_caret(text.len());
+    }
 }
 
 pub fn showcase(s: &mut State) {

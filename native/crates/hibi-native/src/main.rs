@@ -50,16 +50,12 @@ fn color(value: Rgba8) -> Color {
 fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El {
     let note = &s.notes[index];
     let preview = if s.source {
+        s.images.clear();
         Preview::default()
     } else {
-        let active = if s.ui.prefs.editor.markers {
-            note.active_lines()
-        } else {
-            usize::MAX..usize::MAX
-        };
-        Preview::new(&note.edit.text, &note.nodes, active, theme)
+        Preview::document(s, index, theme)
     };
-    let mut editor = text_input(&note.edit, BODY)
+    let editor = text_input(&note.edit, BODY)
         .key(EDITOR)
         .label("Note")
         .reveal_caret_on_focus(true)
@@ -69,12 +65,6 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .caret_color(color(theme.caret))
         .selection_color(color(theme.selection))
         .return_inserts_newline(true)
-        .conceal(preview.concealed)
-        .replace_ranges(preview.replacements)
-        .spans(preview.styles)
-        .span_styles(preview.spacing)
-        .strikes(preview.strikes)
-        .line_fills(preview.fills)
         .text_highlights(editor_find::highlights(s, index, kit))
         .on_edit(move |s: &mut State| &mut s.notes[index].edit)
         .on_input_change(move |s: &mut State, tx: &mut Tx| {
@@ -85,9 +75,7 @@ fn document(s: &State, index: usize, theme: &Colors, kit: &rune_kit::Kit) -> El 
         .on_any_press(move |_: &mut State, button, point, tx: &mut Tx| {
             preview::press(index, button, point, tx);
         });
-    for gap in &preview.gaps {
-        editor = editor.line_widget(gap.at, gap.height, preview::gap_widget(gap, theme));
-    }
+    let editor = preview.decorate(editor, theme);
 
     let document = col()
         .key("document")
@@ -224,12 +212,16 @@ fn app(state: State) -> App<State> {
         fonts: &[GEIST, GEIST_MONO],
         families: (type_scale::FONT_UI, type_scale::FONT_MONO),
         on_key: Some(commands::on_key),
-        setup: Some(State::attach_waker),
+        setup: Some(|s, waker| {
+            s.images.attach_waker(waker.clone());
+            s.attach_waker(waker);
+        }),
         poll: Some(|s, now, tx| {
             // Settings keeps the window frame in step; the workspace drains file changes and autosaves.
             let synced = settings::poll(s, now, tx);
+            let images = s.images.decoded();
             let workspace = s.poll(now, tx);
-            sidebar::poll(s, now, tx) || workspace || synced
+            sidebar::poll(s, now, tx) || workspace || synced || images
         }),
         scenes: &[
             ("samples", State::samples),
@@ -295,6 +287,7 @@ fn app(state: State) -> App<State> {
                 s.ui.search = rune::TextEdit::new("tab");
             }),
             ("preview", preview::showcase),
+            ("preview-media", preview::media),
             ("editor-find", editor_find::showcase),
             ("preview-heading", |s| preview::showcase_at(s, "# Live")),
             ("preview-inline", |s| preview::showcase_at(s, "**stro")),

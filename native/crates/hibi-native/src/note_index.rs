@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use hibi_lezer_md::Span;
 use hibi_semantics::{OutlinePart, outline_label};
 
+use crate::links::unescape;
+
 pub struct Heading {
     pub offset: usize,
     pub level: u8,
@@ -160,16 +162,7 @@ fn destination(raw: &str) -> String {
         .strip_prefix('<')
         .and_then(|raw| raw.strip_suffix('>'))
         .unwrap_or(raw);
-    let mut chars = raw.chars().peekable();
-    let mut result = String::new();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
-            result.push(chars.next().unwrap());
-        } else {
-            result.push(ch);
-        }
-    }
-    result
+    unescape(raw)
 }
 
 // The native parser uses Markdown for the whole buffer. A leading, closed YAML

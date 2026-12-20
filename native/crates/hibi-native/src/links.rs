@@ -135,7 +135,7 @@ fn local_path(from: &str, href: &str) -> Option<String> {
     if path.starts_with("//") || path.split('/').next()?.contains(':') {
         return None;
     }
-    let path = decode_path(path)?;
+    let path = decode_percent(path)?;
     if path.is_empty() || path.contains(['\\', '\0']) {
         return None;
     }
@@ -157,7 +157,8 @@ fn local_path(from: &str, href: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn decode_path(path: &str) -> Option<String> {
+/// Undoes a URL's `%20`-style escapes, or `None` if they are malformed.
+pub fn decode_percent(path: &str) -> Option<String> {
     let mut bytes = path.bytes();
     let mut decoded = Vec::with_capacity(path.len());
     while let Some(byte) = bytes.next() {
@@ -170,6 +171,20 @@ fn decode_path(path: &str) -> Option<String> {
         }
     }
     String::from_utf8(decoded).ok()
+}
+
+/// Undoes Markdown's backslash escapes.
+pub fn unescape(raw: &str) -> String {
+    let mut chars = raw.chars().peekable();
+    let mut out = String::with_capacity(raw.len());
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
+            out.extend(chars.next());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

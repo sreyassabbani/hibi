@@ -115,6 +115,7 @@ impl Tab {
 
 pub struct State {
     pub parser: Parser,
+    pub images: crate::preview::Images,
     // Append only. Sidebar order and editor identities are independent of tab order.
     pub notes: Vec<Note>,
     pub tabs: Vec<Tab>,
@@ -146,6 +147,7 @@ impl State {
     pub fn load(path: Option<&Path>) -> Result<Self, Box<dyn std::error::Error>> {
         let mut s = Self {
             parser: Parser::new()?,
+            images: crate::preview::Images::default(),
             notes: Vec::new(),
             tabs: Vec::new(),
             active: None,
