@@ -176,7 +176,8 @@ fn command_palette_filters_and_runs_toggle_sidebar() {
     command(&mut rt, 'k');
     let all: Vec<_> = commands::all()
         .iter()
-        .filter(|c| c.id != "palette")
+        // Daily notes are off without a workspace that has them.
+        .filter(|c| c.id != "palette" && c.available(false))
         .map(|c| c.name)
         .collect();
     assert_eq!(names(&rt), all);

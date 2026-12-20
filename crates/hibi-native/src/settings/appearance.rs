@@ -12,7 +12,8 @@ fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
     if change(s, |prefs| prefs.mode = mode) {
         // Recolor the whole window in one frame. A tween would pass through muddy greys.
         tx.instant();
-        s.ui.sync(tx);
+        let daily_notes = crate::daily::enabled(s);
+        s.ui.sync(daily_notes, tx);
     }
 }
 

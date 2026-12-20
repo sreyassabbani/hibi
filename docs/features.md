@@ -111,6 +111,39 @@ Tectonic. Both include unsaved text, and build output stays out of your folder.
 HTML and footnotes show as source. VoiceOver reads tables and images as their
 Markdown.
 
+## Daily notes
+
+Turn on **Daily notes** for a workspace in **Settings → Workspace settings**. It
+is off by default. Daily notes keep the layout the workspace already uses, such
+as `Journal/YYYY/MM/DD.md` or `YYYY-MM-DD.md`, and `YYYY/MM/DD.md` when there
+are none.
+
+- **`@`.** After a space, an opening bracket or quote, or at the start of a line,
+  `@` suggests Today, Yesterday and Tomorrow. It also takes their first letters,
+  weekday names (the latest such day, today included), and `20`, `12.20`,
+  `26.12.20` or `2026.12.20`. Accepting inserts `[[2026/12/20|26.12.20]]`. It
+  stays closed inside words, code, math, front matter and links.
+- **Open today’s note** creates the note empty if it is missing.
+
+**Daily log** ends today's note with the notes created, modified and deleted
+today, as `%% LIST CREATED %%`, `%% LIST MODIFIED %%` and `%% LIST DELETED %%`
+blocks closed by `%% END %%`. Only those blocks change.
+
+- In a Git repository, today's changes are what differs from the last commit
+  before midnight, including untracked files and leaving out ignored ones.
+  Nothing in the repository is written. Outside Git, file creation and
+  modification times are used, and deletions are seen only while Hibi runs.
+- Hidden folders and daily notes aren't listed. A link is the note's name, or
+  its path when the name is shared or the note is deleted.
+- The lists update about two seconds after the folder changes. An open note
+  takes them into its buffer, after you stop typing in it.
+- When a workspace opens and at midnight, the latest earlier day that has lists
+  gains the entries its Git history shows and it lacks. Nothing is removed.
+
+In the formatted view the lists show under small **Created**, **Modified** and
+**Deleted** labels, and empty ones don't show. Put the caret in a list to see its
+source. This applies to any note with these blocks.
+
 ## History and recovery
 
 **File → History** opens saved versions and an undo tree, with a preview of what

@@ -216,6 +216,7 @@ pub fn show(s: &mut State, mode: Mode) {
             .iter()
             .enumerate()
             .filter(|(_, c)| c.id != "palette")
+            .filter(|(_, c)| c.available(crate::daily::enabled(s)))
             .map(|(i, c)| Entry {
                 path: c.name.to_owned(),
                 open: false,

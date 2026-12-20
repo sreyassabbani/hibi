@@ -49,7 +49,8 @@ fn write(path: &Path, bytes: &[u8], expected: Expect<'_>) -> io::Result<bool> {
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
-    let mode = fs::metadata(path).ok().map(|m| m.permissions());
+    let replaced = fs::metadata(path).ok();
+    let mode = replaced.as_ref().map(|m| m.permissions());
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -58,6 +59,12 @@ fn write(path: &Path, bytes: &[u8], expected: Expect<'_>) -> io::Result<bool> {
         file.write_all(bytes)?;
         if let Some(mode) = mode {
             file.set_permissions(mode)?;
+        }
+        // Replacing a file must not make it look newly created.
+        #[cfg(target_os = "macos")]
+        if let Some(created) = replaced.as_ref().and_then(|m| m.created().ok()) {
+            use std::os::macos::fs::FileTimesExt;
+            let _ = file.set_times(fs::FileTimes::new().set_created(created));
         }
         file.sync_all()?;
         drop(file);

@@ -2,22 +2,22 @@
 
 use std::ops::Range;
 
-use hibi_theme::{Colors, metrics};
-use rune::{Cx, El, Key, KeyEvent, Mods, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Kit, Placement, popover};
+use hibi_theme::Colors;
+use rune::{Cx, El, KeyEvent, Tx};
+use rune_kit::Kit;
 
+use crate::editing;
 use crate::formatting::{self, Change};
 use crate::session::State;
-use crate::{UI, color, editing, ui};
+use crate::suggest::{self, Item, Look, Pressed};
 
-const LIST: &str = "slash-results";
-const ROW: f32 = 30.0;
-
-#[derive(Default)]
-pub struct Slash {
-    dismissed: Option<(u64, u64, usize)>,
-    selected: usize,
-}
+const LOOK: Look = Look {
+    menu: "slash-menu",
+    list: "slash-results",
+    highlight: "slash-highlight",
+    row: "slash",
+    name: "Slash commands",
+};
 
 struct Command {
     id: &'static str,
@@ -130,7 +130,7 @@ fn current(s: &State) -> Option<(usize, Range<usize>, &str)> {
         || !query
             .chars()
             .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
-        || s.slash.dismissed == Some((edit.model_id(), edit.content_revision(), start))
+        || s.suggest.dismissed == Some((edit.model_id(), edit.content_revision(), start))
         || editing::in_code(note, start)
         || crate::frontmatter::contains(&note.nodes, start)
     {
@@ -158,40 +158,20 @@ fn choices(s: &State, index: usize, query: &str) -> Vec<&'static Command> {
     matches
 }
 
-pub fn changed(s: &mut State) {
-    s.slash.selected = 0;
-    s.slash.dismissed = None;
-}
-
 pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.mods != Mods::NONE || !tx.focus_within(s.editor()) {
+    if !tx.focus_within(s.editor()) {
         return false;
     }
     let Some((index, range, query)) = current(s) else {
         return false;
     };
     let options = choices(s, index, query);
-    if options.is_empty() {
-        return false;
-    }
-    let len = options.len();
-    let selected = s.slash.selected.min(len - 1);
-    match event.key {
-        Key::Escape => {
-            let edit = &s.notes[index].edit;
-            s.slash.dismissed = Some((edit.model_id(), edit.content_revision(), range.start));
-        }
-        Key::Up | Key::Down => {
-            s.slash.selected = if event.key == Key::Up {
-                (selected + len - 1) % len
-            } else {
-                (selected + 1) % len
-            };
-            let y = s.slash.selected.saturating_sub(4) as f32 * ROW;
-            tx.scroll_to_instant(LIST, 0.0, y);
-        }
-        Key::Enter | Key::Tab => insert(s, options[selected], tx),
-        _ => return false,
+    let edit = &s.notes[index].edit;
+    let spot = (edit.model_id(), edit.content_revision(), range.start);
+    match suggest::key(&mut s.suggest, &LOOK, spot, options.len(), event, tx) {
+        Pressed::Accept(selected) => insert(s, options[selected], tx),
+        Pressed::Handled => {}
+        Pressed::Other => return false,
     }
     true
 }
@@ -214,7 +194,7 @@ fn insert(s: &mut State, command: &Command, tx: &mut Tx) {
             selection: offset..offset,
         },
     );
-    s.slash = Slash::default();
+    s.suggest = Default::default();
     formatting::finish(s, index, tx);
 }
 
@@ -223,65 +203,16 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &
         return;
     };
     let options = choices(s, index, query);
-    if options.is_empty() {
-        return;
-    }
-    let Some(rect) = cx.caret(s.editor()) else {
-        return;
+    let items = options
+        .iter()
+        .map(|command| Item {
+            id: command.id.into(),
+            label: command.label,
+            detail: None,
+        })
+        .collect();
+    let accept = move |s: &mut State, position: usize, tx: &mut Tx| {
+        insert(s, options[position], tx);
     };
-    let selected = s.slash.selected.min(options.len() - 1);
-    let rows = options.into_iter().enumerate().map(|(position, command)| {
-        let row = row()
-            .key(format!("slash-{}", command.id))
-            .role("option")
-            .label(command.label)
-            .a11y_selected(selected == position)
-            .h(ROW)
-            .shrink_by(0.0)
-            .w_full()
-            .px(metrics::SPACE_2)
-            .center_y()
-            .radius(metrics::RADIUS_CONTROL)
-            .hover(kit.c.hover)
-            .preserve_focus_on_press(true)
-            .on_press(move |s: &mut State, tx: &mut Tx| insert(s, command, tx))
-            .child(text(command.label).font(UI).color(color(theme.ink)));
-        if position == selected {
-            ui::selected(
-                row,
-                "slash-highlight",
-                kit.c.pressed,
-                metrics::RADIUS_CONTROL,
-            )
-        } else {
-            row
-        }
-    });
-    let menu = col()
-        .key("slash-menu")
-        .role("listbox")
-        .label("Slash commands")
-        .w(280.0)
-        .max_h(252.0)
-        .clip_rounded(metrics::RADIUS_POPOVER)
-        .padding(metrics::MENU_PADDING)
-        .child(
-            col()
-                .key(LIST)
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .children(rows),
-        );
-    let menu = popover::raised(kit, menu, metrics::RADIUS_POPOVER);
-    overlays.push(popover::anchored_rect(
-        kit,
-        menu,
-        rect,
-        Placement::BottomStart,
-        4.0,
-    ));
+    suggest::overlay(s, cx, theme, kit, &LOOK, items, accept, overlays);
 }

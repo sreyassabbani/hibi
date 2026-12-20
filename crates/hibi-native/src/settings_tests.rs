@@ -400,6 +400,11 @@ fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
     assert!(rt.find("ws-justfile-group").is_some());
 
     // Pick a Build recipe and verify it persists in the workspace, not in preferences.json.
+    rt.update(|_: &mut State, tx| {
+        tx.scroll_into_view_in("settings-content", "ws-build-recipe-trigger");
+    });
+    rt.frame(DT);
+    rt.settle_all();
     rt.click("ws-build-recipe-trigger");
     rt.frame(DT);
     rt.click("ws-build-recipe-option-build");

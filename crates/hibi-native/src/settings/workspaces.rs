@@ -14,7 +14,7 @@ use super::{
     subheading, toggle_row,
 };
 use crate::justfile::{self, Action};
-use crate::prefs::Keybindings;
+use crate::prefs::{Keybindings, WorkspacePrefs};
 use crate::preview::typeset::{Engine, workspace_compiler};
 use crate::session::State;
 use crate::workspace::folder_name;
@@ -305,6 +305,62 @@ fn recipe_row(
     )
 }
 
+/// Daily notes and their lists of changed notes, which need daily notes on.
+fn daily_group(
+    path: &std::path::Path,
+    wp: &WorkspacePrefs,
+    lower: bool,
+    theme: &Colors,
+    k: &Kit,
+) -> El {
+    let switch = |key: &str, label: &str, on: bool, field: fn(&mut WorkspacePrefs) -> &mut bool| {
+        let target = path.to_path_buf();
+        Switch::new(on)
+            .label(ui::case(lower, label))
+            .hide_label()
+            .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
+                change(s, |prefs| {
+                    prefs.edit_workspace(&target, |wp| {
+                        let value = field(wp);
+                        *value = !*value;
+                    })
+                });
+            })
+            .build(k)
+            .key(key)
+    };
+    let notes = switch("ws-daily-notes", "Daily notes", wp.daily_notes, |wp| {
+        &mut wp.daily_notes
+    });
+    let log = switch(
+        "ws-daily-log",
+        "Daily log",
+        wp.daily_notes && wp.daily_log,
+        |wp| &mut wp.daily_log,
+    )
+    .disabled(!wp.daily_notes);
+    group(
+        theme,
+        "ws-daily-group",
+        vec![
+            setting(
+                theme,
+                "ws-setting-daily-notes",
+                &ui::case(lower, "Daily notes"),
+                String::new(),
+                notes,
+            ),
+            setting(
+                theme,
+                "ws-setting-daily-log",
+                &ui::case(lower, "Daily log"),
+                ui::case(lower, "Links the notes you change today in today’s note."),
+                log,
+            ),
+        ],
+    )
+}
+
 pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: &Kit) -> El {
     let section = ui::case(s.ui.prefs.lowercase_ui, super::Section::Workspace.label());
     let parent = Button::new(section.clone())
@@ -403,6 +459,7 @@ fn detail(
             });
         })
         .build(k);
+    let daily = daily_group(path, &wp, lower, theme, k);
     let found_just = justfile::find(path);
     let use_justfile = found_just.is_some() && wp.justfile_enabled;
     let toggle_path = path.to_path_buf();
@@ -496,6 +553,8 @@ fn detail(
             )
             .mb(metrics::SPACE_5),
         )
+        .child(subheading(theme, &ui::case(lower, "Daily notes")))
+        .child(daily.mb(metrics::SPACE_5))
         .child(subheading(theme, &ui::case(lower, "Compilers")))
         .child(
             group(

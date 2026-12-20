@@ -166,7 +166,7 @@ pub struct Ui {
     pub picked: Option<(Section, String)>,
     /// Lets the settings reach the native menu, which only the running app can replace.
     pub menu_slot: Rc<RefCell<Option<AppHandle<State>>>>,
-    menu_sent: (u64, bool),
+    menu_sent: (u64, bool, bool),
     pub menu_log: MenuLog,
     /// The window appearance last handed to the platform, so it is only set when it changes.
     synced: Option<ColorScheme>,
@@ -177,9 +177,9 @@ impl Ui {
     pub fn new(prefs: Prefs) -> Self {
         let keymap = Keymap::new(&prefs.hotkeys);
         let listed_all = prefs.all_files;
-        let log = menu_log(&commands::menu(&keymap, false));
+        let log = menu_log(&commands::menu(&keymap, false, false));
         Self {
-            menu_sent: (keymap.epoch, false),
+            menu_sent: (keymap.epoch, false, false),
             menu_log: log,
             keymap,
             prefs,
@@ -254,16 +254,16 @@ impl Ui {
         }
     }
 
-    fn sync(&mut self, tx: &mut Tx) {
+    fn sync(&mut self, daily_notes: bool, tx: &mut Tx) {
         let want = self.window_scheme();
         if self.synced != Some(want) {
             tx.set_color_scheme(want);
             self.synced = Some(want);
         }
         // Keep the native menu's key equivalents in step with the keymap.
-        let wanted = (self.keymap.epoch, self.recording());
+        let wanted = (self.keymap.epoch, self.recording(), daily_notes);
         if self.menu_sent != wanted {
-            let items = commands::menu(&self.keymap, wanted.1);
+            let items = commands::menu(&self.keymap, wanted.1, wanted.2);
             self.menu_log = menu_log(&items);
             self.menu_sent = wanted;
             if let Some(handle) = self.menu_slot.borrow().as_ref()
@@ -288,7 +288,8 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             s.workspace_settings_shown(selected.as_deref());
         }
     }
-    s.ui.sync(tx);
+    let daily_notes = crate::daily::enabled(s);
+    s.ui.sync(daily_notes, tx);
     // The sidebar lists other files as soon as the choice changes.
     if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
         return s.rescan() || arrived;
