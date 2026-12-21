@@ -6,10 +6,12 @@ use rune::{Cursor, Cx, Drag, El, Key, KeyEvent, Mods, Phase, Tx, el};
 
 use crate::{State, color};
 
-pub const MIN_WIDTH: f32 = 152.0;
+// The left title bar needs room for the traffic lights and all six buttons.
+pub const LEFT_MIN_WIDTH: f32 = 256.0;
+const RIGHT_MIN_WIDTH: f32 = 152.0;
 pub const MAX_WIDTH: f32 = 480.0;
 /// Dragging this far past the minimum collapses the sidebar.
-const COLLAPSE_BELOW: f32 = MIN_WIDTH - 48.0;
+const COLLAPSE_DISTANCE: f32 = 48.0;
 const MIN_EDITOR_WIDTH: f32 = 260.0;
 const HANDLE_WIDTH: f32 = 6.0;
 const LINE_WIDTH: f32 = 2.0;
@@ -35,6 +37,13 @@ impl Side {
         match self {
             Self::Left => "Resize sidebar",
             Self::Right => "Resize right sidebar",
+        }
+    }
+
+    const fn min_width(self) -> f32 {
+        match self {
+            Self::Left => LEFT_MIN_WIDTH,
+            Self::Right => RIGHT_MIN_WIDTH,
         }
     }
 
@@ -80,7 +89,8 @@ pub fn max_width(s: &State, viewport: Option<f32>, side: Side) -> f32 {
     let Some(viewport) = viewport else {
         return MAX_WIDTH;
     };
-    let by_fraction = (viewport * fraction).floor().clamp(MIN_WIDTH, MAX_WIDTH);
+    let fraction_width = (viewport * fraction).floor();
+    let by_fraction = fraction_width.clamp(side.min_width(), MAX_WIDTH);
     let other_width = if both {
         let other = match side {
             Side::Left => Side::Right,
@@ -88,11 +98,14 @@ pub fn max_width(s: &State, viewport: Option<f32>, side: Side) -> f32 {
         };
         saved_width(s, other)
             .map_or(metrics::SIDEBAR_WIDTH, |w| w as f32)
-            .min(by_fraction)
+            .clamp(
+                other.min_width(),
+                fraction_width.clamp(other.min_width(), MAX_WIDTH),
+            )
     } else {
         0.0
     };
-    let available = (viewport - other_width - MIN_EDITOR_WIDTH).max(MIN_WIDTH);
+    let available = (viewport - other_width - MIN_EDITOR_WIDTH).max(side.min_width());
     by_fraction.min(available)
 }
 
@@ -100,11 +113,11 @@ pub fn max_width(s: &State, viewport: Option<f32>, side: Side) -> f32 {
 pub fn width(s: &State, cx: &Cx<State>, side: Side) -> f32 {
     let viewport = cx.layout("content").map(|[_, _, w, _]| w);
     let preferred = saved_width(s, side).map_or(metrics::SIDEBAR_WIDTH, |w| w as f32);
-    preferred.clamp(MIN_WIDTH, max_width(s, viewport, side))
+    preferred.clamp(side.min_width(), max_width(s, viewport, side))
 }
 
 fn apply(s: &mut State, side: Side, value: f32, max: f32) {
-    let clamped = value.clamp(MIN_WIDTH, max).round() as u32;
+    let clamped = value.clamp(side.min_width(), max).round() as u32;
     set_saved_width(s, side, Some(clamped));
 }
 
@@ -125,7 +138,7 @@ fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: Option<f32>, tx
         Phase::Down => {
             let start = saved_width(s, side)
                 .map_or(metrics::SIDEBAR_WIDTH, |w| w as f32)
-                .clamp(MIN_WIDTH, max);
+                .clamp(side.min_width(), max);
             drag.data = start;
             s.sidebar_resize.dragging = Some(side);
         }
@@ -141,10 +154,10 @@ fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: Option<f32>, tx
                 return;
             }
             s.sidebar_resize.dragging = None;
-            let collapse =
-                !drag.cancelled() && drag.data + drag.dx * side.direction() <= COLLAPSE_BELOW;
+            let collapse = !drag.cancelled()
+                && drag.data + drag.dx * side.direction() <= side.min_width() - COLLAPSE_DISTANCE;
             if drag.cancelled() || collapse {
-                let start = drag.data.clamp(MIN_WIDTH, max).round() as u32;
+                let start = drag.data.clamp(side.min_width(), max).round() as u32;
                 set_saved_width(s, side, Some(start));
             }
             // Keep the divider mounted until pointer release so Rune can end its drag.
@@ -170,12 +183,12 @@ fn on_key(s: &mut State, side: Side, event: &KeyEvent, viewport: Option<f32>) ->
     let max = max_width(s, viewport, side);
     let current = saved_width(s, side)
         .map_or(metrics::SIDEBAR_WIDTH, |w| w as f32)
-        .clamp(MIN_WIDTH, max);
+        .clamp(side.min_width(), max);
     let step = if event.mods.shift { BIG_STEP } else { STEP };
     let next = match event.key {
         Key::Left => current - step * side.direction(),
         Key::Right => current + step * side.direction(),
-        Key::Home if event.mods == Mods::NONE => MIN_WIDTH,
+        Key::Home if event.mods == Mods::NONE => side.min_width(),
         Key::End if event.mods == Mods::NONE => max,
         Key::Enter if event.mods == Mods::NONE => {
             reset(s, side);

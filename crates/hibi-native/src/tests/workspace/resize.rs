@@ -82,6 +82,27 @@ fn dragging_the_resizer_changes_and_resets_both_sidebars() {
 }
 
 #[test]
+fn minimum_sidebar_width_keeps_the_title_bar_buttons_visible() {
+    let (_dir, mut rt) = open_with_prefs((1280.0, 800.0));
+    rt.set_chrome_insets(rune::ChromeInsets::new(72.0, 0.0, 36.0));
+    rt.state.ui.prefs.sidebar_width = Some(224);
+    settle(&mut rt);
+    assert_eq!(rect(&rt, "sidebar-slot")[2], resize::LEFT_MIN_WIDTH);
+
+    drag_handle(&mut rt, Side::Left, -32.0);
+    assert!(rt.state.sidebar);
+    assert_eq!(
+        rt.state.ui.prefs.sidebar_width,
+        Some(resize::LEFT_MIN_WIDTH as u32)
+    );
+
+    let [x, _, width, _] = rect(&rt, "files-toggle");
+    let [views_x, _, views_width, _] = rect(&rt, "sidebar-views");
+    assert!(x >= views_x + views_width);
+    assert!(x + width + metrics::SPACE_2 <= rect(&rt, "file-controls")[2]);
+}
+
+#[test]
 fn dragging_past_the_minimum_collapses_the_sidebar_and_keeps_its_width() {
     let (_dir, mut rt) = open_with_prefs((1280.0, 800.0));
     let (x, y) = handle_center(&rt, Side::Left);
@@ -136,7 +157,7 @@ fn keyboard_resizing_adjusts_and_resets_the_focused_splitter() {
     settle(&mut rt);
     assert_eq!(
         rt.state.ui.prefs.sidebar_width,
-        Some(resize::MIN_WIDTH as u32)
+        Some(resize::LEFT_MIN_WIDTH as u32)
     );
 
     rt.key(KeyEvent {
@@ -159,7 +180,7 @@ fn keyboard_resizing_adjusts_and_resets_the_focused_splitter() {
 
 #[test]
 fn narrow_windows_leave_room_for_the_editor() {
-    let (_dir, mut rt) = open_with_prefs((640.0, 600.0));
+    let (_dir, mut rt) = open_with_prefs((680.0, 600.0));
     rt.state.ui.prefs.sidebar_width = Some(480);
     rt.state.ui.prefs.right_sidebar_width = Some(480);
     settle(&mut rt);

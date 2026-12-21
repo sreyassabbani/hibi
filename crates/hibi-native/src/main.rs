@@ -227,7 +227,7 @@ fn app(state: State) -> App<State> {
     let menu = commands::menu(&state.ui.keymap, false, daily::enabled(&state));
     let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
-        min_size: Some((640.0, 420.0)),
+        min_size: Some((680.0, 420.0)),
         fonts: &[GEIST, GEIST_MONO],
         families: (type_scale::FONT_UI, type_scale::FONT_MONO),
         on_key: Some(commands::on_key),
@@ -261,6 +261,10 @@ fn app(state: State) -> App<State> {
         }),
         scenes: &[
             ("samples", State::samples),
+            ("sidebar-minimum", |s| {
+                s.samples();
+                s.ui.prefs.sidebar_width = Some(224);
+            }),
             ("recent", |s| {
                 s.recent = vec!["Garden".into(), "Writing".into()];
                 s.active = Some(session::Tab::Blank(0));
