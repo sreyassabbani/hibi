@@ -144,6 +144,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         frontmatter_panel::overlay(s, &kit, &mut overlays);
     } else if s.export.dialog.is_some() {
         export::overlay(s, &kit, &mut overlays);
+    } else if s.ui.word_count_open {
+        status::overlay(s, theme, &kit, &mut overlays);
     } else if s.modes.command_open() {
         modes::overlay(s, &kit, &mut overlays);
     } else {
@@ -261,6 +263,14 @@ fn app(state: State) -> App<State> {
         }),
         scenes: &[
             ("samples", State::samples),
+            ("zen-word-count", |s| {
+                s.samples();
+                s.zen = true;
+                let edit = &mut s.notes[0].edit;
+                let start = edit.text.find("A quieter desk").unwrap();
+                edit.set_selection(start, start + "A quieter desk".len());
+                s.ui.word_count_open = true;
+            }),
             ("sidebar-minimum", |s| {
                 s.samples();
                 s.ui.prefs.sidebar_width = Some(224);

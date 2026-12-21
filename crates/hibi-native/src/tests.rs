@@ -387,6 +387,78 @@ fn list_text_stays_put_when_the_caret_enters_its_line() {
 }
 
 #[test]
+fn word_count_shortcut_toggles_the_gutter_and_opens_a_zen_dialog() {
+    let mut rt = runtime(State::load(None).unwrap());
+    rt.state.ui.prefs = crate::prefs::Prefs::load(None);
+    command(&mut rt, 'n');
+    rt.ime(Ime::Commit("one two".into()));
+    settle(&mut rt);
+
+    let count = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .and_then(|element| element.text)
+    };
+    let shortcut = |rt: &mut Runtime<State>| {
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods::CMD | Mods::SHIFT,
+        });
+        settle(rt);
+    };
+    assert_eq!(
+        count(&rt, "word-count-label").as_deref(),
+        Some("2 words · 7 characters")
+    );
+    for _ in 0..3 {
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::SHIFT,
+        });
+        rt.frame(DT);
+    }
+    assert_eq!(
+        count(&rt, "word-count-label").as_deref(),
+        Some("1 word · 3 characters")
+    );
+    shortcut(&mut rt);
+    assert!(rt.find("word-count").is_none());
+    shortcut(&mut rt);
+    assert_eq!(
+        count(&rt, "word-count-label").as_deref(),
+        Some("1 word · 3 characters")
+    );
+
+    rt.update(State::toggle_zen);
+    settle(&mut rt);
+    shortcut(&mut rt);
+    assert_eq!(
+        count(&rt, "zen-word-count-label").as_deref(),
+        Some("1 word · 3 characters")
+    );
+    assert!(rt.find("word-count").is_none());
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::NONE,
+    });
+    settle(&mut rt);
+    assert!(rt.find("zen-word-count-label").is_none());
+    assert!(rt.state.ui.prefs.status_bar);
+
+    rt.key(KeyEvent {
+        key: Key::Right,
+        mods: Mods::NONE,
+    });
+    settle(&mut rt);
+    shortcut(&mut rt);
+    assert_eq!(
+        count(&rt, "zen-word-count-label").as_deref(),
+        Some("2 words · 7 characters")
+    );
+}
+
+#[test]
 fn zen_mode_leaves_only_the_note_and_comes_back() {
     let mut rt = samples();
     rt.update(State::toggle_zen);

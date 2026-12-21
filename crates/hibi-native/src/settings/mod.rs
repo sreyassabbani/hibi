@@ -171,6 +171,7 @@ pub struct Ui {
     /// The window appearance last handed to the platform, so it is only set when it changes.
     synced: Option<ColorScheme>,
     pub counter: RefCell<Counter>,
+    pub word_count_open: bool,
 }
 
 impl Ui {
@@ -210,6 +211,7 @@ impl Ui {
             menu_slot: Rc::default(),
             synced: None,
             counter: RefCell::new(Counter::default()),
+            word_count_open: false,
         }
     }
 
@@ -314,7 +316,7 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
 /// the page says why, so what Settings shows always matches the file.
 pub use recovery::confirm as confirm_recovery;
 
-fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
+pub(crate) fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
     let mut prefs = s.ui.prefs.clone();
     edit(&mut prefs);
     match prefs.save() {

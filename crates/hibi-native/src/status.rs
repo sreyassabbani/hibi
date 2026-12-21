@@ -1,6 +1,74 @@
 //! The status bar's word and character counts (the Electron word-count addon's status item).
 
 use hibi_semantics::{TextCount, count_text};
+use hibi_theme::{Colors, metrics};
+use rune::{El, Tx, col, text};
+use rune_kit::{Dialog, Kit};
+
+use crate::{State, UI, color};
+
+pub fn toggle(s: &mut State, _: &mut Tx) {
+    if s.zen && !s.ui.open {
+        s.ui.word_count_open = s.active_note().is_some();
+    } else if !crate::settings::change(s, |prefs| prefs.status_bar = !prefs.status_bar)
+        && !s.ui.open
+    {
+        s.error = s.ui.error.clone();
+    }
+}
+
+pub fn counts(s: &State, note: usize) -> TextCount {
+    let edit = &s.notes[note].edit;
+    if !edit.has_any_selection() {
+        return s.ui.counter.borrow_mut().count(note, &edit.text);
+    }
+    if !edit.has_extra_carets() {
+        return count_text(edit.selected());
+    }
+    edit.carets().into_iter().fold(
+        TextCount {
+            words: 0,
+            characters: 0,
+        },
+        |mut total, caret| {
+            let start = caret.anchor.min(caret.focus);
+            let end = caret.anchor.max(caret.focus);
+            let count = count_text(&edit.text[start..end]);
+            total.words += count.words;
+            total.characters += count.characters;
+            total
+        },
+    )
+}
+
+pub fn overlay(s: &State, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
+    let Some(note) = s.active_note() else {
+        return;
+    };
+    let title = if s.notes[note].edit.has_any_selection() {
+        "Selection word count"
+    } else {
+        "Word count"
+    };
+    Dialog::new("word-count-dialog", title)
+        .open(true)
+        .width(300.0)
+        .fit()
+        .click_outside(true)
+        .on_close_tx(|s: &mut State, tx: &mut Tx| {
+            s.ui.word_count_open = false;
+            tx.focus(s.editor(), false);
+        })
+        .child(
+            col().padding(metrics::SPACE_4).child(
+                text(label(counts(s, note)))
+                    .key("zen-word-count-label")
+                    .font(UI)
+                    .color(color(theme.ink)),
+            ),
+        )
+        .build(kit, overlays);
+}
 
 pub const TOOLTIP: &str = "The count includes formatting syntax. Spaces and line breaks count as characters, and each emoji counts as one.";
 

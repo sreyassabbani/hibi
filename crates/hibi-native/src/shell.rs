@@ -496,7 +496,7 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
     }
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(15.4);
     let count = counted.map(|i| {
-        let counts = s.ui.counter.borrow_mut().count(i, &s.notes[i].edit.text);
+        let counts = status::counts(s, i);
         row()
             .key("word-count")
             .role("status")

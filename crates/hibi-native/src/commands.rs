@@ -507,6 +507,15 @@ static COMMANDS: &[Command] = &{
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
         ),
         command(
+            "toggle-word-count",
+            "View",
+            "Word Count",
+            "view",
+            "Word count",
+            "mod+shift+c",
+            guarded!(crate::status::toggle),
+        ),
+        command(
             "toggle-zen",
             "View",
             "Toggle Zen Mode",

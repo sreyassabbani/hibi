@@ -338,10 +338,12 @@ impl State {
             || self.properties.is_some()
             || self.export.dialog.is_some()
             || self.modes.command_open()
+            || self.ui.word_count_open
     }
 
     pub fn toggle_zen(&mut self, tx: &mut Tx) {
         self.zen = !self.zen;
+        self.ui.word_count_open = false;
         self.focus_active(tx);
     }
 
