@@ -1,5 +1,6 @@
 mod block_drag;
 mod blocks;
+mod buffer;
 mod commands;
 #[cfg(target_os = "macos")]
 mod control_tab;
@@ -17,6 +18,7 @@ mod helix;
 mod history;
 mod history_points;
 mod icons;
+mod incremental;
 mod justfile;
 mod link_updates;
 mod links;
@@ -37,6 +39,7 @@ mod settings_tests;
 mod shell;
 mod sidebar;
 mod slash;
+mod snapshot;
 mod split_drag;
 mod status;
 mod suggest;
@@ -159,6 +162,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn main() -> ExitCode {
+    if std::env::var_os("HIBI_BENCH_BLANK").is_some() {
+        AppSpec::<()>::without_init("Rune baseline", (1050.0, 720.0), |_, _| {
+            col().w_full().h_full().fill(Color::BLACK).into()
+        })
+        .with_state(())
+        .run();
+        return ExitCode::SUCCESS;
+    }
     let path = std::env::var_os("HIBI_NOTE");
     let mut state = match State::load(path.as_deref().map(Path::new)) {
         Ok(state) => state,
@@ -206,6 +217,9 @@ fn main() -> ExitCode {
         } else {
             eprintln!("Hibi: Unknown theme {id:?}, using your saved colorscheme.");
         }
+    }
+    if std::env::var_os("HIBI_BENCH_ZEN").is_some() {
+        state.zen = true;
     }
     let app = app(state);
     #[cfg(target_os = "macos")]

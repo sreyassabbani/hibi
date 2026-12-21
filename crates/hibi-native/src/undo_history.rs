@@ -141,6 +141,9 @@ pub fn load(dir: &Path, edit: &mut TextEdit, tree: &mut Tree) {
         .and_then(|value| decode(&value, &edit.text));
     if let Some(mut kept) = kept {
         kept.revision = tree.revision + 1;
+        if *tree.text == edit.text {
+            kept.text = tree.text.clone();
+        }
         *tree = kept;
         tree.project(edit);
         return;

@@ -380,7 +380,7 @@ impl State {
         let result = write_atomic_if_unchanged(path, &text, expected);
         match result {
             Ok(true) => {
-                note.original = text;
+                note.original = note.tree.snapshot(text);
                 note.conflict = None;
                 note.edited_at = None;
                 note.save_failed = false;
@@ -492,7 +492,7 @@ impl State {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         note.sync_title_edit();
         note.origin = Origin::File(path);
-        note.original = text;
+        note.original = note.tree.snapshot(text);
         note.conflict = None;
         note.edited_at = None;
         self.error = history.err().map(|err| {
@@ -520,8 +520,10 @@ impl State {
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
         let now = self.history.now();
         let note = &mut self.notes[i];
-        note.tree.observe(&note.edit, now);
-        note.reparse(&self.parser);
+        let insertion = note.tree.observe(&note.edit, now);
+        if !insertion.is_some_and(|range| note.extend_paragraph(range, &self.parser)) {
+            note.reparse(&self.parser);
+        }
         crate::suggest::changed(self);
         crate::daily::edited(self, i, tx.clock());
         self.text_changed(i, tx.clock());
@@ -628,7 +630,7 @@ impl State {
         };
         let parser = &self.parser;
         let note = &mut self.notes[i];
-        if disk == note.original {
+        if disk == *note.original {
             // A file that came back is no longer missing. An outside edit stays flagged until
             // Save or Reload answers it, or autosave would replace it after the next event.
             return note
@@ -637,7 +639,7 @@ impl State {
                 .is_some();
         }
         if note.changed() {
-            note.original = disk;
+            note.original = disk.into();
             return note.conflict.replace(Conflict::Changed) != Some(Conflict::Changed);
         }
         note.load(disk, parser);
@@ -653,7 +655,7 @@ impl State {
     /// Discards the buffer in favor of the file's text, from the notice's Reload button.
     pub fn reload_note(&mut self, i: usize) {
         let note = &mut self.notes[i];
-        let disk = note.original.clone();
+        let disk = note.original.to_string();
         note.load(disk, &self.parser);
         self.text_changed(i, 0.0);
     }
@@ -663,7 +665,6 @@ impl Note {
     /// Replaces the buffer and its history with `text` read from the file, keeping the caret.
     fn load(&mut self, text: String, parser: &hibi_lezer_md::Parser) {
         let caret = self.edit.focus.min(text.len());
-        self.original = text.clone();
         self.edit.replace_text(text);
         self.edit.set_caret(caret);
         // Another app's text ends the history, as its steps no longer fit.
@@ -671,6 +672,7 @@ impl Note {
         let revision = self.tree.revision + 1;
         self.tree = crate::undo_tree::Tree::new(&self.edit.text);
         self.tree.revision = revision;
+        self.original = self.tree.text.clone();
         self.conflict = None;
         self.edited_at = None;
         self.reparse(parser);
@@ -820,7 +822,7 @@ impl State {
         if conflict && let Some(i) = self.active_note() {
             let note = &mut self.notes[i];
             note.edit.replace_text("# Roadmap\n\nMy edit.\n");
-            note.original = "# Roadmap\n\nEdited elsewhere.\n".into();
+            note.original = String::from("# Roadmap\n\nEdited elsewhere.\n").into();
             note.conflict = Some(Conflict::Changed);
             note.reparse(&self.parser);
         }

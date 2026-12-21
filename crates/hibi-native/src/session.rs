@@ -37,18 +37,17 @@ pub struct Note {
     pub title: String,
     pub origin: Origin,
     /// The text last read from or written to the file (or the initial text of a draft).
-    pub original: String,
-    pub edit: TextEdit,
+    pub original: crate::snapshot::Snapshot,
+    pub edit: crate::buffer::Buffer,
     /// Separate single-line buffer for the editable page title above the note.
     pub title_edit: TextEdit,
     /// Every undo step of `edit`, with the branches its own history drops.
     pub tree: crate::undo_tree::Tree,
     pub vim: crate::vim::Buffer,
     pub helix: crate::helix::Buffer,
-    pub nodes: Vec<Node>,
-    block_tree: OnceCell<crate::blocks::BlockTree>,
-    /// The parents and children of `nodes`, and what clicking them does.
-    pub syntax_tree: OnceCell<crate::preview::Tree>,
+    pub nodes: OnceCell<Vec<Node>>,
+    pub(crate) block_tree: OnceCell<crate::blocks::BlockTree>,
+    /// What clicking a node does.
     pub hits: OnceCell<Vec<crate::preview::Hit>>,
     /// Read from `nodes` when the outline first needs them.
     pub headings: OnceCell<Vec<crate::note_index::Heading>>,
@@ -63,30 +62,31 @@ pub struct Note {
 }
 
 impl Note {
-    fn new(title: String, origin: Origin, source: String, parser: &Parser) -> Self {
+    fn new(title: String, origin: Origin, source: String) -> Self {
         let edit = TextEdit::new(&source);
+        let original: crate::snapshot::Snapshot = source.into();
+        let mut tree = crate::undo_tree::Tree::default();
+        tree.text = original.clone();
+        tree.seen(&edit);
         let title_edit = TextEdit::new(crate::ui::display_name(&title, true));
-        let mut note = Self {
+        Self {
             title,
             origin,
-            tree: crate::undo_tree::Tree::new(&source),
-            original: source,
-            edit,
+            tree,
+            original,
+            edit: edit.into(),
             title_edit,
             vim: Default::default(),
             helix: Default::default(),
-            nodes: Vec::new(),
+            nodes: OnceCell::new(),
             block_tree: OnceCell::new(),
-            syntax_tree: OnceCell::new(),
             hits: OnceCell::new(),
             headings: OnceCell::new(),
             frozen_reveal: None,
             conflict: None,
             edited_at: None,
             save_failed: false,
-        };
-        note.reparse(parser);
-        note
+        }
     }
 
     /// Resets the inline title buffer to match the current filename stem.
@@ -98,26 +98,65 @@ impl Note {
         }
     }
 
-    pub fn reparse(&mut self, parser: &Parser) {
-        self.headings.take();
-        self.block_tree.take();
-        self.syntax_tree.take();
-        self.hits.take();
-        self.frozen_reveal = None;
-        if !self.is_formatted() {
-            self.nodes.clear();
+    /// Background tabs pay for Markdown only when a reader needs it.
+    pub fn nodes(&self) -> &[Node] {
+        self.nodes.get_or_init(|| self.parse(&Parser::default()))
+    }
+
+    #[cfg(test)]
+    pub fn clear_preview(&mut self) {
+        self.discard_layout();
+        self.nodes = OnceCell::from(Vec::new());
+    }
+
+    pub fn park(&mut self, remaining: &mut usize) {
+        self.discard_layout();
+        if !matches!(self.origin, Origin::File(_)) || self.conflict.is_some() || self.changed() {
             return;
         }
-        self.nodes = parser.parse(&self.edit.text).unwrap_or_else(|err| {
+        // Undo can return to the saved bytes in a different allocation.
+        if self.original.shared(&self.tree.text) || *self.original == *self.tree.text {
+            self.original.page_out(remaining);
+            if !self.original.shared(&self.tree.text) {
+                self.tree.text = self.original.clone();
+            }
+        }
+        self.edit.park(&self.original);
+    }
+
+    fn discard_layout(&mut self) {
+        self.nodes.take();
+        self.headings.take();
+        self.block_tree.take();
+        self.hits.take();
+    }
+
+    pub fn reparse(&mut self, parser: &Parser) {
+        let was_visible = self.nodes.get().is_some();
+        self.discard_layout();
+        self.frozen_reveal = None;
+        if was_visible {
+            self.nodes = OnceCell::from(self.parse(parser));
+        }
+    }
+
+    fn parse(&self, parser: &Parser) -> Vec<Node> {
+        if !self.is_formatted() {
+            return Vec::new();
+        }
+        parser.parse(&self.edit.text).unwrap_or_else(|err| {
             eprintln!("Hibi preview: {err}");
             Vec::new()
-        });
+        })
+    }
+
+    pub fn tree_index(&self) -> &crate::blocks::BlockTree {
+        self.block_tree
+            .get_or_init(|| crate::blocks::BlockTree::new(self.nodes()))
     }
 
     pub fn blocks(&self) -> crate::blocks::Blocks<'_> {
-        self.block_tree
-            .get_or_init(|| crate::blocks::BlockTree::new(&self.nodes))
-            .blocks(&self.edit.text, &self.nodes)
+        self.tree_index().blocks(&self.edit.text, self.nodes())
     }
 
     /// The compiler for a document that is typeset as pages.
@@ -136,7 +175,7 @@ impl Note {
     }
 
     pub fn changed(&self) -> bool {
-        self.edit.text != self.original
+        self.edit.changed(&self.original)
     }
 
     pub fn active_lines(&self) -> std::ops::Range<usize> {
@@ -388,8 +427,7 @@ impl State {
 
     pub fn add(&mut self, title: String, origin: Origin, source: String) {
         let id = self.notes.len();
-        self.notes
-            .push(Note::new(title, origin, source, &self.parser));
+        self.notes.push(Note::new(title, origin, source));
         self.open_note(id);
     }
 
@@ -552,6 +590,18 @@ impl State {
 
     pub fn focus_active(&mut self, tx: &mut Tx) {
         self.settle_split();
+        let mut remaining = crate::snapshot::BUDGET;
+        for (i, note) in self.notes.iter_mut().enumerate() {
+            let tab = Tab::Note(i);
+            if self.active != Some(tab)
+                && !self
+                    .panes
+                    .split
+                    .is_some_and(|pair| pair.tabs.contains(&tab))
+            {
+                note.park(&mut remaining);
+            }
+        }
         if !std::mem::take(&mut self.keep_error) {
             self.error = None;
         }

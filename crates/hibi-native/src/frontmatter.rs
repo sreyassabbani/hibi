@@ -49,8 +49,9 @@ pub fn insert(s: &mut State, command: Option<Range<usize>>, tx: &mut Tx) {
     if !note.is_formatted() || note.edit.is_composing() {
         return;
     }
-    if end(&note.nodes) > 0 {
-        note.edit.set_caret(yaml_start(&note.edit.text));
+    if end(note.nodes()) > 0 {
+        let at = yaml_start(&note.edit.text);
+        note.edit.set_caret(at);
         tx.focus(s.editor(), false);
         return;
     }

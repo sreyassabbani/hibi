@@ -3,6 +3,7 @@
 //! branches, times every step, and can hand Rune the line through any state again.
 //! As `DocumentSession` in Electron.
 
+use crate::snapshot::Snapshot;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
@@ -29,13 +30,31 @@ pub struct Change {
 }
 
 impl Change {
+    /// Only trust a single splice from this exact editor revision. Grouped edits,
+    /// replacement buffers and history jumps can skip revisions.
+    fn splice(before: &str, version: Option<(u64, u64)>, edit: &TextEdit) -> Option<Self> {
+        let delta = edit.last_edit()?;
+        if version != Some((edit.model_id(), delta.prev_rev))
+            || delta.new_rev != edit.content_revision()
+            || before.len() + delta.inserted as usize != edit.text.len() + delta.removed as usize
+        {
+            return None;
+        }
+        let at = delta.at as usize;
+        Some(Self {
+            at,
+            removed: before.get(at..at + delta.removed as usize)?.to_owned(),
+            inserted: edit.text.get(at..at + delta.inserted as usize)?.to_owned(),
+        })
+    }
+
     /// The one replacement that takes `from` to `to`, or `None` when they're the same.
     pub fn between(from: &str, to: &str) -> Option<Self> {
         if from == to {
             return None;
         }
         let (a, b) = (from.as_bytes(), to.as_bytes());
-        // Whole chunks first: this runs on each keystroke, over the whole note.
+        // Compare whole chunks first when Rune has no usable splice.
         const CHUNK: usize = 4096;
         let same = a
             .as_chunks::<CHUNK>()
@@ -182,11 +201,12 @@ pub struct Tree {
     pub root_next: Option<usize>,
     pub root_saved: Option<u64>,
     /// The note's text, the state at `current`.
-    pub text: String,
+    pub text: Snapshot,
     /// Changes whenever the steps or the current one do.
     pub revision: u64,
     /// Rune's undo and redo counts when last seen.
     depth: (usize, usize),
+    version: Option<(u64, u64)>,
     /// Whether the current step may still take more typing.
     open: bool,
     /// The last edit took its whole step back; this says whether that step was joined.
@@ -196,8 +216,17 @@ pub struct Tree {
 impl Tree {
     pub fn new(text: &str) -> Self {
         Self {
-            text: text.to_owned(),
+            text: text.to_owned().into(),
             ..Default::default()
+        }
+    }
+
+    /// Share the saved file with the undo cursor until the next modification.
+    pub fn snapshot(&self, text: String) -> Snapshot {
+        if *self.text == text {
+            self.text.clone()
+        } else {
+            text.into()
         }
     }
 
@@ -247,34 +276,41 @@ impl Tree {
     /// The text of state `at`; `None` if the stored steps don't fit each other.
     pub fn text_of(&self, at: Option<usize>) -> Option<String> {
         let (undo, redo) = self.route(self.current, at);
-        let mut text = self.text.clone();
+        let mut text = self.text.to_string();
         let fits = undo.iter().all(|&i| self.steps[i].change.revert(&mut text))
             && redo.iter().all(|&i| self.steps[i].change.apply(&mut text));
         fits.then_some(text)
     }
 
-    /// Follows the note's buffer after an edit, an undo or a redo.
-    pub fn observe(&mut self, edit: &TextEdit, now: u64) {
+    /// Follow Rune and return the inserted byte range for a pure insertion.
+    /// Undo, redo and replacements leave the caller to invalidate the full parse.
+    pub fn observe(&mut self, edit: &TextEdit, now: u64) -> Option<std::ops::Range<usize>> {
         let (undo, redo) = edit.history_len();
+        let previous = self
+            .version
+            .replace((edit.model_id(), edit.content_revision()));
         let (undid, redid) = std::mem::replace(&mut self.depth, (undo, redo));
         let text = edit.text.as_str();
         if redo > redid {
             self.open = false;
-            if self.text != text && !self.travel(true, redo - redid, text) {
+            if &*self.text != text && !self.travel(true, redo - redid, text) {
                 self.record(text, true, now);
             }
         } else if redo < redid && (redo > 0 || self.reaches(false, redid, text).is_some()) {
             self.open = false;
-            if self.text != text && !self.travel(false, redid - redo, text) {
+            if &*self.text != text && !self.travel(false, redid - redo, text) {
                 self.record(text, true, now);
             }
-        } else if self.text != text {
+        } else if &*self.text != text {
             let new_step = redid > 0
                 || undo > undid
                 || self.emptied == Some(false)
                 || self.left_a_step_behind(edit, undid);
-            self.record(text, new_step, now);
+            let change = Change::splice(&self.text, previous, edit)
+                .or_else(|| Change::between(&self.text, text))?;
+            return self.record_change(text, change, new_step, now);
         }
+        None
     }
 
     /// Whether Rune started a step for the edit just made, though its count didn't grow.
@@ -284,7 +320,7 @@ impl Tree {
         }
         let mut probe = edit.clone();
         probe.undo();
-        probe.text == self.text
+        probe.text == *self.text
     }
 
     /// The state `groups` Rune steps back or ahead, if its text is `expect`.
@@ -333,7 +369,7 @@ impl Tree {
         };
         self.point(to);
         self.current = to;
-        self.text = expect.to_owned();
+        self.text = expect.to_owned().into();
         self.revision += 1;
         true
     }
@@ -341,7 +377,7 @@ impl Tree {
     /// Puts a state reading `text` between the current step and its parent, and goes there.
     fn split(&mut self, text: &str) -> bool {
         let Some(i) = self.current else { return false };
-        let mut parent = self.text.clone();
+        let mut parent = self.text.to_string();
         if !self.steps[i].change.revert(&mut parent) {
             return false;
         }
@@ -372,7 +408,7 @@ impl Tree {
         self.steps[i].change = second;
         self.steps.insert(i, between);
         self.current = Some(i);
-        self.text = text.to_owned();
+        self.text = text.to_owned().into();
         self.revision += 1;
         true
     }
@@ -414,17 +450,40 @@ impl Tree {
         }
     }
 
-    fn record(&mut self, text: &str, new_step: bool, now: u64) {
-        let Some(change) = Change::between(&self.text, text) else {
-            return;
-        };
+    fn record(&mut self, text: &str, new_step: bool, now: u64) -> Option<std::ops::Range<usize>> {
+        let change = Change::between(&self.text, text)?;
+        self.record_change(text, change, new_step, now)
+    }
+
+    fn record_change(
+        &mut self,
+        text: &str,
+        change: Change,
+        new_step: bool,
+        now: u64,
+    ) -> Option<std::ops::Range<usize>> {
+        let insertion = change
+            .removed
+            .is_empty()
+            .then_some(change.at..change.at + change.inserted.len());
         let large = change.units() >= LARGE;
         let join = self
             .current
             .filter(|&i| !new_step && !large && self.open && self.takes_more(i, now));
         self.emptied = None;
-        if let Some(i) = join {
-            let mut parent = self.text.clone();
+        // Apply only the splice. The saved snapshot detaches once on the first edit.
+        if let Some(i) = join
+            && change.removed.is_empty()
+            && self.steps[i].change.removed.is_empty()
+            && change.at == self.steps[i].change.at + self.steps[i].change.inserted.len()
+        {
+            let step = &mut self.steps[i];
+            step.change.inserted.push_str(&change.inserted);
+            step.operations += 1;
+            step.time = now;
+            change.apply(self.text.make_mut());
+        } else if let Some(i) = join {
+            let mut parent = self.text.to_string();
             if self.steps[i].change.revert(&mut parent) {
                 match Change::between(&parent, text) {
                     Some(change) => {
@@ -444,7 +503,9 @@ impl Tree {
                     }
                 }
             }
+            change.apply(self.text.make_mut());
         } else {
+            change.apply(self.text.make_mut());
             let at = self.steps.len();
             self.steps.push(Step {
                 parent: self.current,
@@ -460,9 +521,10 @@ impl Tree {
             self.current = Some(at);
             self.open = true;
         }
-        self.text = text.to_owned();
+        debug_assert_eq!(&*self.text, text);
         self.revision += 1;
         self.trim();
+        insertion
     }
 
     /// Whether step `i`, the current one, can take another edit into it.
@@ -504,7 +566,7 @@ impl Tree {
         let caret = Change::between(&self.text, &text).map(|c| c.at + c.inserted.len());
         self.point(to);
         self.current = to;
-        self.text = text.clone();
+        self.text = text.clone().into();
         self.open = false;
         self.emptied = None;
         self.revision += 1;
@@ -522,7 +584,7 @@ impl Tree {
     pub fn project(&mut self, edit: &mut TextEdit) {
         edit.clear_history();
         if let Some(history) = self.rune_history()
-            && edit.text == self.text
+            && edit.text == *self.text
         {
             edit.restore_history_json_str(&history.to_string());
         }
@@ -553,17 +615,18 @@ impl Tree {
     fn go_back_to(&mut self, text: &str, redo: usize) -> bool {
         for _ in 0..redo {
             let Some(i) = self.current else { return false };
-            if !self.steps[i].change.revert(&mut self.text) {
+            if !self.steps[i].change.revert(self.text.make_mut()) {
                 return false;
             }
             self.current = self.steps[i].parent;
         }
-        self.text == text
+        &*self.text == text
     }
 
     /// Takes Rune's counts as they are, after its history was set from outside.
     pub fn seen(&mut self, edit: &TextEdit) {
         self.depth = edit.history_len();
+        self.version = Some((edit.model_id(), edit.content_revision()));
         self.open = false;
     }
 
@@ -590,7 +653,7 @@ impl Tree {
             hunks
         };
         let mut undo = Vec::new();
-        let mut text = self.text.clone();
+        let mut text = self.text.to_string();
         for group in groups(&self.path(self.current)).iter().rev().take(STEPS) {
             let after = text.len();
             for &i in group.iter().rev() {
@@ -604,7 +667,7 @@ impl Tree {
         let line: Vec<usize> =
             std::iter::successors(self.next_of(self.current), |&i| self.steps[i].next).collect();
         let mut redo = Vec::new();
-        let mut text = self.text.clone();
+        let mut text = self.text.to_string();
         for group in groups(&line).iter().take(STEPS) {
             let before = text.clone();
             for &i in group {
@@ -617,7 +680,7 @@ impl Tree {
         // Rune takes the next step to redo from the end.
         redo.reverse();
         (!undo.is_empty() || !redo.is_empty())
-            .then(|| json!({ "v": 2, "d": self.text, "undo": undo, "redo": redo }))
+            .then(|| json!({ "v": 2, "d": &*self.text, "undo": undo, "redo": redo }))
     }
 
     fn bytes(&self) -> usize {

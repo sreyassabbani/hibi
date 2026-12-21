@@ -85,7 +85,7 @@ fn matches(s: &State, i: usize) -> std::cell::Ref<'_, Vec<Match>> {
             // changes which Markdown syntax participates in search.
             let preview = Preview::new(
                 source,
-                &note.nodes,
+                note.nodes(),
                 usize::MAX..usize::MAX,
                 &s.ui.scheme(true).colors,
             );

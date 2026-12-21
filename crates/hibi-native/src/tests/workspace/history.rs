@@ -360,7 +360,7 @@ fn both_panes_of_a_split_share_one_history() {
     click(&mut rt, "history-steps");
     assert_eq!(entries(&rt).len(), 4);
     click(&mut rt, "history-cancel");
-    assert_eq!(rt.state.notes[0].tree.text, current);
+    assert_eq!(*rt.state.notes[0].tree.text, current);
     assert!(rt.state.notes[0].tree.text_of(Some(1)).as_deref() == Some(abandoned.as_str()));
 }
 

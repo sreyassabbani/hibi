@@ -251,7 +251,7 @@ fn edits_follow_the_selected_note_across_source_and_preview() {
     assert!(edited.contains("é 🌿"));
     assert_eq!(rt.state.notes[0].edit.text, DEMO);
     assert_eq!(
-        rt.state.notes[1].nodes,
+        rt.state.notes[1].nodes(),
         rt.state.parser.parse(&edited).unwrap()
     );
 
@@ -271,7 +271,7 @@ fn edits_follow_the_selected_note_across_source_and_preview() {
     rt.frame(1.0 / 120.0);
     assert_eq!(rt.state.notes[1].edit.text, READING);
     assert_eq!(
-        rt.state.notes[1].nodes,
+        rt.state.notes[1].nodes(),
         rt.state.parser.parse(READING).unwrap()
     );
 
@@ -354,7 +354,7 @@ fn list_text_stays_put_when_the_caret_enters_its_line() {
     let mut rt = samples();
     let source = "- one\n  - nested item\n\n1. first\n1. second\n\nEnd\n";
     rt.update(move |s: &mut State, tx| {
-        s.notes[0].edit = rune::TextEdit::new(source);
+        s.notes[0].edit = rune::TextEdit::new(source).into();
         let State { notes, parser, .. } = s;
         notes[0].reparse(parser);
         notes[0].edit.set_caret(source.len());
@@ -479,7 +479,7 @@ fn typing_cpu_sample() {
     let mut state = State::load(path.as_deref().map(Path::new)).unwrap();
     state.samples();
     let note = &mut state.notes[0];
-    let source = note.original.clone();
+    let source = note.original.to_string();
     let middle = source
         .char_indices()
         .take_while(|(i, _)| *i <= source.len() / 2)
@@ -587,7 +587,7 @@ fn editing_cost_breakdown() {
         s.ui.prefs.editor.spell_check = false;
     });
     variant("  plain text", |s| {
-        s.notes[0].nodes.clear();
+        s.notes[0].clear_preview();
     });
 }
 
@@ -907,4 +907,174 @@ fn tab_titles_start_at_the_left() {
         .rect;
     let gap = title[0] - tab[0];
     assert!((8.0..16.0).contains(&gap), "{gap}");
+}
+
+#[test]
+#[ignore = "release memory and latency probe"]
+fn document_benchmark() {
+    let dir = tempfile::tempdir().unwrap();
+    let count: usize = std::env::var("HIBI_COUNT")
+        .unwrap_or("100".into())
+        .parse()
+        .unwrap();
+    let kb: usize = std::env::var("HIBI_KB")
+        .unwrap_or("64".into())
+        .parse()
+        .unwrap();
+    assert!(count > 0 && (1..=8192).contains(&kb));
+    let paths: Vec<_> = (0..count)
+        .map(|i| {
+            let path = dir.path().join(format!("note-{i}.md"));
+            std::fs::write(
+                &path,
+                format!(
+                    "{:62}\n\n",
+                    "A paragraph of **Markdown** with a [link](local.md)."
+                )
+                .repeat(kb * 16),
+            )
+            .unwrap();
+            path
+        })
+        .collect();
+    let mut rt = runtime(State::load(None).unwrap());
+    let report = |phase: &str, rt: &Runtime<State>| {
+        let bytes: usize = rt
+            .state
+            .notes
+            .iter()
+            .map(|n| {
+                n.edit.resident().map_or(0, |e| e.text.capacity())
+                    + n.tree.text.capacity()
+                    + if n.original.shared(&n.tree.text) {
+                        0
+                    } else {
+                        n.original.capacity()
+                    }
+            })
+            .sum();
+        let nodes: usize = rt
+            .state
+            .notes
+            .iter()
+            .filter_map(|n| n.nodes.get())
+            .map(|nodes| nodes.capacity() * std::mem::size_of::<hibi_lezer_md::Span>())
+            .sum();
+        let mapped: usize = rt
+            .state
+            .notes
+            .iter()
+            .filter(|n| n.original.capacity() == 0)
+            .map(|n| n.original.len())
+            .sum();
+        let rss = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .unwrap();
+        println!(
+            "bench {count}x{kb}KiB {phase} text={bytes} nodes={nodes} mapped={mapped} rss_KiB={}",
+            String::from_utf8_lossy(&rss.stdout).trim()
+        );
+    };
+    report("empty", &rt);
+    let start = Instant::now();
+    command(&mut rt, 'o');
+    rt.resolve_file_dialog_files(Some(paths)).unwrap();
+    rt.frame(DT);
+    assert_eq!(rt.state.tabs.len(), count);
+    println!("open {:?}", start.elapsed());
+    report("open", &rt);
+    let mut times = Vec::new();
+    for _ in 0..10 {
+        let start = Instant::now();
+        rt.ime(Ime::Commit("a".into()));
+        rt.frame(DT);
+        times.push(start.elapsed());
+    }
+    assert_eq!(rt.state.notes[count - 1].edit.text.len(), kb * 1024 + 10);
+    times.sort();
+    println!("edit median {:?}", times[5]);
+    command(&mut rt, 'z');
+    assert!(!rt.state.notes[count - 1].changed());
+    for _ in 0..count {
+        command(&mut rt, 'w');
+    }
+    settle(&mut rt);
+    assert!(rt.state.tabs.is_empty());
+    report("closed", &rt);
+}
+
+#[test]
+fn clean_files_release_layout_and_reopen_with_selection_and_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cold.md");
+    let original = "One **bold** word.\n\nTwo 🌱\n";
+    std::fs::write(&path, original).unwrap();
+    let mut rt = runtime(State::load(Some(&path)).unwrap());
+    settle(&mut rt);
+    rt.update(|s: &mut State, tx| {
+        s.notes[0].edit.set_caret(2);
+        tx.focus(s.editor(), false);
+    });
+    rt.ime(Ime::Commit("hello".into()));
+    rt.frame(DT);
+    let edited = rt.state.notes[0].edit.text.clone();
+    assert_eq!(edited, "Onhelloe **bold** word.\n\nTwo 🌱\n");
+    assert_eq!(
+        rt.state.notes[0].nodes(),
+        rt.state.parser.parse(&edited).unwrap()
+    );
+    command(&mut rt, 's');
+    settle(&mut rt);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+    command(&mut rt, 'w');
+    settle(&mut rt);
+    assert!(rt.find("welcome").is_some());
+    let note = &rt.state.notes[0];
+    assert!(!note.changed());
+    assert!(note.nodes.get().is_none() && note.block_tree.get().is_none());
+    assert!(note.edit.resident().is_none());
+    assert!(note.original.shared(&note.tree.text));
+    rt.click("file-0");
+    settle(&mut rt);
+    assert!(rt.find(EDITOR).is_some());
+    assert_eq!(rt.state.notes[0].edit.focus, 7);
+    assert_eq!(rt.state.notes[0].edit.text, edited);
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[0].edit.text, original);
+    command(&mut rt, 'w');
+    assert!(rt.state.notes[0].changed());
+    assert!(rt.state.notes[0].edit.resident().is_some());
+}
+
+#[test]
+fn paged_note_survives_removal_and_detaches_on_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = ["first.txt", "second.md", "last.md"]
+        .map(|name| dir.path().join(name))
+        .into();
+    let text = "A **garden** 🌱\n\n".repeat(1024);
+    std::fs::write(&paths[0], "x".repeat(crate::snapshot::BUDGET)).unwrap();
+    std::fs::write(&paths[1], &text).unwrap();
+    std::fs::write(&paths[2], "Last").unwrap();
+    let mut rt = runtime(State::load(None).unwrap());
+    command(&mut rt, 'o');
+    rt.resolve_file_dialog_files(Some(paths.clone())).unwrap();
+    settle(&mut rt);
+    let note = &rt.state.notes[1];
+    assert_eq!(note.original.capacity(), 0);
+    assert!(note.edit.resident().is_none());
+    std::fs::remove_file(&paths[1]).unwrap();
+    rt.click("file-1");
+    settle(&mut rt);
+    assert!(rt.find(EDITOR).is_some());
+    assert_eq!(rt.state.notes[1].edit.text, text);
+    rt.ime(Ime::Commit("x".into()));
+    rt.frame(DT);
+    let note = &rt.state.notes[1];
+    assert!(note.changed());
+    assert_eq!(*note.original, text);
+    assert_eq!(*note.tree.text, note.edit.text);
+    command(&mut rt, 'z');
+    assert_eq!(rt.state.notes[1].edit.text, text);
 }

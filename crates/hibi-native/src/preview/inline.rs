@@ -59,12 +59,12 @@ impl Ctx<'_> {
             "Highlight" => "HighlightMark",
             _ => "EmphasisMark",
         };
-        let marks: Vec<_> = self.kids[i]
+        let nodes = self.nodes;
+        let marks = self.kids[i]
             .iter()
             .copied()
-            .filter(|&k| self.kind(k) == mark_kind)
-            .collect();
-        let (Some(&open), Some(&close)) = (marks.first(), marks.last()) else {
+            .filter(|&k| nodes[k].kind == mark_kind);
+        let (Some(open), Some(close)) = (marks.clone().next(), marks.clone().next_back()) else {
             return;
         };
         let inner = self.nodes[open].to..self.nodes[close].from;
@@ -90,12 +90,12 @@ impl Ctx<'_> {
 
     /// `.hibi-lp-code`: 0.85em mono on the code background in the code ink.
     pub fn inline_code(&mut self, i: usize) {
-        let marks: Vec<_> = self.kids[i]
+        let nodes = self.nodes;
+        let marks = self.kids[i]
             .iter()
             .copied()
-            .filter(|&k| self.kind(k) == "CodeMark")
-            .collect();
-        let (Some(&open), Some(&close)) = (marks.first(), marks.last()) else {
+            .filter(|&k| nodes[k].kind == "CodeMark");
+        let (Some(open), Some(close)) = (marks.clone().next(), marks.clone().next_back()) else {
             return;
         };
         if open == close {
@@ -121,7 +121,7 @@ impl Ctx<'_> {
     /// `.hibi-lp-link`: the link color with a 1px underline.
     pub fn link_text(&mut self, range: std::ops::Range<usize>) {
         let link = color(self.theme.syntax_link);
-        if range.start < range.end {
+        if range.start < range.end && self.out.window.touches(range.clone()) {
             let mut span = Span::new(range.start, range.end).color(link);
             span.underline = Some(link);
             self.style(span);
@@ -140,14 +140,14 @@ impl Ctx<'_> {
 
     pub fn link(&mut self, i: usize) {
         let range = self.range(i);
-        let marks: Vec<_> = self.kids[i]
+        let nodes = self.nodes;
+        let marks = self.kids[i]
             .iter()
             .copied()
-            .filter(|&k| self.kind(k) == "LinkMark")
-            .collect();
+            .filter(|&k| nodes[k].kind == "LinkMark");
         let size = self.size(i);
-        let open = marks.first().copied();
-        let close = marks.iter().copied().find(|&m| self.text(m) == "]");
+        let open = marks.clone().next();
+        let close = marks.into_iter().find(|&m| self.text(m) == "]");
         let (Some(open), Some(close)) = (open, close) else {
             return;
         };

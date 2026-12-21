@@ -383,6 +383,13 @@ impl Ctx<'_> {
     }
 
     fn top_blocks(&self) -> Vec<usize> {
+        if self
+            .nodes
+            .first()
+            .is_some_and(|root| root.kind == "Document" && root.to == self.src.len())
+        {
+            return self.blocks_of(0);
+        }
         let roots: Vec<_> = (0..self.nodes.len())
             .filter(|&i| self.parent[i].is_none())
             .collect();
@@ -398,10 +405,6 @@ impl Ctx<'_> {
     pub fn gaps(&mut self) {
         let top = self.top_blocks();
         self.sequence(&top);
-    }
-
-    pub fn count_blocks(&mut self) {
-        let top = self.top_blocks();
         let full = top
             .iter()
             .filter(|&&i| self.out.window.touches(self.range(i)))

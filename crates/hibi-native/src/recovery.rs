@@ -422,10 +422,10 @@ fn write_due(s: &mut State) {
     let now = s.history.now();
     let mut total = 0;
     for (i, note) in s.notes.iter().enumerate() {
-        let text = &note.edit.text;
-        if !note.changed() || (text.is_empty() && note.original.is_empty()) {
+        if !note.changed() {
             continue;
         }
+        let text = &note.edit.text;
         let named = matches!(note.origin, Origin::File(_));
         let path = match &note.origin {
             Origin::File(path) => Some(path.clone()),
@@ -435,7 +435,7 @@ fn write_due(s: &mut State) {
             use std::hash::{DefaultHasher, Hash, Hasher};
             let mut key = DefaultHasher::new();
             let conflict = note.conflict.is_some();
-            (text, &note.original, &path, &note.title, conflict).hash(&mut key);
+            (text, &*note.original, &path, &note.title, conflict).hash(&mut key);
             key.finish()
         };
         if s.recovery.written.get(&i).is_some_and(|w| w.key == key) {
@@ -473,7 +473,7 @@ fn write_due(s: &mut State) {
         let (title, text) = (note.title.clone(), text.clone());
         // Edits to a note whose file changed or went away began from another text than the
         // file holds. No saved hash says so, so they come back as a separate note.
-        let original = note.conflict.is_none().then(|| note.original.clone());
+        let original = note.conflict.is_none().then(|| note.original.to_string());
         let target = file.clone();
         total += bytes;
         s.recovery.written.insert(i, Written { key, file, bytes });

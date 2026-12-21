@@ -65,7 +65,7 @@ fn current(s: &State) -> Option<Current> {
     let spot = (edit.model_id(), edit.content_revision());
     if s.suggest.typed != Some((spot.0, spot.1, end))
         || s.suggest.dismissed == Some((spot.0, spot.1, start))
-        || super::protected(&note.nodes, start)
+        || super::protected(note.nodes(), start)
     {
         return None;
     }

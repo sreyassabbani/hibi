@@ -49,7 +49,7 @@ pub fn yaml_range(source: &str, end: usize) -> Option<Range<usize>> {
 
 pub fn open(s: &mut State, note: usize, tx: &mut Tx) {
     let n = &s.notes[note];
-    let Some(range) = yaml_range(&n.edit.text, frontmatter::end(&n.nodes)) else {
+    let Some(range) = yaml_range(&n.edit.text, frontmatter::end(n.nodes())) else {
         return;
     };
     let yaml = n.edit.text[range].to_owned();
@@ -89,7 +89,7 @@ fn yaml_mode(s: &mut State, tx: &mut Tx) {
 
 fn source(s: &mut State, tx: &mut Tx) {
     if let Some(panel) = s.properties.take() {
-        let edit = &mut s.notes[panel.note].edit;
+        let edit = &mut *s.notes[panel.note].edit;
         edit.set_caret(frontmatter::yaml_start(&edit.text));
     }
     s.focus_active(tx);
@@ -135,7 +135,7 @@ fn apply(s: &mut State, tx: &mut Tx) {
         return;
     };
     let note = &mut s.notes[panel.note];
-    let Some(range) = yaml_range(&note.edit.text, frontmatter::end(&note.nodes))
+    let Some(range) = yaml_range(&note.edit.text, frontmatter::end(note.nodes()))
         .filter(|range| &note.edit.text[range.clone()] == panel.yaml.as_str())
     else {
         panel.error = Some("The note’s properties changed. Reopen the editor to load them.".into());
@@ -191,7 +191,7 @@ fn apply(s: &mut State, tx: &mut Tx) {
     // Ensure exactly this prefix still parses as one properties block before replacing it.
     let prefix = format!(
         "{opening}{updated}{}",
-        &note.edit.text[range.end..frontmatter::end(&note.nodes)]
+        &note.edit.text[range.end..frontmatter::end(note.nodes())]
     );
     let expected = prefix.len();
     if !s

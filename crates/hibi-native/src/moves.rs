@@ -385,9 +385,9 @@ impl State {
                 eprintln!("Hibi: Couldn’t keep a version of {}. {err}", path.display());
             }
             for note in &mut self.notes {
-                if matches!(&note.origin, Origin::File(p) if *p == path) && note.original == before
+                if matches!(&note.origin, Origin::File(p) if *p == path) && *note.original == before
                 {
-                    note.original.clone_from(&after);
+                    note.original = after.clone().into();
                 }
             }
         }

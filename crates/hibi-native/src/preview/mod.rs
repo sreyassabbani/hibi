@@ -21,7 +21,7 @@ mod window;
 #[cfg(test)]
 mod window_tests;
 
-use std::borrow::Cow;
+use crate::blocks::{BlockTree as Tree, Children};
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -33,7 +33,7 @@ use rune::{
 };
 
 use crate::color;
-use crate::session::{Note, State};
+use crate::session::State;
 pub use images::{ImageView, Images, picture};
 pub use window::{Viewport, Viewports, Window, long, track};
 
@@ -148,51 +148,12 @@ impl Widget {
     }
 }
 
-/// The parent and children of each node in a flat, preorder list.
-#[derive(Clone)]
-pub struct Tree {
-    parent: Vec<Option<usize>>,
-    kids: Vec<Vec<usize>>,
-}
-
-impl Tree {
-    pub fn new(nodes: &[Node]) -> Self {
-        let mut parent = vec![None; nodes.len()];
-        let mut kids = vec![Vec::new(); nodes.len()];
-        let mut stack: Vec<usize> = Vec::new();
-        for (i, node) in nodes.iter().enumerate() {
-            while let Some(&top) = stack.last() {
-                if nodes[top].from <= node.from && node.to <= nodes[top].to {
-                    break;
-                }
-                stack.pop();
-            }
-            if let Some(&top) = stack.last() {
-                parent[i] = Some(top);
-                kids[top].push(i);
-            }
-            stack.push(i);
-        }
-        Self { parent, kids }
-    }
-
-    /// The tree of a note's nodes, built once for each parse.
-    fn of(note: &Note) -> Cow<'_, Self> {
-        let tree = note.syntax_tree.get_or_init(|| Self::new(&note.nodes));
-        if tree.parent.len() == note.nodes.len() {
-            Cow::Borrowed(tree)
-        } else {
-            Cow::Owned(Self::new(&note.nodes))
-        }
-    }
-}
-
 /// What building the preview reads and writes.
 pub(crate) struct Ctx<'a> {
     pub src: &'a str,
     pub nodes: &'a [Node],
     pub parent: &'a [Option<usize>],
-    pub kids: &'a [Vec<usize>],
+    pub kids: &'a Children,
     pub sel: Range<usize>,
     pub theme: &'a Colors,
     pub out: Preview,
@@ -214,7 +175,7 @@ impl<'a> Ctx<'a> {
             src,
             nodes,
             parent: &tree.parent,
-            kids: &tree.kids,
+            kids: &tree.children,
             sel,
             theme,
             out: Preview::default(),
@@ -374,8 +335,8 @@ impl Preview {
         } else {
             usize::MAX..usize::MAX
         };
-        let tree = Tree::of(note);
-        let mut cx = Ctx::new(&note.edit.text, &note.nodes, &tree, active, theme);
+        let tree = note.tree_index();
+        let mut cx = Ctx::new(&note.edit.text, note.nodes(), tree, active, theme);
         cx.out.window = window;
         cx.marks_shown = s.editing_keys() != crate::prefs::Keybindings::Standard;
         let typst_math = s.typst_display_math(index);
@@ -418,7 +379,6 @@ impl Preview {
         }
         cx.gaps();
         cx.daily_log();
-        cx.count_blocks();
         cx.out.drop_paint_outside_window();
         cx.out
     }
@@ -678,7 +638,7 @@ pub fn press(
 }
 
 fn tag_at(note: &crate::session::Note, offset: usize) -> Option<String> {
-    note.nodes
+    note.nodes()
         .iter()
         .find(|node| node.kind == "Hashtag" && node.from <= offset && offset <= node.to)
         .map(|node| note.edit.text[node.from..node.to].to_owned())
@@ -714,7 +674,7 @@ fn hits(s: &State, index: usize) -> &[Hit] {
     // Hit targets don't depend on color, so either appearance's scheme works.
     let theme = &s.ui.scheme(true).colors;
     note.hits
-        .get_or_init(|| Preview::new(&note.edit.text, &note.nodes, 0..0, theme).hits)
+        .get_or_init(|| Preview::new(&note.edit.text, note.nodes(), 0..0, theme).hits)
 }
 
 /// Opens the link or wikilink that holds the caret. Returns whether there was one.
@@ -810,7 +770,7 @@ The caret rests on this line, so every marker above stays hidden.
 pub fn showcase_at(s: &mut State, needle: &str) {
     s.samples();
     let note = &mut s.notes[0];
-    note.edit = rune::TextEdit::new(SHOWCASE);
+    note.edit = rune::TextEdit::new(SHOWCASE).into();
     let at = if needle.is_empty() {
         SHOWCASE.len() - 1
     } else {
@@ -859,7 +819,7 @@ $ sum_(k=1)^n k = (n(n+1))/2 $
 The caret rests here.
 ";
     let note = &mut s.notes[0];
-    note.edit = rune::TextEdit::new(source);
+    note.edit = rune::TextEdit::new(source).into();
     note.edit.set_caret(source.len());
     note.reparse(&s.parser);
 }

@@ -203,7 +203,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             path,
             buffers
                 .get(absolute.as_path())
-                .map(|note| references(&note.edit.text, &note.nodes)),
+                .map(|note| references(&note.edit.text, note.nodes())),
             &s.parser,
         );
         updated = true;

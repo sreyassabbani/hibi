@@ -160,7 +160,7 @@ pub fn run(s: &mut State, format: Format, tx: &mut Tx) {
         let end = selection
             .end
             .saturating_sub(usize::from(!selection.is_empty()));
-        if crate::frontmatter::contains(&note.nodes, selection.start)
+        if crate::frontmatter::contains(note.nodes(), selection.start)
             || editing::in_code(note, selection.start)
             || editing::in_code(note, end)
         {
@@ -398,7 +398,9 @@ fn inline_node<'a>(
     range: &Range<usize>,
     kind: &str,
 ) -> Option<&'a hibi_lezer_md::Span> {
-    note.nodes[..note.nodes.partition_point(|node| node.from <= range.start)]
+    note.nodes()[..note
+        .nodes()
+        .partition_point(|node| node.from <= range.start)]
         .iter()
         .rev()
         .find(|node| {

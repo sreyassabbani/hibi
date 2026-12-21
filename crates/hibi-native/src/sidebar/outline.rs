@@ -19,7 +19,7 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
     let note = &s.notes[index];
     let headings = note
         .headings
-        .get_or_init(|| note_index::headings(&note.edit.text, &note.nodes));
+        .get_or_init(|| note_index::headings(&note.edit.text, note.nodes()));
     if headings.is_empty() {
         return message(
             &icons::LIST_TREE,

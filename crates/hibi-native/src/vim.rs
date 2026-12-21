@@ -225,7 +225,7 @@ pub fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     };
     let note = &mut s.notes[i];
     let mode = note.vim.mode(prefs.start_in_insert);
-    let edit = &mut note.edit;
+    let edit = &mut *note.edit;
     if event.key == Key::Escape && !edit.is_composing() {
         if mode == Mode::Insert && edit.anchor == edit.focus {
             edit.set_caret(

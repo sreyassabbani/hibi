@@ -457,7 +457,7 @@ pub fn scene(s: &mut State) {
     if s.open_file(&root.join("2026/12/20.md")).is_ok()
         && let Some(i) = s.active_note()
     {
-        let edit = &mut s.notes[i].edit;
+        let edit = &mut *s.notes[i].edit;
         edit.set_caret(edit.text.len());
         edit.focused = true;
         edited(s, i, 0.0);

@@ -37,7 +37,7 @@ fn runtime(source: &str) -> Runtime<State> {
     let mut state = State::load(None).unwrap();
     state.samples();
     let note = &mut state.notes[0];
-    note.edit = TextEdit::new(source);
+    note.edit = TextEdit::new(source).into();
     note.edit.set_caret(0);
     note.reparse(&state.parser);
     let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(false, 2.0));
@@ -74,7 +74,7 @@ fn long_note_draws_only_a_fraction_of_blocks() {
     let mut state = State::load(None).unwrap();
     state.samples();
     let note = &mut state.notes[0];
-    note.edit = TextEdit::new(&source);
+    note.edit = TextEdit::new(&source).into();
     note.edit.set_caret(0);
     note.reparse(&state.parser);
     let window = state.viewports.window(&state, 0, 0);
@@ -229,7 +229,7 @@ fn long_note_checkbox_and_link_targets_are_kept() {
     let mut state = State::load(None).unwrap();
     state.samples();
     let note = &mut state.notes[0];
-    note.edit = TextEdit::new(&source);
+    note.edit = TextEdit::new(&source).into();
     note.edit.set_caret(0);
     note.reparse(&state.parser);
     let window = state.viewports.window(&state, 0, 0);

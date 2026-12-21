@@ -48,7 +48,7 @@ fn branches_go_first_then_the_oldest_steps() {
     push(&mut tree, "ab");
     // Back to "a", then another way.
     tree.current = Some(0);
-    tree.text = "a".into();
+    tree.text = String::from("a").into();
     push(&mut tree, "ac");
     push(&mut tree, "acd");
     assert_eq!(tree.steps.len(), 4);
@@ -99,15 +99,15 @@ fn two_rune_steps_recorded_as_one_are_told_apart_at_the_first_undo() {
     assert_eq!(tree.steps.len(), 1);
     edit.undo();
     tree.observe(&edit, 0);
-    assert_eq!(tree.text, "start one ");
+    assert_eq!(&*tree.text, "start one ");
     assert_eq!(tree.steps.len(), 2);
     edit.undo();
     tree.observe(&edit, 0);
-    assert_eq!((tree.text.as_str(), tree.current), ("start ", None));
+    assert_eq!((&*tree.text, tree.current), ("start ", None));
     edit.redo();
     edit.redo();
     tree.observe(&edit, 0);
-    assert_eq!(tree.text, "start one two ");
+    assert_eq!(&*tree.text, "start one two ");
     assert!(tree.fits());
 }
 
@@ -117,7 +117,7 @@ fn a_damaged_branch_is_found_out() {
     push(&mut tree, "a");
     push(&mut tree, "ab");
     tree.current = Some(0);
-    tree.text = "a".into();
+    tree.text = String::from("a").into();
     push(&mut tree, "ac");
     assert!(tree.fits());
     tree.steps[1].change.at = 99;
@@ -181,4 +181,24 @@ fn typing_joins_until_a_pause_a_save_or_a_paste() {
     tree.record(&format!("abcd{}", "p".repeat(LARGE)), false, 300 + PAUSE);
     tree.record(&format!("abcd{}q", "p".repeat(LARGE)), false, 400 + PAUSE);
     assert_eq!(tree.steps.len(), 5, "a paste is a step of its own");
+}
+
+#[test]
+fn only_consecutive_edits_on_the_same_model_use_splice_coordinates() {
+    let mut edit = TextEdit::new("🌱 garden");
+    let mut tree = Tree::new(&edit.text);
+    tree.seen(&edit);
+    edit.set_caret(4);
+    edit.insert("é");
+    let change = Change::splice(&tree.text, tree.version, &edit).unwrap();
+    assert_eq!((change.at, change.inserted.as_str()), (4, "é"));
+    assert_eq!(tree.observe(&edit, 0), Some(4..6));
+    edit.insert("x");
+    edit.insert("y");
+    assert!(Change::splice(&tree.text, tree.version, &edit).is_none());
+    tree.observe(&edit, 0);
+    assert_eq!(*tree.text, edit.text);
+    let mut replacement = TextEdit::new("other");
+    replacement.insert("z");
+    assert!(Change::splice(&tree.text, tree.version, &replacement).is_none());
 }

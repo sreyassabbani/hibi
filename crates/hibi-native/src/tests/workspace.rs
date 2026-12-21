@@ -329,7 +329,7 @@ fn an_outside_write_reloads_a_clean_note_silently() {
     assert_eq!(rt.state.notes[0].conflict, None);
     assert!(rt.find("document-notice").is_none());
     assert_eq!(
-        rt.state.notes[0].nodes,
+        rt.state.notes[0].nodes(),
         rt.state.parser.parse(&rt.state.notes[0].edit.text).unwrap()
     );
 }

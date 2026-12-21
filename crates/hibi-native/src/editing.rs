@@ -75,7 +75,7 @@ pub fn line_at(text: &str, at: usize) -> Range<usize> {
 
 /// Whether `at` is inside code, where markers are ordinary characters.
 pub fn in_code(note: &Note, at: usize) -> bool {
-    note.nodes
+    note.nodes()
         .iter()
         .any(|n| matches!(n.kind, "FencedCode" | "CodeBlock") && n.from <= at && at <= n.to)
 }
@@ -214,7 +214,7 @@ fn quote_text(note: &Note, at: usize) -> Option<usize> {
     let last = lead[..lead.len() - marks.len()].rfind('>')?;
     let space = usize::from(lead[last + 1..].starts_with([' ', '\t']));
     let start = line.start + last + 1 + space;
-    note.nodes
+    note.nodes()
         .iter()
         .any(|n| n.kind == "Blockquote" && n.from < start && line.start <= n.to)
         .then_some(start)

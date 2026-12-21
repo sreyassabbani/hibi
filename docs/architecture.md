@@ -15,7 +15,7 @@ Hibi is one Rust workspace. The window, text layout and controls come from
 
 ## The editor
 
-A note is one `Note.edit`, a Rune `TextEdit`. Every pane that shows the note
+Each note has one Rune `TextEdit` in `Note.edit`. Every pane that shows the note
 shares it, so they share a selection and an undo stack. The formatted view never
 changes the text. `preview` turns the parsed nodes into decorations on the field:
 hidden ranges, styles, line positions and widgets.
@@ -26,12 +26,32 @@ backlinks and autosave, whether the edit came from typing or a command.
 Notes over 12 KB draw full decorations only around the viewport, caret and
 selection, with spacers of known height elsewhere.
 
+## Memory
+
+The undo cursor and saved text share an immutable snapshot until an edit.
+Rune supplies splice coordinates for consecutive edits on the same model.
+Grouped edits and history transitions can require a text comparison.
+
+When a file leaves both visible panes, Hibi drops derived Markdown data.
+For a clean file, it also releases the editor string, keeping Rune's selection
+and undo state. Inactive clean snapshots have a 4 MiB soft heap budget.
+Above that budget, snapshots of at least 16 KiB can use read-only mappings of
+private temporary files. These copies live until their last reference goes
+away. This trades temporary disk space and synchronous writes for reclaimable
+memory. A failed write or mapping leaves the text in memory. Drafts, conflicts
+and unsaved edits retain their buffers.
+
+See [Measuring native Hibi](performance.md) for the benchmarks.
+
 ## The parser
 
 Hibi reads Obsidian's Markdown: wikilinks, callouts, tags, math and highlights.
 `hibi-lezer-md` is a Rust port of the parser the Electron app uses, Lezer's
-Markdown grammar with Hibi's extensions, so notes read the same in both. It
-parses the whole note on every edit, which takes about 1 ms for 63 KB.
+Markdown grammar with Hibi's extensions, so notes read the same in both.
+Notes parse on first use. For a letter insertion in an isolated single-line
+paragraph, Hibi can reparse that paragraph and shift the following spans.
+Other edits fall back to parsing the whole note. Preview and block editing
+share one parent index and a flat array of children.
 
 `tests/oracle.rs` compares it with the original JavaScript, node for node, on
 random notes. To try more of them, and a folder of your own:

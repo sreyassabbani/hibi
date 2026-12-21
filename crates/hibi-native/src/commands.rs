@@ -18,9 +18,16 @@ pub fn open(_: &mut State, tx: &mut Tx) {
     tx.open_files(options, |s: &mut State, result, tx| match result {
         Ok(Some(paths)) => {
             let mut error = None;
-            for path in paths {
+            // Bound peak memory during multi-select, before the first frame.
+            let mut remaining = crate::snapshot::BUDGET;
+            let mut paths = paths.into_iter().peekable();
+            while let Some(path) = paths.next() {
                 if let Err(e) = s.open_file(&path) {
                     error = Some(format!("Couldn’t open {}. {e}", path.display()));
+                } else if paths.peek().is_some()
+                    && let Some(i) = s.active_note()
+                {
+                    s.notes[i].park(&mut remaining);
                 }
             }
             s.focus_active(tx);

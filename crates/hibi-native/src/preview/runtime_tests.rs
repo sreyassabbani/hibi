@@ -13,7 +13,7 @@ fn runtime(source: &str) -> Runtime<State> {
     let mut state = State::load(None).unwrap();
     state.samples();
     let note = &mut state.notes[0];
-    note.edit = TextEdit::new(source);
+    note.edit = TextEdit::new(source).into();
     note.edit.set_caret(source.len());
     note.reparse(&state.parser);
     let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(false, 2.0));
@@ -88,7 +88,7 @@ fn clicking_a_checkbox_flips_the_marker_in_one_undoable_edit() {
     assert_eq!(text(&rt), both_flipped());
     // The parse follows, so the markers stay clickable.
     assert_eq!(
-        rt.state.notes[0].nodes,
+        rt.state.notes[0].nodes(),
         rt.state.parser.parse(text(&rt)).unwrap()
     );
 
@@ -108,7 +108,7 @@ fn clicking_a_checkbox_flips_the_marker_in_one_undoable_edit() {
     command(&mut rt, 'z', Mods::SHIFT);
     assert_eq!(text(&rt), both_flipped());
     assert_eq!(
-        rt.state.notes[0].nodes,
+        rt.state.notes[0].nodes(),
         rt.state.parser.parse(text(&rt)).unwrap()
     );
 }
@@ -369,14 +369,14 @@ fn typst_fences_and_documents_are_typeset_and_errors_say_why() {
 
     rt.update(|s: &mut State, _| {
         s.notes[0].title = "Desk.typ".into();
-        s.notes[0].edit = TextEdit::new("= One\n#pagebreak()\n= Two");
+        s.notes[0].edit = TextEdit::new("= One\n#pagebreak()\n= Two").into();
     });
     arrives(&mut rt, "typst-page-1");
     // While a broken edit can't compile, the last good pages stay up beside the reason.
-    rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("#nope()"));
+    rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("#nope()").into());
     arrives(&mut rt, "typst-error");
     assert!(has_element(&rt, "typst-page-1"));
-    rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("= Recovered"));
+    rt.update(|s: &mut State, _| s.notes[0].edit = TextEdit::new("= Recovered").into());
     arrives(&mut rt, "typst-page-0");
     for _ in 0..250 {
         if !has_element(&rt, "typst-page-1") {

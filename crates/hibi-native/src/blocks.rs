@@ -8,10 +8,23 @@ use hibi_lezer_md::Span as Node;
 
 /// Parent and child indices into one parsed note.
 pub struct BlockTree {
-    parent: Vec<Option<usize>>,
-    children: Vec<Vec<usize>>,
+    pub parent: Vec<Option<usize>>,
+    pub children: Children,
     /// Frontmatter stays first.
     frontmatter: usize,
+}
+
+/// All sibling lists share one allocation. Leaf nodes need only an offset.
+pub struct Children {
+    offsets: Vec<usize>,
+    indices: Vec<usize>,
+}
+
+impl std::ops::Index<usize> for Children {
+    type Output = [usize];
+    fn index(&self, i: usize) -> &[usize] {
+        &self.indices[self.offsets[i]..self.offsets[i + 1]]
+    }
 }
 
 pub struct Blocks<'a> {
@@ -157,7 +170,7 @@ fn apart(text: &str) -> String {
 impl BlockTree {
     pub fn new(nodes: &[Node]) -> Self {
         let mut parent = vec![None; nodes.len()];
-        let mut children = vec![Vec::new(); nodes.len()];
+        let mut offsets = vec![0; nodes.len() + 1];
         let mut open: Vec<usize> = Vec::new();
         for (i, node) in nodes.iter().enumerate() {
             while let Some(&top) = open.last() {
@@ -168,13 +181,24 @@ impl BlockTree {
             }
             if let Some(&top) = open.last() {
                 parent[i] = Some(top);
-                children[top].push(i);
+                offsets[top] += 1;
             }
             open.push(i);
         }
+        // Count up to each list's end, then fill backwards to leave its start.
+        for i in 1..offsets.len() {
+            offsets[i] += offsets[i - 1];
+        }
+        let mut indices = vec![0; offsets[nodes.len()]];
+        for (i, &owner) in parent.iter().enumerate().rev() {
+            if let Some(owner) = owner {
+                offsets[owner] -= 1;
+                indices[offsets[owner]] = i;
+            }
+        }
         Self {
             parent,
-            children,
+            children: Children { offsets, indices },
             frontmatter: crate::frontmatter::end(nodes),
         }
     }

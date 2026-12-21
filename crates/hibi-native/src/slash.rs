@@ -132,7 +132,7 @@ fn current(s: &State) -> Option<(usize, Range<usize>, &str)> {
             .all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
         || s.suggest.dismissed == Some((edit.model_id(), edit.content_revision(), start))
         || editing::in_code(note, start)
-        || crate::frontmatter::contains(&note.nodes, start)
+        || crate::frontmatter::contains(note.nodes(), start)
     {
         return None;
     }
@@ -143,7 +143,7 @@ fn choices(s: &State, index: usize, query: &str) -> Vec<&'static Command> {
     let query = query.trim().to_lowercase();
     let mut matches: Vec<_> = COMMANDS
         .iter()
-        .chain((crate::frontmatter::end(&s.notes[index].nodes) == 0).then_some(&FRONTMATTER))
+        .chain((crate::frontmatter::end(s.notes[index].nodes()) == 0).then_some(&FRONTMATTER))
         .filter(|cmd| {
             let label = cmd.label.to_ascii_lowercase();
             query

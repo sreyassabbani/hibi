@@ -80,7 +80,7 @@ fn an_open_note_takes_the_new_links_as_an_undoable_edit() {
         UPDATED,
         "without the unsaved text"
     );
-    assert_eq!(note.original, UPDATED);
+    assert_eq!(&*note.original, UPDATED);
     assert_eq!(note.conflict, None);
     assert!(note.changed());
 
