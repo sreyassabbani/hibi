@@ -84,7 +84,18 @@ fn dragging_the_resizer_changes_and_resets_both_sidebars() {
 #[test]
 fn dragging_past_the_minimum_collapses_the_sidebar_and_keeps_its_width() {
     let (_dir, mut rt) = open_with_prefs((1280.0, 800.0));
-    drag_handle(&mut rt, Side::Left, -180.0);
+    let (x, y) = handle_center(&rt, Side::Left);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_move(x - 180.0, y);
+    rt.frame(DT);
+    assert!(
+        rt.state.sidebar,
+        "the drag target stays mounted until release"
+    );
+    rt.pointer_up(x - 180.0, y);
+    settle(&mut rt);
     assert!(!rt.state.sidebar);
     assert_eq!(
         rt.state.ui.prefs.sidebar_width,

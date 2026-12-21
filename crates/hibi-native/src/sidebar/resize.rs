@@ -134,10 +134,22 @@ fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: Option<f32>, tx
                 return;
             }
             let next = drag.data + drag.dx * side.direction();
-            if next <= COLLAPSE_BELOW {
+            apply(s, side, next, max);
+        }
+        Phase::Up => {
+            if s.sidebar_resize.dragging != Some(side) {
+                return;
+            }
+            s.sidebar_resize.dragging = None;
+            let collapse =
+                !drag.cancelled() && drag.data + drag.dx * side.direction() <= COLLAPSE_BELOW;
+            if drag.cancelled() || collapse {
                 let start = drag.data.clamp(MIN_WIDTH, max).round() as u32;
                 set_saved_width(s, side, Some(start));
-                s.sidebar_resize.dragging = None;
+            }
+            // Keep the divider mounted until pointer release so Rune can end its drag.
+            if collapse {
+                s.sidebar_resize.hovered = None;
                 match side {
                     Side::Left => s.sidebar = false,
                     Side::Right => {
@@ -145,19 +157,6 @@ fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: Option<f32>, tx
                         s.focus_active(tx);
                     }
                 }
-                save(s);
-            } else {
-                apply(s, side, next, max);
-            }
-        }
-        Phase::Up => {
-            if s.sidebar_resize.dragging != Some(side) {
-                return;
-            }
-            s.sidebar_resize.dragging = None;
-            if drag.cancelled() {
-                let start = drag.data.clamp(MIN_WIDTH, max).round() as u32;
-                set_saved_width(s, side, Some(start));
             }
             save(s);
         }

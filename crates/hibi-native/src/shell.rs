@@ -539,6 +539,7 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             .key("statusbar")
             .w_full()
             .h(metrics::STATUS_BAR_HEIGHT)
+            .min_h(metrics::STATUS_BAR_HEIGHT)
             .px(metrics::SPACE_2)
             .gap(metrics::SPACE_2)
             .center_y()
