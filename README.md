@@ -25,10 +25,13 @@ you need a mac and [rust](https://rustup.rs). there are no downloads for this br
 ```sh
 git clone -b native-port https://github.com/sreyassabbani/hibi
 cd hibi
-cargo run --release -p hibi-native
+./tools/install-native
+open -a "Hibi Native"
 ```
 
 the first build takes a few minutes because it compiles [rune](https://github.com/anomalyco/rune), the ui framework. after that it takes seconds.
+
+the installer puts Hibi Native in your user Applications folder. launch it from Spotlight, Finder, or the Dock, and rerun the installer after pulling changes. if you use Nix, run the installer from your Rust development shell.
 
 start typing, open a file, or open a folder as a workspace. **back up your notes first**, this is early software.
 
