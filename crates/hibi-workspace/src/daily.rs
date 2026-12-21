@@ -27,7 +27,7 @@ pub use jiff::{Span, Zoned, civil::Date};
 use unicode_normalization::UnicodeNormalization;
 
 pub use changes::{Day, Memory, Report, Request, collect};
-pub use phrases::{LONGEST, named_days};
+pub use phrases::{LONGEST, named_days, quick_open_days};
 
 /// How a daily note's date reads everywhere: `2026.12.20`.
 pub fn label(date: Date) -> String {

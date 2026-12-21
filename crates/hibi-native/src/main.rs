@@ -291,6 +291,12 @@ fn app(state: State) -> App<State> {
                 palette::show(s, palette::Mode::QuickOpen);
                 palette::set_query(s, "n");
             }),
+            ("palette-date-typeahead", |s| {
+                palette::date_scene(s, "two days")
+            }),
+            ("palette-date", |s| {
+                palette::date_scene(s, "two days from now")
+            }),
             ("commands", |s| {
                 s.samples();
                 palette::show(s, palette::Mode::Commands);

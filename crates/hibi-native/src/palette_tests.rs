@@ -108,9 +108,9 @@ fn arrows_enter_and_mouse_open_a_note_in_a_tab_and_focus_the_editor() {
     // The open note ranks first. Down moves to the closed one and Enter opens it.
     assert_eq!(names(&rt), ["Field notes.md", "Reading list.md"]);
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.palette.selected, 1);
+    assert_eq!(rt.state.palette.selected, Some(1));
     press(&mut rt, Key::Down, Mods::default());
-    assert_eq!(rt.state.palette.selected, 0, "wraps around");
+    assert_eq!(rt.state.palette.selected, Some(0), "wraps around");
     press(&mut rt, Key::Up, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     assert!(!rt.state.palette.is_open());
@@ -126,7 +126,7 @@ fn arrows_enter_and_mouse_open_a_note_in_a_tab_and_focus_the_editor() {
     let (x, y) = rt.find("palette-row-1").unwrap();
     rt.pointer_move(x, y);
     rt.frame(DT);
-    assert_eq!(rt.state.palette.selected, 1);
+    assert_eq!(rt.state.palette.selected, Some(1));
     rt.click("palette-row-0");
     assert!(!rt.state.palette.is_open());
     assert_eq!(rt.state.active_note(), Some(0));

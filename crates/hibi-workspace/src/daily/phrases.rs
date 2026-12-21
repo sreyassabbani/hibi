@@ -82,6 +82,26 @@ pub const LONGEST: usize = 32;
 
 /// The days `query` names or starts to name, each with its phrase, likeliest first.
 pub fn named_days(query: &str, today: Date) -> Vec<(String, Date)> {
+    complete_days(query, today, false)
+}
+
+/// Quick Open offers both directions for an unfinished relative date.
+pub fn quick_open_days(query: &str, today: Date) -> Vec<(String, Date)> {
+    let query = query.trim_end();
+    let mut found = complete_days(query, today, true);
+    // The editor describes numeric dates by weekday. In Quick Open they are already resolved.
+    if query.ends_with(|c: char| c.is_ascii_digit())
+        && query
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"./-".contains(&b))
+        && let [(name, _)] = found.as_mut_slice()
+    {
+        *name = query.to_owned();
+    }
+    found
+}
+
+fn complete_days(query: &str, today: Date, offer_future: bool) -> Vec<(String, Date)> {
     let lower = query.to_ascii_lowercase();
     let mut found: Vec<(String, Date)> = days(&lower, today)
         .into_iter()
@@ -120,6 +140,9 @@ pub fn named_days(query: &str, today: Date) -> Vec<(String, Date)> {
         };
         for unit in UNITS {
             add(&format!("{count} {unit}{plural} ago"));
+            if offer_future {
+                add(&format!("{count} {unit}{plural} from now"));
+            }
         }
     }
     if found.is_empty()

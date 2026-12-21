@@ -830,28 +830,24 @@ fn quick_open_finds_days_by_name() {
     dir.file("Today.md", "");
     let mut rt = writing(&dir);
     let ask = |rt: &mut Runtime<State>, query: &str| -> Vec<String> {
-        rt.update(|s: &mut State, tx| {
-            if !s.palette.is_open() {
-                crate::palette::quick_open(s, tx);
-            }
-            crate::palette::set_query(s, query);
-        });
-        rt.frame(DT);
+        if rt.state.palette.is_open() {
+            press(rt, Key::Escape, Mods::NONE);
+        }
+        command(rt, 'p');
+        if !query.is_empty() {
+            typed(rt, query);
+        }
         rt.state
             .palette
             .rows()
             .map(|(path, _)| path.to_owned())
             .collect()
     };
-    assert_eq!(ask(&mut rt, "yesterday")[0], "Yesterday");
-    assert_eq!(
-        ask(&mut rt, "day before yesterday")[0],
-        "Day before yesterday"
-    );
-    assert_eq!(ask(&mut rt, "two weeks ago")[0], "Two weeks ago");
-    // Notes keep their place: by their whole name, or while the phrase is unfinished.
-    assert_eq!(ask(&mut rt, "today")[..2], ["Today.md", "Today"]);
-    assert_eq!(ask(&mut rt, "mon")[..2], ["Monads.md", "Monday"]);
+    assert_eq!(ask(&mut rt, "yesterday")[0], "2026.12.19");
+    assert_eq!(ask(&mut rt, "day before yesterday")[0], "2026.12.18");
+    assert_eq!(ask(&mut rt, "two weeks ago")[0], "2026.12.06");
+    assert_eq!(ask(&mut rt, "today")[..2], ["2026.12.20", "Today.md"]);
+    assert_eq!(ask(&mut rt, "mon")[..2], ["Monads.md", "2026.12.14"]);
     assert_eq!(ask(&mut rt, "monads"), ["Monads.md"]);
     assert!(ask(&mut rt, "").iter().all(|row| row.ends_with(".md")));
 
@@ -859,7 +855,8 @@ fn quick_open_finds_days_by_name() {
         let i = rt.state.active_note().unwrap();
         rt.state.notes[i].title.clone()
     };
-    ask(&mut rt, "yesterday");
+    assert_eq!(ask(&mut rt, "12.19")[0], "2026.12.19");
+    assert!(rt.find("palette-create-0").is_none());
     press(&mut rt, Key::Enter, Mods::NONE);
     assert_eq!((title(&rt).as_str(), text(&rt)), ("19.md", "Saturday\n"));
     // A day without a note gets one.
@@ -870,8 +867,58 @@ fn quick_open_finds_days_by_name() {
 
     let mut rt = open(&dir, false, false, false);
     assert!(
-        ask(&mut rt, "yesterday")
+        !ask(&mut rt, "yesterday")
             .iter()
-            .all(|row| row != "Yesterday")
+            .any(|row| row == "2026.12.19")
     );
+}
+
+#[test]
+fn quick_open_completes_date_phrases_without_guessing_the_direction() {
+    let dir = vault();
+    let mut rt = writing(&dir);
+    command(&mut rt, 'p');
+    typed(&mut rt, "two days");
+    let rows = |rt: &Runtime<State>| {
+        rt.state
+            .palette
+            .rows()
+            .map(|(label, _)| label.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let shows = |rt: &Runtime<State>, text: &str| {
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some(text))
+    };
+    assert_eq!(rows(&rt), ["2026.12.18", "2026.12.22"]);
+    assert!(shows(&rt, "Two days ago"));
+    assert!(shows(&rt, "Two days from now"));
+    assert!(rt.find("palette-selection").is_none());
+    press(&mut rt, Key::Enter, Mods::NONE);
+    press(&mut rt, Key::Enter, Mods::CMD);
+    assert!(rt.state.palette.is_open());
+    assert!(!dir.0.join("2026/12/18.md").exists());
+    assert!(!dir.0.join("2026/12/22.md").exists());
+
+    typed(&mut rt, " f");
+    assert_eq!(rows(&rt), ["2026.12.22"]);
+    assert!(shows(&rt, "Two days from now"));
+    typed(&mut rt, "rom now");
+    assert_eq!(rows(&rt), ["2026.12.22"]);
+    assert!(rt.find("palette-selection").is_some());
+    assert!(!shows(&rt, "Two days from now"));
+    assert!(rt.find("palette-create-0").is_some());
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.active_relative().as_deref(), Some("2026/12/22.md"));
+    assert!(dir.0.join("2026/12/22.md").is_file());
+
+    command(&mut rt, 'p');
+    typed(&mut rt, "two days");
+    assert!(rt.find("palette-create-0").is_some());
+    assert!(rt.find("palette-create-1").is_none());
+    press(&mut rt, Key::Down, Mods::NONE);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.active_relative().as_deref(), Some("2026/12/18.md"));
+    assert!(dir.0.join("2026/12/18.md").is_file());
 }

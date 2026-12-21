@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use hibi_semantics::fuzzy::{Match, Target, fuzzy_match, rank_targets, utf16_to_byte_ranges};
 use hibi_theme::{Colors, metrics, type_scale};
-use hibi_workspace::daily::{Date, Layout, label, named_days};
+use hibi_workspace::daily::{Date, Layout, label, quick_open_days};
 use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, icon, rich,
     row, spacer, text, text_input,
@@ -108,6 +108,8 @@ enum Action {
     Day {
         date: Date,
         exists: bool,
+        /// The phrase this row would complete, if the query hasn't named the date yet.
+        completion: Option<String>,
     },
     /// An index into `commands::all()`.
     Run(usize),
@@ -131,7 +133,7 @@ pub struct Palette {
     results: Vec<(usize, Match)>,
     /// Today and where its workspace keeps daily notes, if it has them.
     days: Option<(Date, Layout)>,
-    pub selected: usize,
+    selected: Option<usize>,
 }
 
 impl Default for Palette {
@@ -143,7 +145,7 @@ impl Default for Palette {
             targets: Vec::new(),
             results: Vec::new(),
             days: None,
-            selected: 0,
+            selected: None,
         }
     }
 }
@@ -178,7 +180,6 @@ impl Palette {
     }
 
     fn refilter(&mut self) {
-        self.selected = 0;
         let query = self.query.text.as_str();
         self.results = match self.mode {
             // Commands keep their menu order until there is a query to rank by.
@@ -189,15 +190,28 @@ impl Palette {
             _ => rank_targets(query, &self.targets, MAX_FILE_RESULTS),
         };
         self.find_days();
+        // Enter can open a file or a resolved date immediately. A completion must be chosen.
+        self.selected = self
+            .results
+            .first()
+            .filter(|(i, _)| {
+                !matches!(
+                    self.entries[*i].action,
+                    Action::Day {
+                        completion: Some(_),
+                        ..
+                    }
+                )
+            })
+            .map(|_| 0);
     }
 
-    /// Adds the days the query names, such as `two weeks ago`. Notes whose own name starts with
-    /// the query come first.
+    /// Puts a resolved day first. While the phrase is unfinished, exact file prefixes come first.
     fn find_days(&mut self) {
         /// More than this would bury the files.
         const MOST: usize = 3;
         self.entries.truncate(self.targets.len());
-        let query = self.query.text.trim_start();
+        let query = self.query.text.trim();
         let Some((today, layout)) = &self.days else {
             return;
         };
@@ -207,45 +221,52 @@ impl Palette {
         {
             return;
         }
-        let named = named_days(query, *today);
-        let whole = |name: &str| name.eq_ignore_ascii_case(query.trim_end());
-        let starts = |path: &str| {
-            let stem = ui::display_name(split_path(path).1, true).to_lowercase();
-            let query = query.trim_end().to_lowercase();
-            // A finished phrase is only outranked by a note called exactly that.
-            if named.iter().any(|(name, _)| whole(name)) {
-                stem == query
-            } else {
-                stem.starts_with(&query)
-            }
+        let mut named = quick_open_days(query, *today);
+        let resolved = named
+            .iter()
+            .position(|(name, _)| name.eq_ignore_ascii_case(query));
+        let at = if let Some(i) = resolved {
+            named.swap(0, i);
+            named.truncate(1);
+            0
+        } else {
+            let query = query.to_lowercase();
+            self.results
+                .iter()
+                .take_while(|(i, _)| {
+                    let name = split_path(&self.entries[*i].path).1;
+                    ui::display_name(name, true)
+                        .to_lowercase()
+                        .starts_with(&query)
+                })
+                .count()
         };
-        let files = self.results.iter();
-        let mut at = files
-            .take_while(|(i, _)| starts(&self.entries[*i].path))
-            .count();
-        for (name, date) in named.iter().take(MOST) {
-            let path = layout.path(*date);
+        for (offset, (name, date)) in named.into_iter().take(MOST).enumerate() {
+            let path = layout.path(date);
             let exists = self.entries.iter().any(|entry| entry.path == path);
             self.results
-                .insert(at, (self.entries.len(), Match::default()));
-            at += 1;
+                .insert(at + offset, (self.entries.len(), Match::default()));
             self.entries.push(Entry {
-                path: name.clone(),
+                path: label(date),
                 open: false,
                 recent: None,
                 action: Action::Day {
-                    date: *date,
+                    date,
                     exists,
+                    completion: resolved.is_none().then_some(name),
                 },
             });
         }
     }
 
     fn step(&mut self, delta: isize) {
-        let n = self.results.len() as isize;
-        if n > 0 {
-            self.selected = (self.selected as isize + delta).rem_euclid(n) as usize;
-        }
+        let Some(last) = self.results.len().checked_sub(1) else {
+            return;
+        };
+        let next = self.selected.map_or(if delta < 0 { last } else { 0 }, |i| {
+            (i as isize + delta).rem_euclid(last as isize + 1) as usize
+        });
+        self.selected = Some(next);
     }
 }
 
@@ -296,6 +317,12 @@ pub fn set_query(s: &mut State, query: &str) {
     s.palette.refilter();
 }
 
+pub fn date_scene(s: &mut State, query: &str) {
+    crate::daily::scene(s);
+    show(s, Mode::QuickOpen);
+    set_query(s, query);
+}
+
 pub fn quick_open(s: &mut State, tx: &mut Tx) {
     open(s, Mode::QuickOpen, tx);
 }
@@ -332,14 +359,15 @@ fn accept(s: &mut State, index: usize, right: bool, tx: &mut Tx) {
 }
 
 fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let last = s.palette.results.len().saturating_sub(1);
     match event.key {
         Key::Down => s.palette.step(1),
         Key::Up => s.palette.step(-1),
-        Key::Home => s.palette.selected = 0,
-        Key::End => s.palette.selected = last,
+        Key::Home => s.palette.selected = (!s.palette.results.is_empty()).then_some(0),
+        Key::End => s.palette.selected = s.palette.results.len().checked_sub(1),
         Key::Enter if event.mods.cmd => {
-            accept(s, s.palette.selected, true, tx);
+            if let Some(index) = s.palette.selected {
+                accept(s, index, true, tx);
+            }
             return true;
         }
         Key::Escape => {
@@ -348,7 +376,9 @@ fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => return false,
     }
-    tx.scroll_into_view_in(RESULTS, row_key(s.palette.selected));
+    if let Some(index) = s.palette.selected {
+        tx.scroll_into_view_in(RESULTS, row_key(index));
+    }
     true
 }
 
@@ -444,7 +474,7 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let (name_marks, dir_marks) = highlights(&entry.path, m);
     let (ink, muted, accent) = (color(theme.ink), color(theme.muted), color(theme.accent));
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
-    let selected = position == palette.selected;
+    let selected = Some(position) == palette.selected;
     let lower = s.ui.prefs.lowercase_ui;
     let is_command = matches!(&entry.action, Action::Run(_));
     let shown_name = if is_command {
@@ -466,11 +496,27 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             marked(dir, &dir_marks, small, muted, accent).key(format!("palette-dir-{position}")),
         );
     }
+    let accessible_name = match &entry.action {
+        Action::Day {
+            completion, exists, ..
+        } => {
+            let mut name = shown_name.clone();
+            if let Some(phrase) = completion {
+                name.push_str(", ");
+                name.push_str(phrase);
+            }
+            if !exists {
+                name.push_str(", create note");
+            }
+            name
+        }
+        _ => shown_name.clone(),
+    };
     let mut line = row()
         .key(row_key(position))
         .role("option")
-        .label(if is_command {
-            ui::case(lower, &entry.path)
+        .label(if dir.is_empty() {
+            accessible_name
         } else {
             entry.path.clone()
         })
@@ -488,10 +534,10 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             accept(s, position, right, tx);
         })
         .on_pointer_move_local(move |s: &mut State, _, tx: &mut Tx| {
-            if s.palette.selected == position {
+            if s.palette.selected == Some(position) {
                 tx.live_only();
             } else {
-                s.palette.selected = position;
+                s.palette.selected = Some(position);
             }
         })
         .child(icon(glyph, metrics::ICON_SIZE).color(muted).a11y_hidden())
@@ -515,13 +561,26 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
             }
         }
         Action::Open(_) => {}
-        Action::Day { date, exists } => {
-            let detail = if *exists {
-                label(*date)
-            } else {
-                format!("{} · {}", ui::case(lower, "New"), label(*date))
-            };
-            line = line.child(text(detail).font(small).color(muted));
+        Action::Day {
+            completion, exists, ..
+        } => {
+            if let Some(phrase) = completion {
+                line = line.child(
+                    text(ui::case(lower, phrase))
+                        .font(small)
+                        .color(muted)
+                        .truncate(),
+                );
+            }
+            if !exists {
+                line = line.child(
+                    icon(&icons::FILE_PLUS, metrics::ICON_SIZE)
+                        .key(format!("palette-create-{position}"))
+                        .color(muted)
+                        .help("Create note")
+                        .a11y_hidden(),
+                );
+            }
         }
     }
     line
@@ -556,7 +615,11 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
     .on_edit(|s: &mut State| &mut s.palette.query)
     .on_input_change(|s: &mut State, _| s.palette.refilter())
     .on_input_key(on_key)
-    .on_submit(|s: &mut State, tx: &mut Tx| accept(s, s.palette.selected, false, tx));
+    .on_submit(|s: &mut State, tx: &mut Tx| {
+        if let Some(index) = s.palette.selected {
+            accept(s, index, false, tx);
+        }
+    });
     row()
         .key("palette-search")
         .w_full()
@@ -642,7 +705,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         let (index, _) = &s.palette.results[position];
         let (dir, _) = split_path(&s.palette.entries[*index].path);
         let h = row_height(dir);
-        if position == s.palette.selected {
+        if Some(position) == s.palette.selected {
             marker = Some((y, h));
         }
         y += h;
