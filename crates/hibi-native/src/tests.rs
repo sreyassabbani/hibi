@@ -118,7 +118,7 @@ fn close_and_cycle_tabs_from_the_focused_editor() {
         assert_eq!(rt.state.active_note(), Some(i));
     }
 
-    rt.click("t-note-0/pill/status/close");
+    rt.click("t-note-0/close");
     assert_eq!(rt.state.active_note(), Some(2));
     assert_eq!(rt.state.tabs, [Tab::Note(1), Tab::Note(2)]);
     command(&mut rt, 'w');
@@ -148,7 +148,7 @@ fn narrow_window_reveals_new_tabs_and_sidebar_selections() {
             settle(&mut rt);
         }
         assert_eq!(rt.state.active_note(), Some(i));
-        let close = format!("t-note-{i}/pill/status/close");
+        let close = format!("t-note-{i}/close");
         let (x, y) = rt.find(&close).unwrap();
         rt.pointer_move(x, y);
         settle(&mut rt);
