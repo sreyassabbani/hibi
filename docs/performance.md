@@ -31,6 +31,18 @@ builds and repeat to reduce the effect of other applications.
   pages. Compare the three phases separately and keep the process metric distinct
   from retained objects.
 
+## Edits in a paragraph
+
+```nu
+with-env { HIBI_KB: "1024" } {
+    cargo test --release -p hibi-native paragraph_edit_benchmark -- --ignored --nocapture
+}
+```
+
+This types and deletes in the middle of a note of short paragraphs and prints the
+median time of each kind of edit with one frame. `HIBI_ROUNDS` sets the sample
+count.
+
 ## Window
 
 ```nu

@@ -7,6 +7,7 @@ use std::ops::Range;
 use hibi_lezer_md::Span as Node;
 
 /// Parent and child indices into one parsed note.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct BlockTree {
     pub parent: Vec<Option<usize>>,
     pub children: Children,
@@ -15,6 +16,7 @@ pub struct BlockTree {
 }
 
 /// All sibling lists share one allocation. Leaf nodes need only an offset.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Children {
     offsets: Vec<usize>,
     indices: Vec<usize>,

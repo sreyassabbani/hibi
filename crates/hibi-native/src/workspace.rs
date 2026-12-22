@@ -520,10 +520,7 @@ impl State {
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
         let now = self.history.now();
         let note = &mut self.notes[i];
-        let insertion = note.tree.observe(&note.edit, now);
-        if !insertion.is_some_and(|range| note.extend_paragraph(range, &self.parser)) {
-            note.reparse(&self.parser);
-        }
+        note.follow_edit(now, &self.parser);
         crate::suggest::changed(self);
         crate::daily::edited(self, i, tx.clock());
         self.text_changed(i, tx.clock());

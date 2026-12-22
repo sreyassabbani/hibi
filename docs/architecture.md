@@ -48,10 +48,16 @@ See [Measuring native Hibi](performance.md) for the benchmarks.
 Hibi reads Obsidian's Markdown: wikilinks, callouts, tags, math and highlights.
 `hibi-lezer-md` is a Rust port of the parser the Electron app uses, Lezer's
 Markdown grammar with Hibi's extensions, so notes read the same in both.
-Notes parse on first use. For a letter insertion in an isolated single-line
-paragraph, Hibi can reparse that paragraph and shift the following spans.
-Other edits fall back to parsing the whole note. Preview and block editing
-share one parent index and a flat array of children.
+Notes parse on first use. An edit inside a top-level paragraph with a blank line
+on each side reparses that paragraph and shifts the following spans
+(`incremental.rs`). This covers typing, deleting, replacing a selection, Enter
+in or after the paragraph, and a new paragraph below one. Anything that could
+change how other text reads parses the whole note, as do undo, redo and edits in
+headings, lists, quotes, code and tables. Preview and block editing share one
+parent index and a flat array of children.
+
+`random_edits_match_a_full_parse` compares the two paths on random edits.
+`HIBI_FUZZ` sets how many and `HIBI_SEED` picks another run.
 
 `tests/oracle.rs` compares it with the original JavaScript, node for node, on
 random notes. To try more of them, and a folder of your own:

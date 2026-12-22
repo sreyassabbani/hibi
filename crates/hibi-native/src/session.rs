@@ -1,6 +1,6 @@
 //! A tab is a view onto a session note. Closing a view never discards its buffer or undo stack.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 
 use hibi_lezer_md::{Parser, Span as Node};
@@ -46,6 +46,11 @@ pub struct Note {
     pub vim: crate::vim::Buffer,
     pub helix: crate::helix::Buffer,
     pub nodes: OnceCell<Vec<Node>>,
+    /// The Rune model and revision `nodes` were read from.
+    pub(crate) parsed_at: Cell<(u64, u64)>,
+    /// Edits that reparsed only their paragraphs.
+    #[cfg(test)]
+    pub local_parses: usize,
     pub(crate) block_tree: OnceCell<crate::blocks::BlockTree>,
     /// What clicking a node does.
     pub hits: OnceCell<Vec<crate::preview::Hit>>,
@@ -79,6 +84,9 @@ impl Note {
             vim: Default::default(),
             helix: Default::default(),
             nodes: OnceCell::new(),
+            parsed_at: Cell::default(),
+            #[cfg(test)]
+            local_parses: 0,
             block_tree: OnceCell::new(),
             hits: OnceCell::new(),
             headings: OnceCell::new(),
@@ -141,6 +149,8 @@ impl Note {
     }
 
     fn parse(&self, parser: &Parser) -> Vec<Node> {
+        self.parsed_at
+            .set((self.edit.model_id(), self.edit.content_revision()));
         if !self.is_formatted() {
             return Vec::new();
         }

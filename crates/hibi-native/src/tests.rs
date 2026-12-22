@@ -1005,6 +1005,51 @@ fn document_benchmark() {
 }
 
 #[test]
+#[ignore = "release latency probe for edits inside a paragraph"]
+fn paragraph_edit_benchmark() {
+    let kb: usize = std::env::var("HIBI_KB").map_or(1024, |n| n.parse().unwrap());
+    let rounds: usize = std::env::var("HIBI_ROUNDS").map_or(31, |n| n.parse().unwrap());
+    let paragraph = "A paragraph of **Markdown** with a [link](local.md) in it.\n\n";
+    let source = paragraph.repeat(kb * 1024 / paragraph.len());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    std::fs::write(&path, &source).unwrap();
+    let mut state = State::load(Some(&path)).unwrap();
+    state.ui.prefs.autosave.enabled = false;
+    let middle = source.len() / paragraph.len() / 2 * paragraph.len() + "A para".len();
+    state.notes[0].edit.set_caret(middle);
+    let mut rt = runtime(state);
+    rt.update(|s: &mut State, tx| tx.focus(s.editor(), false));
+    settle(&mut rt);
+    let mut times: [Vec<std::time::Duration>; 4] = Default::default();
+    let timed = |rt: &mut Runtime<State>, typed: Option<&str>| {
+        let started = Instant::now();
+        match typed {
+            Some(typed) => rt.ime(Ime::Commit(typed.into())),
+            None => rt.key(KeyEvent::from(Key::Backspace)),
+        }
+        rt.frame(DT);
+        started.elapsed()
+    };
+    for _ in 0..rounds {
+        times[0].push(timed(&mut rt, Some("a")));
+        times[1].push(timed(&mut rt, None));
+        times[2].push(timed(&mut rt, Some(" ")));
+        timed(&mut rt, None);
+        times[3].push(timed(&mut rt, Some("7")));
+        timed(&mut rt, None);
+        assert_eq!(rt.state.notes[0].edit.text, source);
+    }
+    for (name, mut times) in ["letter", "backspace", "space", "digit"]
+        .into_iter()
+        .zip(times)
+    {
+        times.sort();
+        println!("bench {kb}KiB {name} {:.2?}", times[times.len() / 2]);
+    }
+}
+
+#[test]
 fn clean_files_release_layout_and_reopen_with_selection_and_undo() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cold.md");
@@ -1077,4 +1122,84 @@ fn paged_note_survives_removal_and_detaches_on_edit() {
     assert_eq!(*note.tree.text, note.edit.text);
     command(&mut rt, 'z');
     assert_eq!(rt.state.notes[1].edit.text, text);
+}
+
+#[test]
+fn typing_and_deleting_in_a_paragraph_reparses_only_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("typing.md");
+    let original = "# Title\n\nA **bold** start\n\n- item\n";
+    std::fs::write(&path, original).unwrap();
+    let mut rt = runtime(State::load(Some(&path)).unwrap());
+    rt.update(|s: &mut State, tx| {
+        s.ui.prefs.autosave.enabled = false;
+        s.notes[0]
+            .edit
+            .set_caret("# Title\n\nA **bold** start".len());
+        tx.focus(s.editor(), false);
+    });
+    settle(&mut rt);
+    // Each press changes the text, stays local and leaves what a full parse would.
+    let check = |rt: &mut Runtime<State>, local: usize, what: &str| {
+        rt.frame(DT);
+        let note = &rt.state.notes[0];
+        assert_eq!(note.local_parses, local, "{what}: {:?}", note.edit.text);
+        assert_eq!(
+            note.nodes(),
+            rt.state.parser.parse(&note.edit.text).unwrap(),
+            "{what}"
+        );
+    };
+    let mut local = 0;
+    for typed in [" ", "n", "o", "w", " ", "4", "2", ",", " ", "é", "🌱", "."] {
+        rt.ime(Ime::Commit(typed.into()));
+        local += 1;
+        check(&mut rt, local, typed);
+    }
+    let paragraph = |rt: &Runtime<State>| {
+        let text = &rt.state.notes[0].edit.text;
+        text[9..text.find("\n\n- item").unwrap()].to_owned()
+    };
+    assert_eq!(paragraph(&rt), "A **bold** start now 42, é🌱.");
+    for _ in 0..3 {
+        rt.key(KeyEvent::from(Key::Backspace));
+        local += 1;
+        check(&mut rt, local, "backspace");
+    }
+    rt.key(KeyEvent::from(Key::Left));
+    rt.key(KeyEvent::from(Key::Left));
+    rt.key(KeyEvent::from(Key::Delete));
+    local += 1;
+    check(&mut rt, local, "delete");
+    assert_eq!(paragraph(&rt), "A **bold** start now 42 ");
+    // Type over a selection.
+    for _ in 0..3 {
+        rt.key(KeyEvent {
+            key: Key::Left,
+            mods: Mods::SHIFT,
+        });
+    }
+    rt.ime(Ime::Commit("!".into()));
+    local += 1;
+    check(&mut rt, local, "replace a selection");
+    assert_eq!(paragraph(&rt), "A **bold** start now! ");
+    rt.key(KeyEvent::from(Key::Enter));
+    local += 1;
+    check(&mut rt, local, "enter");
+    rt.ime(Ime::Commit("next".into()));
+    local += 1;
+    check(&mut rt, local, "after enter");
+    // Undo parses the whole note, and typing afterwards is local again.
+    let edited = rt.state.notes[0].edit.text.clone();
+    command(&mut rt, 'z');
+    check(&mut rt, local, "undo");
+    assert_ne!(rt.state.notes[0].edit.text, edited);
+    rt.ime(Ime::Commit("x".into()));
+    local += 1;
+    check(&mut rt, local, "after undo");
+    for _ in 0..20 {
+        command(&mut rt, 'z');
+    }
+    check(&mut rt, local, "undo everything");
+    assert_eq!(rt.state.notes[0].edit.text, original);
 }

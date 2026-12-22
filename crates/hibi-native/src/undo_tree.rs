@@ -125,6 +125,14 @@ impl Change {
     }
 }
 
+/// Where a [`Change`] happened and how many bytes it took out and put in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Splice {
+    pub at: usize,
+    pub removed: usize,
+    pub inserted: usize,
+}
+
 /// Bytes `from..to` of a starting text replaced with `insert`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
@@ -282,9 +290,14 @@ impl Tree {
         fits.then_some(text)
     }
 
-    /// Follow Rune and return the inserted byte range for a pure insertion.
-    /// Undo, redo and replacements leave the caller to invalidate the full parse.
-    pub fn observe(&mut self, edit: &TextEdit, now: u64) -> Option<std::ops::Range<usize>> {
+    /// The Rune model and revision last seen.
+    pub fn version(&self) -> Option<(u64, u64)> {
+        self.version
+    }
+
+    /// Follow Rune and return the one replacement the last edit made.
+    /// Undo and redo return `None`, which leaves the caller to parse the whole note.
+    pub fn observe(&mut self, edit: &TextEdit, now: u64) -> Option<Splice> {
         let (undo, redo) = edit.history_len();
         let previous = self
             .version
@@ -450,7 +463,7 @@ impl Tree {
         }
     }
 
-    fn record(&mut self, text: &str, new_step: bool, now: u64) -> Option<std::ops::Range<usize>> {
+    fn record(&mut self, text: &str, new_step: bool, now: u64) -> Option<Splice> {
         let change = Change::between(&self.text, text)?;
         self.record_change(text, change, new_step, now)
     }
@@ -461,11 +474,12 @@ impl Tree {
         change: Change,
         new_step: bool,
         now: u64,
-    ) -> Option<std::ops::Range<usize>> {
-        let insertion = change
-            .removed
-            .is_empty()
-            .then_some(change.at..change.at + change.inserted.len());
+    ) -> Option<Splice> {
+        let splice = Splice {
+            at: change.at,
+            removed: change.removed.len(),
+            inserted: change.inserted.len(),
+        };
         let large = change.units() >= LARGE;
         let join = self
             .current
@@ -524,7 +538,7 @@ impl Tree {
         debug_assert_eq!(&*self.text, text);
         self.revision += 1;
         self.trim();
-        insertion
+        Some(splice)
     }
 
     /// Whether step `i`, the current one, can take another edit into it.

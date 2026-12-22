@@ -192,7 +192,12 @@ fn only_consecutive_edits_on_the_same_model_use_splice_coordinates() {
     edit.insert("é");
     let change = Change::splice(&tree.text, tree.version, &edit).unwrap();
     assert_eq!((change.at, change.inserted.as_str()), (4, "é"));
-    assert_eq!(tree.observe(&edit, 0), Some(4..6));
+    let splice = Splice {
+        at: 4,
+        removed: 0,
+        inserted: 2,
+    };
+    assert_eq!(tree.observe(&edit, 0), Some(splice));
     edit.insert("x");
     edit.insert("y");
     assert!(Change::splice(&tree.text, tree.version, &edit).is_none());
