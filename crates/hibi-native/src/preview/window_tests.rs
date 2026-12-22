@@ -301,3 +301,127 @@ fn a_keystroke_draws_a_long_note_once() {
         assert_eq!(rt.present_view_commits() - before, 1);
     }
 }
+
+/// Long blocks of every kind whose hidden syntax changes how many lines they take.
+fn varied_note() -> String {
+    let mut out = String::new();
+    for i in 0..24 {
+        let path = "a-rather-long-path-segment/".repeat(1 + i % 4);
+        out.push_str(&format!(
+            "## Section {i} with *emphasis* and [a link](https://example.org/{path}) in a heading that wraps\n\n\
+             Paragraph {i} wraps over several lines with **bold words**, `inline code`, ~~struck text~~, ==marked text== 🌱, \
+             [one link](https://example.org/{path}{i}), [[Note {i}|an alias]] and [another](https://example.org/{path}) before it ends.\n\n\
+             - a [link](https://example.org/{path}) in a bullet that is long enough to wrap onto a second line here\n\
+             - [ ] an open task\n  1. a nested step with **weight** 👩‍🌾\n\n\
+             > A quote with a [link](https://example.org/{path}{path}) that wraps when its address shows.\n> Second line.\n\n\
+             ```rust\nfn example_{i}() -> usize {{ {i} }}\n```\n\n\
+             | plant | days |\n| :--- | ---: |\n| **basil** | {i} |\n\n---\n\n"
+        ));
+    }
+    out
+}
+
+fn varied_runtime(source: &str, size: (f32, f32), whole: bool) -> Runtime<State> {
+    let mut state = State::load(None).unwrap();
+    state.samples();
+    state.viewports.1.set(whole);
+    let note = &mut state.notes[0];
+    note.edit = TextEdit::new(source).into();
+    note.edit.set_caret(0);
+    note.reparse(&state.parser);
+    let mut rt = app(state).headless_runtime(size, Env::new(false, 2.0));
+    settle_frames(&mut rt);
+    rt
+}
+
+fn settle_frames(rt: &mut Runtime<State>) {
+    for _ in 0..40 {
+        rt.frame(DT);
+    }
+}
+
+fn document(rt: &Runtime<State>) -> (f64, [f32; 4]) {
+    (
+        rt.scroll_offset_f64("document").unwrap().1,
+        rt.elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some("document"))
+            .expect("the column")
+            .rect,
+    )
+}
+
+/// Scrolls both to the same place and checks that every line on screen is where the whole
+/// decoration puts it.
+fn assert_same(part: &mut Runtime<State>, whole: &mut Runtime<State>, dy: f32, when: &str) {
+    for rt in [&mut *part, &mut *whole] {
+        let [x, y, w, h] = document(rt).1;
+        rt.wheel(x + w / 2.0, y + h / 2.0, dy);
+        settle_frames(rt);
+    }
+    let ((offset, column), (expected, _)) = (document(part), document(whole));
+    assert!(
+        (offset - expected).abs() <= 1.0,
+        "{when}: scrolled to {offset}, not {expected}"
+    );
+    let source = whole.state.notes[0].edit.text.clone();
+    assert_eq!(part.state.notes[0].edit.text, source, "{when}");
+    let starts = std::iter::once(0).chain(source.match_indices('\n').map(|(i, _)| i + 1));
+    let mut compared = 0;
+    for at in starts {
+        let Some(line) = whole.text_line("note-editor", at) else {
+            continue;
+        };
+        let [_, y, _, h] = line.rect;
+        if y + h < column[1] || y > column[1] + column[3] {
+            continue;
+        }
+        let other = part.text_line("note-editor", at).unwrap();
+        for (a, b) in line.rect.into_iter().zip(other.rect) {
+            assert!(
+                (a - b).abs() <= 1.0,
+                "{when}: line at byte {at} is at {:?}, not {:?}",
+                other.rect,
+                line.rect
+            );
+        }
+        compared += 1;
+    }
+    assert!(compared > 3, "{when}: compared only {compared} lines");
+}
+
+/// A long note drawn in part must be laid out as it would be drawn whole.
+#[test]
+fn long_note_lines_are_where_the_whole_note_puts_them() {
+    let source = varied_note();
+    assert!(crate::preview::long(source.len()));
+    for size in [(760.0, 640.0), (1050.0, 720.0), (1500.0, 900.0)] {
+        let part = &mut varied_runtime(&source, size, false);
+        let whole = &mut varied_runtime(&source, size, true);
+        assert_same(part, whole, 0.0, &format!("{size:?} at the top"));
+        // Slowly, then in leaps, to the end and back.
+        for dy in [-200.0, -200.0, -3000.0, -5000.0, -1e7, 700.0, 4000.0] {
+            assert_same(part, whole, dy, &format!("{size:?} wheeled by {dy}"));
+        }
+        let middle = source.find("Paragraph 12").unwrap();
+        for rt in [&mut *part, &mut *whole] {
+            rt.click("note-editor");
+            rt.state.notes[0].edit.set_caret(middle);
+            rt.update(|_: &mut State, _| {});
+            settle_frames(rt);
+            rt.ime(Ime::Commit("typed ".into()));
+            settle_frames(rt);
+        }
+        assert_same(part, whole, 0.0, &format!("{size:?} after typing"));
+        for rt in [&mut *part, &mut *whole] {
+            rt.key(KeyEvent::from(Key::Down));
+            settle_frames(rt);
+        }
+        assert_same(
+            part,
+            whole,
+            -2500.0,
+            &format!("{size:?} after the arrow key"),
+        );
+    }
+}

@@ -138,7 +138,12 @@ impl Viewport {
 
 /// One for each of the panes a page can hold.
 #[derive(Default)]
-pub struct Viewports([RefCell<Viewport>; 4]);
+pub struct Viewports(
+    [RefCell<Viewport>; 4],
+    /// Draw long notes whole, for tests to compare against.
+    #[cfg(test)]
+    pub std::cell::Cell<bool>,
+);
 
 impl Viewports {
     pub fn pane(&self, pane: usize) -> &RefCell<Viewport> {
@@ -154,6 +159,10 @@ impl Viewports {
         let edit = &s.notes[index].edit;
         let mut view = self.0[pane].borrow_mut();
         view.of(edit.model_id());
+        #[cfg(test)]
+        if self.1.get() {
+            return Window::everything();
+        }
         Window::new(edit.text.len(), view.seen.as_ref(), edit.anchor, edit.focus)
     }
 }
