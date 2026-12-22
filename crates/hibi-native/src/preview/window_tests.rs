@@ -425,3 +425,34 @@ fn long_note_lines_are_where_the_whole_note_puts_them() {
         );
     }
 }
+
+/// Tables off screen become spacers as soon as they have been measured, without a scroll.
+#[test]
+fn tables_off_screen_are_mounted_only_to_be_measured() {
+    let source: String = (0..80)
+        .map(|i| {
+            let words = "Words that fill a line. ".repeat(8);
+            format!("{words}\n\n| plant | days |\n| :--- | ---: |\n| **basil** | {i} |\n\n")
+        })
+        .collect();
+    assert!(crate::preview::long(source.len()));
+    let mounted =
+        |rt: &Runtime<State>| rt.elements().iter().filter(|el| el.role == "table").count();
+    let part = &mut varied_runtime(&source, (1050.0, 720.0), false);
+    let whole = &mut varied_runtime(&source, (1050.0, 720.0), true);
+    assert_eq!(mounted(whole), 80);
+    // The first build has to measure them, so the next one is the first without.
+    for size in [(1050.0, 720.0), (700.0, 720.0), (1300.0, 800.0)] {
+        for rt in [&mut *part, &mut *whole] {
+            rt.set_viewport(size, 2.0);
+            settle_frames(rt);
+            rt.update(|_: &mut State, _| {});
+            settle_frames(rt);
+        }
+        let count = mounted(part);
+        assert!(count < 20, "{size:?}: {count} tables mounted");
+        assert_same(part, whole, 0.0, &format!("{size:?}"));
+        assert_same(part, whole, -2500.0, &format!("{size:?} scrolled"));
+        assert_same(part, whole, 1e7, &format!("{size:?} back at the top"));
+    }
+}

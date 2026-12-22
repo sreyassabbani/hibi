@@ -510,7 +510,8 @@ impl Preview {
                 Piece::Widget(Widget { child, drawn, .. }) => {
                     let child =
                         child.on_layout_tx(move |s: &mut State, [_, _, _, h], tx: &mut Tx| {
-                            s.viewports.pane(pane).borrow_mut().measured(drawn, h);
+                            let now = tx.clock();
+                            s.viewports.pane(pane).borrow_mut().measured(drawn, h, now);
                             tx.live_only();
                         });
                     editor.line_widget_auto(at, child)

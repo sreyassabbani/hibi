@@ -80,8 +80,8 @@ pub struct Viewport {
     /// The bytes that were on screen.
     seen: Option<Range<usize>>,
     width: f32,
-    /// Heights of widgets that have been laid out, by what they draw.
-    heights: HashMap<u64, f32>,
+    /// Heights of widgets that have been laid out, by what they draw, and when.
+    heights: HashMap<u64, (f32, f64)>,
     /// The heights merged into each spacer of the last build, in order: the byte each belongs
     /// under, and how tall it is. The spacer sits under the first.
     spacers: Vec<Vec<(usize, f32)>>,
@@ -111,11 +111,22 @@ impl Viewport {
     }
 
     pub fn height(&self, id: u64) -> Option<f32> {
-        self.heights.get(&id).copied()
+        self.heights.get(&id).map(|&(height, _)| height)
     }
 
-    pub fn measured(&mut self, id: u64, height: f32) {
-        self.heights.insert(id, height);
+    pub fn measured(&mut self, id: u64, height: f32, now: f64) {
+        self.heights.insert(id, (height, now));
+    }
+
+    /// Notes the field's width and returns whether it changed, which outdates the heights.
+    /// Widgets report theirs before the field does, so those from this frame are current.
+    fn resized(&mut self, width: f32, now: f64) -> bool {
+        let resized = (self.width - width).abs() > 0.5;
+        if resized {
+            self.width = width;
+            self.heights.retain(|_, &mut (_, at)| at == now);
+        }
+        resized
     }
 
     pub fn set_spacers(&mut self, spacers: Vec<Vec<(usize, f32)>>) {
@@ -178,17 +189,14 @@ pub fn track(editor: &'static str, pane: usize, field: [f32; 4], column: [f32; 4
         return;
     }
     let middle = x + w / 2.0;
+    let now = tx.clock();
     tx.text_offset_at(editor, middle, top, move |_: &mut State, first, tx| {
         // Asking changes nothing. Without this, every keystroke draws the note a second time.
         tx.live_only();
         let Some(first) = first else { return };
         tx.text_offset_at(editor, middle, bottom, move |s: &mut State, last, tx| {
             let mut view = s.viewports.pane(pane).borrow_mut();
-            let resized = (view.width - w).abs() > 0.5;
-            if resized {
-                view.width = w;
-                view.heights.clear();
-            }
+            let resized = view.resized(w, now);
             let moved = last.is_some_and(|last| view.saw(first..last.max(first)));
             if !moved && !resized {
                 tx.live_only();
