@@ -140,9 +140,28 @@ fn protected(nodes: &[Span], at: usize) -> bool {
         .any(|n| n.from <= at && at < n.to && PROTECTED.contains(&n.kind))
 }
 
+/// The byte ranges where an `@` can't start a date, sorted and apart. Nodes come in the order
+/// they start, so one pass joins them.
+fn protected_ranges(nodes: &[Span]) -> Vec<Range<usize>> {
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for n in nodes.iter().filter(|n| PROTECTED.contains(&n.kind)) {
+        match ranges.last_mut() {
+            Some(last) if n.from <= last.end => last.end = last.end.max(n.to),
+            _ => ranges.push(n.from..n.to),
+        }
+    }
+    ranges
+}
+
 /// Each `@2026.12.20` in a note and its day. They are links only where daily notes are on.
 pub fn mentions(text: &str, nodes: &[Span]) -> impl Iterator<Item = (Range<usize>, Date)> {
-    notes::mentions(text).filter(|(range, _)| !protected(nodes, range.start))
+    // Found on the first mention, as most notes have none.
+    let ranges = std::cell::OnceCell::new();
+    notes::mentions(text).filter(move |(range, _)| {
+        let ranges: &Vec<Range<usize>> = ranges.get_or_init(|| protected_ranges(nodes));
+        let after = ranges.partition_point(|r| r.end <= range.start);
+        ranges.get(after).is_none_or(|r| r.start > range.start)
+    })
 }
 
 pub fn open_today(s: &mut State, tx: &mut Tx) {
@@ -511,5 +530,22 @@ mod amend_tests {
         assert_eq!(note.edit.history_len(), steps);
         note.edit.undo();
         assert_eq!(note.edit.text, before);
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn mentions_skip_the_same_places_as_the_single_check() {
+        let source = "@2026.01.01 `@2026.01.02` [@2026.01.03](a) **@2026.01.04**\n\n```\n@2026.01.05\n```\n\n[[@2026.01.06]] ![x](@2026.01.07) @2026.01.08\n\n> <!-- @2026.01.09 --> @2026.01.10\n"
+            .repeat(50);
+        let nodes = hibi_lezer_md::parse(&source).unwrap();
+        let slow: Vec<_> = notes::mentions(&source)
+            .filter(|(range, _)| !protected(&nodes, range.start))
+            .collect();
+        assert!(!slow.is_empty() && slow.len() < notes::mentions(&source).count());
+        assert_eq!(mentions(&source, &nodes).collect::<Vec<_>>(), slow);
     }
 }
