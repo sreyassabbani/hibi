@@ -21,6 +21,7 @@ mod icons;
 mod incremental;
 mod justfile;
 mod link_updates;
+mod linked;
 mod links;
 mod menus;
 mod modes;
@@ -297,6 +298,16 @@ fn app(state: State) -> App<State> {
             ("tabs-selected-light", |s| {
                 s.ui.forced = Some(DEFAULT_LIGHT);
                 tabs::scene(s);
+            }),
+            ("tabs-pinned", |s| {
+                tabs::scene(s);
+                s.clear_picked();
+                s.set_pinned(&[session::Tab::Note(2), session::Tab::Note(0)], true);
+            }),
+            ("tabs-menu", |s| {
+                tabs::scene(s);
+                let picked = menus::Target::Tabs(s.picked_tabs());
+                menus::open(s, picked, rune::PointerPress { x: 300.0, y: 30.0 });
             }),
             ("zen-word-count", |s| {
                 s.samples();

@@ -273,8 +273,12 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         let mut item = TabItem::new(tab.key(), title.clone())
             .status(changed.then_some(TabItemStatus::Unread))
             .close_label(format!("Close {title}"));
-        let bare = !self_split && is_note && hide_icons && ui::is_md(raw_title);
-        if self_split {
+        let pinned = s.is_pinned(tab);
+        let bare = !pinned && !self_split && is_note && hide_icons && ui::is_md(raw_title);
+        if pinned {
+            // Icons alone would make every pinned note look the same.
+            item = item.pinned(true).avatar(initial(&title, k));
+        } else if self_split {
             item = item.icon(&icons::COLUMNS);
         } else if bare {
             // Rune draws a placeholder without one. `flush_left` takes its space back.
@@ -284,7 +288,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         }
         let is_selected = s.active == Some(tab);
         let picked = s.is_tab_picked(tab);
-        let group = picked.then(|| s.picked_tabs()).unwrap_or_default();
+        let group = if picked { s.picked_tabs() } else { Vec::new() };
         item.decorate(move |el, density| {
             let el = if bare && density != TabDensity::IconOnly {
                 flush_left(el)
@@ -350,6 +354,16 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .trailing_action(plus);
     // The layer carries a tab dragged off the strip.
     crate::split_drag::strip(strip).build_layered(&strip_kit, overlays)
+}
+
+/// A pinned tab's mark: the first character of its title.
+fn initial(title: &str, k: &Kit) -> El {
+    let first: String = title.chars().take(1).flat_map(char::to_uppercase).collect();
+    el().size(16.0, 16.0).center().child(
+        text(first)
+            .font(TextStyle::new(hibi_theme::type_scale::UI, 600.0).family(SANS))
+            .color(k.c.text_base),
+    )
 }
 
 /// Gives a tab's hover wash and the ground under its close button the tab's own colour, which

@@ -277,13 +277,23 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
             .height(metrics::SIDEBAR_ROW_HEIGHT)
             .on_select({
                 let path = path.clone();
-                move |s: &mut State, tx: &mut Tx| s.open_workspace_file(&path, tx)
+                move |s: &mut State, tx: &mut Tx| {
+                    if tx.mods().cmd {
+                        s.open_behind(&path);
+                    } else {
+                        s.open_workspace_file(&path, tx);
+                    }
+                }
             });
         if !(hide_icons && crate::ui::is_md(&path)) {
             item = item.icon(&icons::FILE_TEXT);
         }
         list = list.child(
             item.build(k)
+                .on_middle_press({
+                    let path = path.clone();
+                    move |s: &mut State, _: &mut Tx| s.open_behind(&path)
+                })
                 .key(format!("backlink-{path}"))
                 .help(label)
                 .radius(0.0)

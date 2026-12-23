@@ -545,3 +545,20 @@ fn a_workspace_page_is_named_in_the_title_bar_and_leads_back_to_the_list() {
     assert!(rt.find("settings-title").is_some());
     assert!(rt.find("workspace-item-0").is_some());
 }
+
+#[test]
+fn the_tab_limit_is_chosen_in_settings_and_survives_a_restart() {
+    let path = temp_prefs("tab-limit");
+    let mut rt = with_prefs(&path);
+    command(&mut rt, ',');
+    rt.click("settings-editor");
+    rt.settle_all();
+    rt.update(|_: &mut State, tx| tx.scroll_into_view_in("settings-content", "setting-tab-limit"));
+    rt.settle_all();
+    choose(&mut rt, "tab-limit", "10");
+    assert_eq!(rt.state.ui.prefs.editor.tab_limit, 10);
+    rt.settle_all();
+    drop(rt);
+    assert_eq!(with_prefs(&path).state.ui.prefs.editor.tab_limit, 10);
+    cleanup(&path);
+}

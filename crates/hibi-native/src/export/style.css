@@ -13,3 +13,5 @@ td, th { border: 1px solid #dedbe9; padding: .3rem .55rem; text-align: left; }
 th { background: #f4f3f8; }
 
 .math-block { margin: 1em 0; text-align: center; }
+
+.page-break { height: 0; margin: 0; }

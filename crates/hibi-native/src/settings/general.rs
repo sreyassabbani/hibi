@@ -52,6 +52,30 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         }
     });
     let indent = crate::ui::select(indent, k, overlays);
+    let limits = Editor::TAB_LIMITS.map(|n| {
+        let label = if n == 0 {
+            "No limit".to_owned()
+        } else {
+            format!("{n} tabs")
+        };
+        SelectOption::new(n.to_string(), label)
+    });
+    let limit = Select::options("tab-limit", limits)
+        .label("Tab limit")
+        .current(Some(&prefs.editor.tab_limit.to_string()))
+        .appearance(SelectAppearance::Field)
+        .width(160.0)
+        .open_state(&s.ui.tab_limit_select, |s: &mut State| {
+            &mut s.ui.tab_limit_select
+        })
+        .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+            if let Ok(limit) = id.parse()
+                && Editor::TAB_LIMITS.contains(&limit)
+            {
+                change(s, |prefs| prefs.editor.tab_limit = limit);
+            }
+        });
+    let limit = crate::ui::select(limit, k, overlays);
     let view = Select::options(
         "default-view",
         [
@@ -199,6 +223,13 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     "Content padding",
                     String::new(),
                     padding(prefs.editor.padding, theme, k),
+                ),
+                setting(
+                    theme,
+                    "setting-tab-limit",
+                    "Tab limit",
+                    "Past it, the saved tab used longest ago closes. Pinned tabs stay.".into(),
+                    limit,
                 ),
             ],
         ))

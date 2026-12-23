@@ -52,6 +52,8 @@ pub struct Export {
     /// The Application Support folder, where Electron keeps the options the two apps share.
     /// Unset in tests unless they give a temporary one, so nothing is read or written there.
     pub support: Option<PathBuf>,
+    /// Said once a PDF of several notes is written.
+    left_out: Option<String>,
     worker: Option<Receiver<Result<Done, String>>>,
     #[cfg(target_os = "macos")]
     printing: Option<pdf::Print>,
@@ -118,7 +120,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             None => tx.wake_at_key(PDF_WAKE, now + 0.025),
             Some(result) => {
                 s.export.printing = None;
-                s.error = result.err();
+                s.error = result.err().or_else(|| s.export.left_out.take());
                 return true;
             }
         }
@@ -178,19 +180,66 @@ pub fn static_workspace(s: &mut State, _: &mut Tx) {
     dialog::open(s, Some(false));
 }
 
+fn title_of(name: &str) -> String {
+    Path::new(name)
+        .file_stem()
+        .and_then(|p| p.to_str())
+        .unwrap_or(name)
+        .to_owned()
+}
+
 pub fn note_pdf(s: &mut State, tx: &mut Tx) {
     let Some(i) = s.active_note() else { return };
     let note = &s.notes[i];
-    let title = Path::new(&note.title)
-        .file_stem()
-        .and_then(|p| p.to_str())
-        .unwrap_or(&note.title)
-        .to_owned();
+    let title = title_of(&note.title);
     let source = note.edit.text.clone();
     let path = match &note.origin {
         Origin::File(path) => Some(path.clone()),
         _ => None,
     };
+    if let Some(engine @ (Engine::Typst | Engine::Latex)) = note.engine() {
+        let Some(tool) = typeset::compiler(s, Some(i), engine) else {
+            typeset::open_setup(s, tx);
+            return;
+        };
+        let project = typeset::project(s, i);
+        save(s, tx, "PDF", "pdf", title, move |path| {
+            let bytes = if engine == Engine::Typst {
+                hibi_typeset::typst_pdf(&tool.path, &source, &project)?
+            } else {
+                hibi_typeset::latex_pdf(&tool.path, &source, &project, MAX_SITE, &|| false)?
+            };
+            hibi_workspace::write_atomic_bytes(&path, &bytes).map_err(|err| err.to_string())?;
+            Ok(Done::Written)
+        });
+        return;
+    }
+    let name = note.title.clone();
+    let Some(body) = body(s, Some(i), &name, path, source) else {
+        typeset::open_setup(s, tx);
+        return;
+    };
+    save(s, tx, "PDF", "pdf", title.clone(), move |path| {
+        let renderer = MarkdownHtml::new().map_err(|err| err.to_string())?;
+        let body = body(&renderer)?;
+        Ok(Done::Pdf {
+            path,
+            html: document(&title, &format!("<main>{body}</main>")),
+        })
+    });
+}
+
+type Body = Box<dyn FnOnce(&MarkdownHtml) -> Result<String, String> + Send>;
+
+/// How one Markdown, text or Pandoc note becomes part of a page, ready to run off the main
+/// thread. `open` is its index if it is loaded. `None` if it needs Pandoc and there is none.
+fn body(
+    s: &State,
+    open: Option<usize>,
+    name: &str,
+    path: Option<PathBuf>,
+    source: String,
+) -> Option<Body> {
     let root = path
         .as_ref()
         .and_then(|p| s.workspace_for_file(p).or_else(|| p.parent()))
@@ -200,54 +249,98 @@ pub fn note_pdf(s: &mut State, tx: &mut Tx) {
         .zip(root.as_ref())
         .and_then(|(p, root)| p.strip_prefix(root).ok())
         .and_then(Path::to_str)
-        .unwrap_or(&note.title)
+        .unwrap_or(name)
         .to_owned();
-    let pandoc = hibi_workspace::markup_reader(&note.title);
-    let mut conversion = None;
-    if let Some(engine) = note.engine() {
-        let Some(tool) = typeset::compiler(s, Some(i), engine) else {
-            typeset::open_setup(s, tx);
-            return;
-        };
-        let project = typeset::project(s, i);
-        match engine {
-            Engine::Pandoc => conversion = pandoc.map(|reader| (tool.path, reader)),
-            Engine::Typst | Engine::Latex => {
-                save(s, tx, "PDF", "pdf", title, move |path| {
-                    let bytes = if engine == Engine::Typst {
-                        hibi_typeset::typst_pdf(&tool.path, &source, &project)?
-                    } else {
-                        hibi_typeset::latex_pdf(&tool.path, &source, &project, MAX_SITE, &|| false)?
-                    };
-                    hibi_workspace::write_atomic_bytes(&path, &bytes)
-                        .map_err(|err| err.to_string())?;
-                    Ok(Done::Written)
-                });
-                return;
-            }
-        }
-    }
-    let plain = extension(&note.title) == "txt";
-    let display_math = if s.typst_display_math(i) {
-        DisplayMath::Typst(typeset::compiler(s, Some(i), Engine::Typst).map(|tool| tool.path))
+    let conversion = match hibi_workspace::markup_reader(name) {
+        Some(reader) => Some((typeset::compiler(s, open, Engine::Pandoc)?.path, reader)),
+        None => None,
+    };
+    let plain = extension(name) == "txt";
+    let typst_math = path
+        .as_ref()
+        .and_then(|path| s.workspace_for_file(path))
+        .or_else(|| s.workspace.as_ref().map(|ws| ws.root.as_path()))
+        .and_then(|root| s.ui.prefs.canonical_workspace_prefs(root))
+        .is_some_and(|prefs| prefs.typst_display_math);
+    let display_math = if typst_math {
+        DisplayMath::Typst(typeset::compiler(s, open, Engine::Typst).map(|tool| tool.path))
     } else {
         DisplayMath::Latex
     };
-    save(s, tx, "PDF", "pdf", title.clone(), move |path| {
+    Some(Box::new(move |renderer| {
         let source = match conversion {
             Some((program, reader)) => {
                 hibi_typeset::pandoc_markdown(&program, reader, &source, &|| false)?
             }
             None => source,
         };
-        let renderer = MarkdownHtml::new().map_err(|err| err.to_string())?;
         let options = Links {
             root,
             from,
             nav: None,
             display_math,
         };
-        let body = render(&renderer, &source, plain, options)?;
+        render(renderer, &source, plain, options)
+    }))
+}
+
+/// A file to put in a PDF of several: its loaded text if it is open, or what is on disk.
+pub struct Chosen {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub open: Option<usize>,
+}
+
+/// The notes of `chosen` as one page's content, each starting a new sheet, and the names of the
+/// ones left out.
+fn combined(s: &State, chosen: Vec<Chosen>) -> (Vec<Body>, Vec<String>) {
+    let (mut bodies, mut left_out) = (Vec::new(), Vec::new());
+    for Chosen { name, path, open } in chosen {
+        // Typst and LaTeX make their own pages, and a picture has no text.
+        let source = if Engine::for_title(&name).is_some_and(|e| e != Engine::Pandoc) {
+            None
+        } else if let Some(i) = open {
+            Some(s.notes[i].edit.text.clone())
+        } else {
+            path.as_ref()
+                .filter(|path| {
+                    std::fs::metadata(path).is_ok_and(|info| info.len() <= MAX_NOTE as u64)
+                })
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .filter(|text| !text.contains('\0'))
+        };
+        match source.and_then(|source| body(s, open, &name, path, source)) {
+            Some(body) => bodies.push(body),
+            None => left_out.push(name),
+        }
+    }
+    (bodies, left_out)
+}
+
+fn join(renderer: &MarkdownHtml, bodies: Vec<Body>) -> Result<String, String> {
+    let pages = bodies
+        .into_iter()
+        .map(|body| body(renderer))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(pages.join("<div class=\"page-break\"></div>"))
+}
+
+pub fn notes_pdf(s: &mut State, chosen: Vec<Chosen>, tx: &mut Tx) {
+    let Some(first) = chosen.first().map(|first| title_of(&first.name)) else {
+        return;
+    };
+    let (bodies, left_out) = combined(s, chosen);
+    let left_out =
+        (!left_out.is_empty()).then(|| format!("Left out of the PDF: {}.", left_out.join(", ")));
+    if bodies.is_empty() {
+        s.error = left_out;
+        return;
+    }
+    let title = format!("{first} and others");
+    s.export.left_out = left_out;
+    save(s, tx, "PDF", "pdf", title.clone(), move |path| {
+        let renderer = MarkdownHtml::new().map_err(|err| err.to_string())?;
+        let body = join(&renderer, bodies)?;
         Ok(Done::Pdf {
             path,
             html: document(&title, &format!("<main>{body}</main>")),

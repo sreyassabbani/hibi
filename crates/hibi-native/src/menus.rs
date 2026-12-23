@@ -206,6 +206,46 @@ impl Item {
     }
 }
 
+fn wikilinks_item(text: Option<String>) -> Item {
+    let none = text.is_none();
+    item("copy-wikilinks", "Copy as wikilinks", move |_, tx| {
+        if let Some(text) = &text {
+            tx.copy(text.clone());
+        }
+    })
+    .disabled(none)
+}
+
+/// Opening what a Markdown file links to, when it is one.
+fn linked_items(
+    s: &State,
+    name: &str,
+    links: fn(&State, &str) -> Vec<String>,
+    from: &str,
+) -> Vec<Item> {
+    if s.workspace.is_none() || !ui::is_md(name) {
+        return Vec::new();
+    }
+    let open = |instead: bool| {
+        let from = from.to_owned();
+        move |s: &mut State, tx: &mut Tx| {
+            let files = links(s, &from);
+            s.open_linked(files, instead, tx);
+        }
+    };
+    vec![
+        item("open-linked", "Open linked notes", open(false)),
+        item("switch-linked", "Switch to linked notes", open(true)),
+    ]
+}
+
+fn export_item(chosen: impl Fn(&State) -> Vec<crate::export::Chosen> + 'static) -> Item {
+    item("export-pdf", "Export as one PDF…", move |s, tx| {
+        let chosen = chosen(s);
+        crate::export::notes_pdf(s, chosen, tx);
+    })
+}
+
 fn entry_items(s: &State, path: &str) -> Vec<Item> {
     let folder = s.is_folder(path);
     let own = |run: fn(&mut State, &str, &mut Tx)| {
@@ -256,20 +296,24 @@ fn entry_items(s: &State, path: &str) -> Vec<Item> {
             own(|s, p, tx| s.copy_path(p, true, tx)),
         ),
         item("reveal", "Show in Finder", own(State::reveal_entry)),
-        Item {
-            danger: true,
-            ..item(
-                "delete",
-                "Move to trash",
-                own(|s, p, _| {
-                    s.menus.prompt = Some(Prompt::Trash {
-                        paths: vec![p.into()],
-                    });
-                }),
-            )
-            .separated()
-        },
     ]);
+    if !folder {
+        items.push(wikilinks_item(s.entry_wikilinks(&[path.to_owned()])).separated());
+        items.extend(linked_items(s, path, State::entry_links, path));
+    }
+    items.extend([Item {
+        danger: true,
+        ..item(
+            "delete",
+            "Move to trash",
+            own(|s, p, _| {
+                s.menus.prompt = Some(Prompt::Trash {
+                    paths: vec![p.into()],
+                });
+            }),
+        )
+        .separated()
+    }]);
     items
 }
 
@@ -314,18 +358,23 @@ fn group_items(s: &State, paths: &[String]) -> Vec<Item> {
             "Copy absolute paths",
             own(paths, |s, p, tx| s.copy_paths(&p, true, tx)),
         ),
-        Item {
-            danger: true,
-            ..item(
-                "delete",
-                "Move to trash",
-                own(&roots, |s, paths, _| {
-                    s.menus.prompt = Some(Prompt::Trash { paths });
-                }),
-            )
-            .separated()
-        },
     ]);
+    if paths.iter().all(|path| !s.is_folder(path)) {
+        items.push(wikilinks_item(s.entry_wikilinks(paths)));
+        let chosen = paths.to_vec();
+        items.push(export_item(move |s| s.chosen_entries(&chosen)));
+    }
+    items.extend([Item {
+        danger: true,
+        ..item(
+            "delete",
+            "Move to trash",
+            own(&roots, |s, paths, _| {
+                s.menus.prompt = Some(Prompt::Trash { paths });
+            }),
+        )
+        .separated()
+    }]);
     items
 }
 
@@ -340,7 +389,7 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
             s.keep_tabs(tab, |i| keep(i, at), tx);
         }
     };
-    vec![
+    let mut items = vec![
         item("close", "Close tab", move |s, tx| {
             s.close_tab(&tab.key(), tx)
         }),
@@ -364,8 +413,32 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
         })
         .separated()
         .disabled(!s.can_split()),
-        reopen_item(s),
-    ]
+        item(
+            "pin",
+            if s.is_pinned(tab) {
+                "Unpin tab"
+            } else {
+                "Pin tab"
+            },
+            move |s, _| {
+                let pinned = !s.is_pinned(tab);
+                s.set_pinned(&[tab], pinned);
+            },
+        )
+        .disabled(matches!(tab, Tab::Blank(_))),
+        wikilinks_item(s.wikilinks(&[tab])).separated(),
+        item("save-tabs", "Save tabs as note…", State::save_tabs_as_note)
+            .disabled(s.workspace.is_none()),
+    ];
+    if let Tab::Note(i) = tab {
+        let links = |s: &State, from: &str| {
+            from.parse()
+                .map_or_else(|_| Vec::new(), |i| s.note_links(i))
+        };
+        items.extend(linked_items(s, &s.notes[i].title, links, &i.to_string()));
+    }
+    items.push(reopen_item(s));
+    items
 }
 
 fn reopen_item(s: &State) -> Item {
@@ -377,14 +450,16 @@ fn reopen_item(s: &State) -> Item {
 /// The actions on several selected tabs.
 fn tabs_items(s: &State, tabs: &[Tab]) -> Vec<Item> {
     let count = tabs.len();
-    let close = tabs.to_vec();
+    let close = s.unpinned(tabs);
     let others: Vec<Tab> = (s.tabs.iter().copied())
-        .filter(|tab| !tabs.contains(tab))
+        .filter(|&tab| !tabs.contains(&tab) && !s.is_pinned(tab))
         .collect();
     let mut items = vec![
-        item("close", format!("Close {count} tabs"), move |s, tx| {
-            s.close_tabs(&close, tx)
-        }),
+        item("close", format!("Close {} tabs", close.len()), {
+            let close = close.clone();
+            move |s, tx| s.close_tabs(&close, tx)
+        })
+        .disabled(close.is_empty()),
         item("close-others", "Close other tabs", {
             let others = others.clone();
             move |s, tx| s.close_tabs(&others, tx)
@@ -401,6 +476,24 @@ fn tabs_items(s: &State, tabs: &[Tab]) -> Vec<Item> {
             .separated(),
         );
     }
+    let pin = !tabs.iter().all(|&tab| s.is_pinned(tab));
+    let pinning = tabs.to_vec();
+    items.push(
+        item(
+            "pin",
+            if pin { "Pin tabs" } else { "Unpin tabs" },
+            move |s, _| s.set_pinned(&pinning, pin),
+        )
+        .separated(),
+    );
+    items.push(wikilinks_item(s.wikilinks(tabs)).separated());
+    // The selection is what the menu is about, and it is what gets saved.
+    items.push(
+        item("save-tabs", "Save tabs as note…", State::save_tabs_as_note)
+            .disabled(s.workspace.is_none()),
+    );
+    let chosen = tabs.to_vec();
+    items.push(export_item(move |s| s.chosen_tabs(&chosen)));
     // Paths only when every selected tab has one.
     let paths: Vec<PathBuf> = tabs.iter().filter_map(|&tab| s.tab_path(tab)).collect();
     if paths.len() == count {
@@ -424,6 +517,7 @@ fn notes_items(s: &State, notes: &[usize]) -> Vec<Item> {
     let shown: Vec<Tab> = (notes.iter().map(|&i| Tab::Note(i)))
         .filter(|tab| s.tabs.contains(tab))
         .collect();
+    let tabs: Vec<Tab> = notes.iter().map(|&i| Tab::Note(i)).collect();
     vec![
         item(
             "open",
@@ -435,6 +529,8 @@ fn notes_items(s: &State, notes: &[usize]) -> Vec<Item> {
             move |s, tx| s.close_tabs(&shown, tx)
         })
         .disabled(shown.is_empty()),
+        wikilinks_item(s.wikilinks(&tabs)).separated(),
+        export_item(move |s| s.chosen_tabs(&tabs)),
     ]
 }
 

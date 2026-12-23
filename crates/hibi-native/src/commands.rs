@@ -212,6 +212,18 @@ static COMMANDS: &[Command] = &{
             guarded!(crate::export::note_pdf),
         ),
         command(
+            "export-notes-pdf",
+            "File",
+            "Export Tabs as One PDF…",
+            "file",
+            "Export tabs as one PDF",
+            "",
+            guarded!(|s: &mut State, tx: &mut Tx| {
+                let chosen = s.chosen_tabs(&s.tabs_to_link());
+                crate::export::notes_pdf(s, chosen, tx);
+            }),
+        ),
+        command(
             "export-workspace",
             "File",
             "Export Workspace to HTML…",
@@ -291,6 +303,57 @@ static COMMANDS: &[Command] = &{
             "Reopen closed tab",
             "mod+shift+t",
             guarded!(State::reopen_closed),
+        ),
+        command(
+            "toggle-pin",
+            "File",
+            "Pin or Unpin Tab",
+            "file",
+            "Pin or unpin tab",
+            "",
+            guarded!(State::toggle_pinned),
+        ),
+        command(
+            "save-tabs-note",
+            "File",
+            "Save Tabs as Note…",
+            "file",
+            "Save tabs as a note",
+            "",
+            guarded!(State::save_tabs_as_note),
+        ),
+        command(
+            "open-linked",
+            "File",
+            "Open Linked Notes",
+            "file",
+            "Open linked notes in tabs",
+            "",
+            guarded!(|s: &mut State, tx: &mut Tx| {
+                let Some(i) = s.active_note() else { return };
+                s.open_linked(s.note_links(i), false, tx);
+            }),
+        ),
+        command(
+            "switch-linked",
+            "File",
+            "Switch to Linked Notes",
+            "file",
+            "Switch tabs to linked notes",
+            "",
+            guarded!(|s: &mut State, tx: &mut Tx| {
+                let Some(i) = s.active_note() else { return };
+                s.open_linked(s.note_links(i), true, tx);
+            }),
+        ),
+        command(
+            "copy-wikilinks",
+            "Edit",
+            "Copy Tabs as Wikilinks",
+            "edit",
+            "Copy tabs as wikilinks",
+            "",
+            guarded!(State::copy_wikilinks),
         ),
         command(
             "find",
@@ -908,6 +971,11 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(i) = found else {
         return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);
     };
+    // Over the palette, ⌘W closes the tab of the row that is selected.
+    if COMMANDS[i].id == "close-tab" && s.palette.is_open() {
+        crate::palette::close_selected(s, tx);
+        return true;
+    }
     if COMMANDS[i].menu == "Format" && !tx.focus_within(s.editor()) {
         return false;
     }

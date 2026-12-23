@@ -143,6 +143,7 @@ pub struct Ui {
     pub credit: Option<&'static str>,
     pub view_select: SelectState,
     pub indent_select: SelectState,
+    pub tab_limit_select: SelectState,
     /// The workspace whose overrides pane is open under Settings → Workspace settings.
     pub selected_workspace: Option<std::path::PathBuf>,
     pub build_recipe_select: SelectState,
@@ -195,6 +196,7 @@ impl Ui {
             credit: None,
             view_select: SelectState::new(),
             indent_select: SelectState::new(),
+            tab_limit_select: SelectState::new(),
             selected_workspace: None,
             build_recipe_select: SelectState::new(),
             export_recipe_select: SelectState::new(),
@@ -321,6 +323,7 @@ pub fn find(s: &mut State, tx: &mut Tx) {
         &mut s.ui.delay_select,
         &mut s.ui.view_select,
         &mut s.ui.indent_select,
+        &mut s.ui.tab_limit_select,
         &mut s.ui.build_recipe_select,
         &mut s.ui.export_recipe_select,
         &mut s.ui.clean_recipe_select,

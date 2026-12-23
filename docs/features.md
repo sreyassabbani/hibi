@@ -34,12 +34,33 @@ and its menu closes, copies the paths of, or shows two of them side by side.
 ⌘⇧T reopens what was closed last, all of a group at once, where it was. The
 session notes in the sidebar take the same clicks.
 
-Each workspace remembers its tabs, their order, the one shown, splits, views and
-expanded folders, and brings them back when you open it again. Switching
-workspaces puts one set away and opens the other. Tabs with unsaved text, and
-files from outside the workspace, stay open. This is kept in Hibi's app data, so
-nothing is added to the folder, and renaming or moving the folder starts afresh.
-Caret and scroll positions aren't kept across launches.
+Each workspace remembers its tabs, their order and pins, the one shown, splits,
+views, expanded folders, and each note's caret and scroll position, and brings
+them back when you open it again. The caret follows its line if the file changed
+elsewhere. Switching workspaces puts one set away and opens the other. Tabs with
+unsaved text, and files from outside the workspace, stay open. This is kept in
+Hibi's app data, so nothing is added to the folder, and renaming or moving the
+folder starts afresh.
+
+Pin a tab from its menu. Pinned tabs lead the strip as their initial, and ⌘W,
+"Close other tabs" and the tab limit leave them. Settings can limit tabs to 5,
+10 or 20: past that, the saved tab used longest ago closes, and ⌘⇧T brings it
+back.
+
+⌘-click or middle-click a search hit or backlink to open it behind the tab you
+are reading. With nothing typed, ⌘P lists open tabs from the last one used, so
+Return goes back to it, and ⌘W there closes the selected row's tab.
+
+"Save tabs as note…" writes the selected tabs, or all of them, as a list of
+wikilinks, and asks for its name. Any note of links opens the same way: "Open
+linked notes" adds them as tabs in the note's order, and "Switch to linked
+notes" also closes the other tabs, except pinned and unsaved ones, as one step
+that ⌘⇧T undoes. With text selected in the note, only its links count, so one
+note can hold several sets. At most 50 open at once.
+
+"Copy as wikilinks" copies `[[name]]`, with folders when two files share the
+name. "Export as one PDF…" puts the selected files in one document, each on a new
+page. Typst, LaTeX and pictures are left out, and Hibi says which.
 
 ## Page title
 

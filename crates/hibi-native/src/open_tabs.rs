@@ -29,6 +29,7 @@ struct Layout {
     /// Tabs that show a file, so new tabs and unsaved notes are left out.
     tabs: Vec<PathBuf>,
     active: Option<usize>,
+    pinned: Vec<usize>,
     /// Pairs shown side by side, as positions in `tabs`, and the side in use.
     splits: Vec<([usize; 2], Side)>,
     views: [View; 2],
@@ -41,6 +42,8 @@ pub struct OpenTabs {
     written: Option<Layout>,
     /// Restored tabs are waiting for the keyboard: at launch there is no window to give it in.
     pub focus: bool,
+    /// Set from a restore until the tab changes: taking the keyboard doesn't scroll to the caret.
+    pub as_left: bool,
     pub writer: crate::disk::Writer,
 }
 
@@ -48,6 +51,34 @@ fn file_for(folder: &Path, root: &Path) -> PathBuf {
     let hash = Sha256::digest(workspace_key(root).as_bytes());
     let name: String = hash[..12].iter().map(|b| format!("{b:02x}")).collect();
     folder.join(format!("{name}.json"))
+}
+
+/// The most of a line kept to find it again.
+const LINE: usize = 80;
+
+/// `at`, moved back to a place in `text` that can hold a caret.
+fn floor(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// The start of the line `at` is on.
+fn line_at(text: &str, at: usize) -> &str {
+    let at = floor(text, at);
+    let from = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let to = text[from..].find('\n').map_or(text.len(), |i| from + i);
+    &text[from..floor(text, to.min(from + LINE))]
+}
+
+/// The start of the line beginning with `line` that is nearest to `near`.
+fn find_line(text: &str, line: &str, near: usize) -> Option<usize> {
+    text.match_indices(line)
+        .map(|(at, _)| at)
+        .filter(|&at| at == 0 || text.as_bytes()[at - 1] == b'\n')
+        .min_by_key(|&at| at.abs_diff(near))
 }
 
 fn read(path: &Path) -> Option<Value> {
@@ -78,13 +109,61 @@ impl State {
                 Some(([position(left)?, position(right)?], split.side))
             })
             .collect();
+        let pinned = shown
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (tab, _))| self.is_pinned(*tab).then_some(i))
+            .collect();
         Some(Layout {
+            pinned,
             active: self.active.and_then(position),
             tabs: shown.into_iter().map(|(_, path)| path).collect(),
             splits,
             views: self.panes.views(),
             root,
         })
+    }
+
+    /// Where each tab's note was left: the caret, the text of its line, and how far down each
+    /// column was scrolled.
+    fn places(&self) -> Vec<Value> {
+        let shown = self
+            .tabs
+            .iter()
+            .filter(|&&tab| self.tab_path(tab).is_some());
+        shown
+            .map(|&tab| match tab {
+                Tab::Note(i) => {
+                    let note = &self.notes[i];
+                    let (anchor, focus) = (note.edit.anchor, note.edit.focus);
+                    json!({
+                        "caret": [anchor, focus],
+                        "line": line_at(&note.edit.text, focus),
+                        "scroll": note.scroll,
+                    })
+                }
+                Tab::Blank(_) | Tab::Other(_) => Value::Null,
+            })
+            .collect()
+    }
+
+    /// Puts the caret and scroll of note `i` back. If the file changed elsewhere since, the caret
+    /// follows its line.
+    fn restore_place(&mut self, i: usize, place: &Value) {
+        let note = &mut self.notes[i];
+        let offset = |n: usize| place["caret"][n].as_u64().map(|at| at as usize);
+        let (Some(anchor), Some(focus)) = (offset(0), offset(1)) else {
+            return;
+        };
+        let text = &note.edit.text;
+        let line = place["line"].as_str().unwrap_or("");
+        let moved = !line.is_empty() && !line_at(text, focus).starts_with(line);
+        let (anchor, focus) = match moved.then(|| find_line(text, line, focus)).flatten() {
+            Some(found) => (found, found),
+            None => (floor(text, anchor), floor(text, focus)),
+        };
+        note.edit.set_selection(anchor, focus);
+        note.scroll = [0, 1].map(|n| place["scroll"][n].as_f64().unwrap_or(0.0).max(0.0) as f32);
     }
 
     /// Saves the open workspace's tabs if they changed, or whatever the case with `anyway`.
@@ -114,6 +193,8 @@ impl State {
             "workspace": layout.root.to_string_lossy(),
             "tabs": layout.tabs.iter().map(relative).collect::<Vec<_>>(),
             "active": layout.active,
+            "pinned": layout.pinned,
+            "places": self.places(),
             "splits": splits,
             "views": layout.views.map(View::id),
             "folders": self.expanded_folders(),
@@ -158,6 +239,7 @@ impl State {
             })
             .collect();
         self.tabs.retain(|tab| !leaving.contains(tab));
+        self.forget_pins(&leaving);
         if self.active.is_some_and(|tab| leaving.contains(&tab)) {
             self.active = self.tabs.first().copied();
         }
@@ -180,6 +262,8 @@ impl State {
             return;
         };
         let before = self.active;
+        // A note still open keeps the caret it has now.
+        let already = self.notes.len();
         let list = |key: &str| saved[key].as_array().cloned().unwrap_or_default();
         // Positions in the saved list, so a missing file doesn't move the others' places.
         let opened: Vec<Option<Tab>> = list("tabs")
@@ -216,6 +300,15 @@ impl State {
             })
         });
         let splits: Vec<Split> = splits.collect();
+        for (tab, place) in opened.iter().zip(&list("places")) {
+            if let Some(Tab::Note(i)) = *tab
+                && i >= already
+            {
+                self.restore_place(i, place);
+            }
+        }
+        let pinned: Vec<Tab> = list("pinned").iter().filter_map(at).collect();
+        self.set_pinned(&pinned, true);
         let views = [0, 1].map(|i| saved["views"][i].as_str().and_then(View::from_id));
         self.panes.restore(views, splits);
         self.active = at(&saved["active"])
@@ -232,5 +325,6 @@ impl State {
         }
         self.open_tabs.written = self.layout();
         self.open_tabs.focus = self.active_note().is_some();
+        self.open_tabs.as_left = self.open_tabs.focus;
     }
 }

@@ -361,3 +361,227 @@ fn a_selected_tab_has_its_own_fill_through_hover_with_a_matching_close_button() 
     settle(&mut rt);
     assert_eq!(fill(&rt, "t-note-0/pill/status"), Some(bytes(want)));
 }
+
+#[test]
+fn pinned_tabs_stay_through_closing_and_relaunch() {
+    let dir = fixture();
+    dir.file("workspace/Bravo.md", "bravo");
+    dir.file("workspace/Charlie.md", "charlie");
+    let mut rt = launch(&dir);
+    for name in ["Alpha.md", "Bravo.md", "Charlie.md"] {
+        rt.click(name);
+        settle(&mut rt);
+    }
+    right_click(&mut rt, "t-note-2");
+    choose(&mut rt, "pin");
+    assert_eq!(strip(&rt), ["Charlie", "Alpha", "Bravo"], "pinned lead");
+
+    // ⌘W on a pinned tab goes on to one that can close.
+    plain(&mut rt, "note-2");
+    command(&mut rt, 'w');
+    settle(&mut rt);
+    assert_eq!(strip(&rt), ["Charlie", "Alpha", "Bravo"]);
+    assert_ne!(shown(&rt), "Charlie");
+    right_click(&mut rt, "t-note-0");
+    choose(&mut rt, "close-others");
+    assert_eq!(strip(&rt), ["Charlie", "Alpha"]);
+
+    quit(rt);
+    let mut rt = launch(&dir);
+    assert_eq!(strip(&rt), ["Charlie", "Alpha"]);
+    assert!(rt.state.is_pinned(rt.state.tabs[0]));
+    let charlie = rt.state.tabs[0].key();
+    right_click(&mut rt, &format!("t-{charlie}"));
+    choose(&mut rt, "pin");
+    assert!(!rt.state.is_pinned(rt.state.tabs[0]));
+}
+
+#[test]
+fn each_note_keeps_its_caret_and_scroll_across_tabs_and_launches() {
+    let dir = fixture();
+    let lines: String = (0..200).map(|i| format!("line {i}\n\n")).collect();
+    dir.file("workspace/Long.md", &lines);
+    let mut rt = launch(&dir);
+    rt.click("Long.md");
+    settle(&mut rt);
+    let caret = lines.find("line 120").unwrap();
+    rt.update(move |s: &mut State, tx| {
+        s.notes[0].edit.set_caret(caret);
+        let pane = s.pane().scroller();
+        tx.scroll_to_instant(pane, 0.0, 900.0);
+    });
+    settle(&mut rt);
+    let at = rt.state.scrolled_to();
+    assert!(at > 500.0, "{at}");
+
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    assert_eq!(rt.state.scrolled_to(), 0.0, "a new note starts at its top");
+    plain(&mut rt, "note-0");
+    assert_eq!(rt.state.scrolled_to(), at);
+    quit(rt);
+
+    // Lines added above it elsewhere move the caret with its text.
+    dir.file("workspace/Long.md", &format!("new first line\n\n{lines}"));
+    let mut rt = launch(&dir);
+    settle(&mut rt);
+    let note = &rt.state.notes[rt.state.active_note().unwrap()];
+    assert_eq!(note.title, "Long.md");
+    assert!(note.edit.text[note.edit.focus..].starts_with("line 120"));
+    assert!((rt.state.scrolled_to() - at).abs() < 1.0);
+}
+
+#[test]
+fn past_the_limit_the_tab_used_longest_ago_closes() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    rt.state.ui.prefs.editor.tab_limit = 3;
+    // Alpha is on screen. Bravo was used before Charlie and Delta.
+    plain(&mut rt, "note-0");
+    assert_eq!(strip(&rt), ["Alpha", "Charlie", "Delta"]);
+    reopen(&mut rt);
+    assert!(strip(&rt).contains(&"Bravo".to_owned()));
+}
+
+#[test]
+fn command_click_in_the_backlinks_opens_behind() {
+    let dir = fixture();
+    dir.file("workspace/Target.md", "# Target\n");
+    dir.file("workspace/Source.md", "[[Target]]");
+    let mut rt = open(&dir, false);
+    rt.click("Target.md");
+    settle(&mut rt);
+    command(&mut rt, ';');
+    wait_for(&mut rt, "backlinks", |rt| {
+        rt.find("backlink-Source.md").is_some()
+    });
+    click_with(&mut rt, "backlink-Source.md", Mods::CMD);
+    assert_eq!(strip(&rt), ["Target", "Source"]);
+    assert_eq!(shown(&rt), "Target");
+}
+
+#[test]
+fn quick_open_leads_with_the_last_tab_and_command_w_closes_the_row() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    plain(&mut rt, "note-2");
+    plain(&mut rt, "note-1");
+    command(&mut rt, 'p');
+    settle(&mut rt);
+    let rows = |rt: &Runtime<State>| -> Vec<String> {
+        rt.state
+            .palette
+            .rows()
+            .map(|(path, _)| path.replace(".md", ""))
+            .take(3)
+            .collect()
+    };
+    assert_eq!(rows(&rt), ["Charlie", "Alpha", "Delta"]);
+
+    command(&mut rt, 'w');
+    settle(&mut rt);
+    assert_eq!(strip(&rt), ["Alpha", "Bravo", "Delta"]);
+    assert!(rt.state.palette.is_open());
+    assert_eq!(rows(&rt)[0], "Alpha");
+    // The query keeps the keyboard, and Return goes to the row shown first.
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(shown(&rt), "Alpha");
+}
+
+/// A note that links to three of the four, one of them twice and one inside code.
+const PLAN: &str = "[[Delta]] then [b](Bravo.md)\n\n[[Delta]] `[[Charlie]]`\n";
+
+#[test]
+fn tabs_save_as_a_note_of_links() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    tab(&mut rt, "note-2", Mods::CMD);
+    right_click(&mut rt, "t-note-2");
+    choose(&mut rt, "save-tabs");
+    assert_eq!(
+        dir.read("workspace/Tab set.md"),
+        "- [[Alpha]]\n- [[Charlie]]\n"
+    );
+    assert_eq!(shown(&rt), "Tab set");
+    // It is waiting for a name.
+    type_text(&mut rt, "Morning");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(
+        dir.read("workspace/Morning.md"),
+        "- [[Alpha]]\n- [[Charlie]]\n"
+    );
+}
+
+#[test]
+fn a_note_of_links_opens_as_a_set_of_tabs() {
+    let dir = fixture();
+    dir.file("workspace/Plan.md", PLAN);
+    let mut rt = four(&dir);
+    rt.click("Plan.md");
+    settle(&mut rt);
+    let plan = rt.state.tabs.last().unwrap().key();
+    right_click(&mut rt, &format!("t-{plan}"));
+    choose(&mut rt, "switch-linked");
+    assert_eq!(strip(&rt), ["Delta", "Bravo"], "the note's order");
+    assert_eq!(shown(&rt), "Delta");
+    // One step brings the others back.
+    reopen(&mut rt);
+    for name in ["Alpha", "Charlie", "Plan"] {
+        assert!(strip(&rt).contains(&name.to_owned()), "{name}");
+    }
+
+    // Only the selected text's links, added to what is open.
+    rt.click("Plan.md");
+    settle(&mut rt);
+    let note = rt.state.active_note().unwrap();
+    rt.update(move |s: &mut State, _| s.notes[note].edit.set_selection(0, "[[Delta]]".len()));
+    assert_eq!(rt.state.note_links(note), ["Delta.md"]);
+}
+
+#[test]
+fn tabs_copy_as_wikilinks() {
+    let dir = fixture();
+    dir.file("workspace/notes/Alpha.md", "another");
+    let mut rt = four(&dir);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let copied = || clipboard.text().map(|text| text.to_string()).unwrap();
+    right_click(&mut rt, "t-note-1");
+    choose(&mut rt, "copy-wikilinks");
+    assert_eq!(copied(), "[[Bravo]]");
+    tab(&mut rt, "note-1", Mods::CMD);
+    right_click(&mut rt, "t-note-1");
+    choose(&mut rt, "copy-wikilinks");
+    // Two files are called Alpha, so the one at the top keeps its path from the root.
+    assert_eq!(copied(), "- [[Alpha]]\n- [[Bravo]]\n");
+}
+
+#[test]
+fn command_click_on_a_search_hit_opens_behind() {
+    let dir = fixture();
+    dir.file("workspace/Target.md", "# Target\n");
+    dir.file("workspace/Source.md", "needle");
+    let mut rt = open(&dir, false);
+    rt.click("Target.md");
+    settle(&mut rt);
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    type_text(&mut rt, "needle");
+    wait_for(&mut rt, "the hit", |rt| {
+        rt.find("workspace-hit:Source.md:1").is_some()
+    });
+    click_with(&mut rt, "workspace-hit:Source.md:1", Mods::CMD);
+    assert_eq!(strip(&rt), ["Target", "Source"]);
+    assert_eq!(shown(&rt), "Target");
+}
+
+#[test]
+fn a_file_in_the_tree_opens_what_it_links_to() {
+    let dir = fixture();
+    dir.file("workspace/Bravo.md", "bravo");
+    dir.file("workspace/Plan.md", "[[Alpha]] [[Bravo]]");
+    let mut rt = open(&dir, false);
+    right_click(&mut rt, "Plan.md");
+    choose(&mut rt, "open-linked");
+    assert_eq!(strip(&rt), ["Alpha", "Bravo"]);
+    assert_eq!(shown(&rt), "Alpha");
+}

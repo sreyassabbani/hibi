@@ -17,7 +17,8 @@ const MEASURE: &str = r#"(() => {
     const main = document.querySelector('main');
     const height = main.getBoundingClientRect().height;
     const bottoms = Array.from(main.children, e => e.getBoundingClientRect().bottom);
-    return JSON.stringify([height, bottoms]);
+    const breaks = Array.from(main.querySelectorAll(':scope > .page-break'), e => e.getBoundingClientRect().top);
+    return JSON.stringify([height, bottoms, breaks]);
 })()"#;
 
 pub(super) struct Print {
@@ -151,11 +152,11 @@ impl Print {
     }
 
     fn capture(&mut self, layout: &str) -> Result<(), String> {
-        let (height, blocks): (f64, Vec<f64>) =
+        let (height, blocks, breaks): (f64, Vec<f64>, Vec<f64>) =
             serde_json::from_str(layout).map_err(|err| err.to_string())?;
         let height = height.ceil().max(1.0);
         let page = self.paper.height - 2.0 * MARGIN;
-        let cuts = page_breaks(height, page, &blocks)?;
+        let cuts = page_breaks(height, page, &blocks, &breaks)?;
         self.work = Work::Capture(Capture {
             rx: self.slice(cuts[0], cuts[1]),
             cuts,
@@ -195,7 +196,9 @@ fn answer<T>(rx: &Receiver<Result<T, String>>) -> Option<Result<T, String>> {
     }
 }
 
-fn page_breaks(height: f64, page: f64, blocks: &[f64]) -> Result<Vec<f64>, String> {
+/// Where to cut a page `height` tall into sheets: at a forced break, or else after the last block
+/// that ends in the bottom quarter of the sheet.
+fn page_breaks(height: f64, page: f64, blocks: &[f64], forced: &[f64]) -> Result<Vec<f64>, String> {
     let mut cuts = vec![0.0];
     while *cuts.last().unwrap() < height {
         if cuts.len() > MAX_PAGES {
@@ -203,7 +206,14 @@ fn page_breaks(height: f64, page: f64, blocks: &[f64]) -> Result<Vec<f64>, Strin
         }
         let from = *cuts.last().unwrap();
         let end = from + page;
-        let cut = if end >= height {
+        let forced = forced
+            .iter()
+            .copied()
+            .filter(|&y| y > from + 1.0 && y <= end && y < height)
+            .min_by(f64::total_cmp);
+        let cut = if let Some(forced) = forced {
+            forced
+        } else if end >= height {
             height
         } else {
             blocks
@@ -285,4 +295,21 @@ fn paginate(pages: &[Vec<u8>], paper: NSSize, path: PathBuf) -> Result<(), Strin
         return Err("The paginated export exceeds 64 MiB.".into());
     }
     hibi_workspace::write_atomic_bytes(&path, &bytes).map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_breaks;
+
+    #[test]
+    fn a_forced_break_starts_a_sheet_however_short_the_last_one() {
+        assert_eq!(
+            page_breaks(250.0, 100.0, &[], &[30.0, 90.0]).unwrap(),
+            [0.0, 30.0, 90.0, 190.0, 250.0]
+        );
+        assert_eq!(
+            page_breaks(150.0, 100.0, &[80.0], &[]).unwrap(),
+            [0.0, 80.0, 150.0]
+        );
+    }
 }

@@ -39,6 +39,8 @@ pub struct Note {
     /// The text last read from or written to the file (or the initial text of a draft).
     pub original: crate::snapshot::Snapshot,
     pub edit: crate::buffer::Buffer,
+    /// How far the formatted and source columns were last scrolled down it.
+    pub scroll: [f32; 2],
     /// Separate single-line buffer for the editable page title above the note.
     pub title_edit: TextEdit,
     /// Every undo step of `edit`, with the branches its own history drops.
@@ -80,6 +82,7 @@ impl Note {
             tree,
             original,
             edit: edit.into(),
+            scroll: [0.0; 2],
             title_edit,
             vim: Default::default(),
             helix: Default::default(),
@@ -537,6 +540,7 @@ impl State {
             self.tabs.push(tab);
         }
         self.active = Some(tab);
+        self.touch_tab(tab);
     }
 
     /// Reads preferences from `path` instead of the default location.
@@ -580,6 +584,7 @@ impl State {
     /// Adds the shown tab to the Back history, dropping what was ahead of it, as a browser does.
     fn visit(&mut self) {
         let Some(tab) = self.active else { return };
+        self.touch_tab(tab);
         if self.visited.get(self.here) == Some(&tab) {
             return;
         }
@@ -606,8 +611,10 @@ impl State {
     }
 
     pub fn focus_active(&mut self, tx: &mut Tx) {
+        self.open_tabs.as_left = false;
         self.clear_picked();
         self.settle_split();
+        self.trim_tabs();
         let mut remaining = crate::snapshot::BUDGET;
         for (i, note) in self.notes.iter_mut().enumerate() {
             let tab = Tab::Note(i);
@@ -637,6 +644,7 @@ impl State {
         self.visit();
         // Going anywhere in the notes leaves Settings.
         self.ui.open = false;
+        self.sync_scroll(tx);
         if let Some(tab) = self.active {
             tx.scroll_into_view_in("tabs", format!("t-{}", tab.key()));
         }
@@ -663,7 +671,7 @@ impl State {
     /// Closes every tab whose position `keep` refuses, then shows `tab` if the active one closed.
     pub fn keep_tabs(&mut self, tab: Tab, keep: impl Fn(usize) -> bool, tx: &mut Tx) {
         let refused: Vec<Tab> = (self.tabs.iter().enumerate())
-            .filter(|(position, _)| !keep(*position))
+            .filter(|(position, tab)| !keep(*position) && !self.is_pinned(**tab))
             .map(|(_, &tab)| tab)
             .collect();
         if self.active.is_none_or(|active| refused.contains(&active)) {
@@ -672,13 +680,19 @@ impl State {
         self.close_tabs(&refused, tx);
     }
 
-    /// Closes the selected tabs, or else the one on screen.
+    /// Closes the selected tabs, or else the one on screen. The keyboard never closes a pinned
+    /// tab: on one, it moves to the first tab that isn't.
     pub fn close_active(&mut self, tx: &mut Tx) {
         let picked = self.picked_tabs();
         if !picked.is_empty() {
-            self.close_tabs(&picked, tx);
+            self.close_tabs(&self.unpinned(&picked), tx);
         } else if let Some(tab) = self.active {
-            self.close_tabs(&[tab], tx);
+            if !self.is_pinned(tab) {
+                self.close_tabs(&[tab], tx);
+            } else if let Some(&next) = self.unpinned(&self.tabs).first() {
+                self.active = Some(next);
+                self.focus_active(tx);
+            }
         }
     }
 }

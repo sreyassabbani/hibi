@@ -130,6 +130,8 @@ pub struct Split {
 struct Place {
     rect: Live<[f32; 4]>,
     scroll: Cell<ScrollPos>,
+    /// The note the column was last set up for, whose place it records.
+    shown: Cell<Option<usize>>,
 }
 
 #[derive(Default)]
@@ -151,6 +153,8 @@ pub struct Panes {
     motion: crate::view_motion::ViewMotion,
     /// Set for the frame after a view change, which leaves each column where it was scrolled.
     keeps_place: Cell<bool>,
+    /// Set while going to a place in a note, so where it was left doesn't win over the caret.
+    jumping: bool,
 }
 
 impl Default for Place {
@@ -158,6 +162,7 @@ impl Default for Place {
         Self {
             rect: Live::new([0.0; 4]),
             scroll: Cell::default(),
+            shown: Cell::default(),
         }
     }
 }
@@ -328,6 +333,7 @@ impl State {
             .position(|&item| item == left)
             .map_or(self.tabs.len(), |i| i + 1);
         self.tabs.insert(target, tab);
+        self.order_pinned();
     }
 
     /// Keeps splits paired with their own tabs instead of pinning a pane behind unrelated tabs.
@@ -476,6 +482,11 @@ impl State {
 
     fn scrolled(&mut self, pane: Pane, linked: bool, pos: ScrollPos, tx: &mut Tx) {
         let before = self.panes.places[pane.index()].scroll.replace(pos);
+        if let Some(i) = self.panes.places[pane.index()].shown.get()
+            && self.active_note_of(pane.side) == Some(i)
+        {
+            self.notes[i].scroll[pane.part as usize] = pos.offset[1];
+        }
         let lead = &mut self.panes.leads[pane.side as usize];
         if matches!(
             pos.source,
@@ -599,6 +610,34 @@ fn show_caret(s: &State, pane: Pane, tx: &mut Tx) {
 }
 
 impl State {
+    /// The columns are shared by every note they show, so one that now shows another note goes
+    /// back to where that note was left.
+    pub fn sync_scroll(&mut self, tx: &mut Tx) {
+        for side in [Side::Left, Side::Right] {
+            let shown = (side == Side::Left || self.panes.split.is_some())
+                .then(|| self.active_note_of(side))
+                .flatten();
+            for part in [Part::Main, Part::Source] {
+                let pane = Pane { side, part };
+                let place = &self.panes.places[pane.index()];
+                if place.shown.replace(shown) == shown {
+                    continue;
+                }
+                if let Some(i) = shown.filter(|_| !self.panes.jumping) {
+                    let at = self.notes[i].scroll[part as usize];
+                    tx.scroll_to_instant(pane.scroller(), 0.0, at);
+                }
+            }
+        }
+    }
+
+    /// Runs `open`, which goes on to put the caret somewhere in the note it shows.
+    pub fn jump(&mut self, open: impl FnOnce(&mut State)) {
+        self.panes.jumping = true;
+        open(self);
+        self.panes.jumping = false;
+    }
+
     /// Where the pane in use was last drawn, in window points.
     pub fn view_rect(&self) -> [f32; 4] {
         self.panes.places[self.pane().index()].rect.get()
@@ -628,7 +667,8 @@ impl State {
 pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     s.panes.window_focused.set(cx.window_focused());
     s.panes.motion.reduced.set(cx.system_reduced_motion());
-    let keeps_place = s.panes.keeps_place.take();
+    // A restored column is where the note was left, even with the caret elsewhere.
+    let keeps_place = s.panes.keeps_place.take() || s.open_tabs.as_left;
     s.typeset.begin();
     let mut images = s.images.begin();
     let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);

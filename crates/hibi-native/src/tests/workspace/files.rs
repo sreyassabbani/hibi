@@ -53,6 +53,9 @@ fn right_clicking_a_file_lists_its_actions_and_escape_closes_the_menu() {
         "copy-path",
         "copy-absolute-path",
         "reveal",
+        "copy-wikilinks",
+        "open-linked",
+        "switch-linked",
         "delete",
     ];
     assert_eq!(menu_items(&rt), file);
@@ -66,7 +69,11 @@ fn right_clicking_a_file_lists_its_actions_and_escape_closes_the_menu() {
 
     right_click(&mut rt, "notes");
     assert_eq!(menu_items(&rt)[..2], ["new-file", "new-folder"]);
-    assert_eq!(menu_items(&rt)[2..], file);
+    // A folder has nothing to link to or open the links of.
+    let folder: Vec<_> = (file.iter().copied())
+        .filter(|key| !["copy-wikilinks", "open-linked", "switch-linked"].contains(key))
+        .collect();
+    assert_eq!(menu_items(&rt)[2..], folder);
     press(&mut rt, Key::Escape);
 
     // The space below the last row belongs to the workspace.
@@ -250,6 +257,9 @@ fn tab_menus_close_the_right_tabs() {
             "close-right",
             "close-left",
             "split-right",
+            "pin",
+            "copy-wikilinks",
+            "save-tabs",
             "reopen"
         ]
     );

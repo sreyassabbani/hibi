@@ -321,7 +321,8 @@ fn lowercase_ui_transforms_chrome_and_menu_radii_are_concentric() {
     press(&mut rt, Key::Escape, Mods::default());
     rt.settle_all();
     command(&mut rt, 'p');
-    assert_eq!(names(&rt), ["Field notes.md", "Reading list.md"]);
+    // The note used before the one on screen leads, so Return goes back to it.
+    assert_eq!(names(&rt), ["Reading list.md", "Field notes.md"]);
     assert!(
         rt.elements()
             .iter()

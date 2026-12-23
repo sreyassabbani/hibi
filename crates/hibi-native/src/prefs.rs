@@ -139,9 +139,12 @@ pub struct Editor {
     pub indent: Indent,
     /// Points of space beside the text, a multiple of 4 up to [`Self::MAX_PADDING`].
     pub padding: u64,
+    /// The most tabs kept open before the ones used longest ago close. 0 is no limit.
+    pub tab_limit: u64,
 }
 
 impl Editor {
+    pub const TAB_LIMITS: [u64; 4] = [0, 5, 10, 20];
     pub const MAX_PADDING: u64 = 96;
     pub const DEFAULT_PADDING: u64 = hibi_theme::metrics::EDITOR_PADDING as u64;
 }
@@ -164,6 +167,7 @@ impl Default for Editor {
             tab_indents: true,
             indent: Indent::default(),
             padding: Self::DEFAULT_PADDING,
+            tab_limit: 0,
         }
     }
 }
@@ -379,6 +383,13 @@ impl Prefs {
                 .and_then(Value::as_u64)
                 .filter(|p| *p <= Editor::MAX_PADDING)
                 .unwrap_or(defaults.padding),
+            tab_limit: prefs
+                .root
+                .get(EDITOR)
+                .and_then(|t| t.get("tabLimit"))
+                .and_then(Value::as_u64)
+                .filter(|n| Editor::TAB_LIMITS.contains(n))
+                .unwrap_or(defaults.tab_limit),
         };
         let all_files = flag(WORKSPACE, "showAllFiles", true);
         let tool = |name| {
@@ -506,6 +517,7 @@ impl Prefs {
         table.insert("tabIndents".into(), self.editor.tab_indents.into());
         table.insert("indent".into(), self.editor.indent.text().into());
         table.insert("padding".into(), self.editor.padding.into());
+        table.insert("tabLimit".into(), self.editor.tab_limit.into());
         object(&mut root, WORKSPACE).insert("showAllFiles".into(), self.all_files.into());
         let table = object(&mut root, TOOLS);
         for (name, path) in [

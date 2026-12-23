@@ -110,6 +110,12 @@ fn index() -> Vec<Entry> {
         ),
         entry(
             Section::Editor,
+            "setting-tab-limit",
+            "Tab limit",
+            "close old tabs maximum automatically",
+        ),
+        entry(
+            Section::Editor,
             "setting-autosave-enabled",
             "Autosave",
             "saving drafts files",

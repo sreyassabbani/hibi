@@ -516,7 +516,13 @@ fn activate(s: &mut State, path: &str, line: usize, tx: &mut Tx) {
     {
         return;
     }
-    s.open_workspace_file(path, tx);
+    // ⌘-click lines the file up without leaving the one on screen.
+    if tx.mods().cmd {
+        s.open_behind(path);
+        s.search.selected = Some((path.into(), line));
+        return;
+    }
+    s.jump(|s| s.open_workspace_file(path, tx));
     if s.error.is_some() {
         s.search.invalidate();
         return;
@@ -671,6 +677,10 @@ fn file_rows(search: &Search, file: &FileHits, hide_md: bool, theme: &Colors, k:
                     move |s: &mut State, tx| activate(s, &path, line, tx)
                 })
                 .build(k)
+                .on_middle_press({
+                    let path = path.clone();
+                    move |s: &mut State, _: &mut Tx| s.open_behind(&path)
+                })
                 .key(row_key(path, line))
                 .radius(0.0)
                 .description(format!("Line {line}"))

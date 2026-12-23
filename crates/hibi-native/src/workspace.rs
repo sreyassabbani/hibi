@@ -553,6 +553,7 @@ impl State {
             .map(Watcher::drain);
         let mut visible = changes.is_some_and(|c| !c.is_empty() && self.apply_changes(c));
         visible |= self.autosave_tick(now, tx);
+        self.sync_scroll(tx);
         if std::mem::take(&mut self.open_tabs.focus) && !self.modal() && !self.ui.open {
             tx.focus_when_shown(self.editor(), false);
         }

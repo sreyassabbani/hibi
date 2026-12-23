@@ -775,3 +775,29 @@ fn the_static_folder_command_opens_the_dialog_set_to_a_folder() {
     command(&mut rt, 'n');
     assert_eq!(rt.state.tabs.len(), tabs);
 }
+
+#[test]
+fn several_notes_make_one_page_and_typeset_files_are_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for (name, text) in [
+        ("One.md", "# One\n"),
+        ("Two.txt", "plain <two>"),
+        ("Three.typ", "= 3"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let mut state = State::load(None).unwrap().with_prefs(None);
+    state.open_workspace(&root).unwrap();
+    state.open_file(&root.join("One.md")).unwrap();
+    let note = state.active_note().unwrap();
+    state.notes[note].edit.amend_text("# One, not saved\n");
+
+    let chosen = state.chosen_entries(&["One.md".into(), "Two.txt".into(), "Three.typ".into()]);
+    let (bodies, left_out) = combined(&state, chosen);
+    assert_eq!(left_out, ["Three.typ"]);
+    let page = join(&MarkdownHtml::new().unwrap(), bodies).unwrap();
+    let (one, two) = page.split_once("<div class=\"page-break\"></div>").unwrap();
+    assert!(one.contains("One, not saved"), "{one}");
+    assert!(two.contains("plain &lt;two&gt;"), "{two}");
+}

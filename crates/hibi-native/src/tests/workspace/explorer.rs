@@ -391,6 +391,8 @@ fn the_menu_of_a_selection_acts_on_all_of_it() {
             "move",
             "copy-path",
             "copy-absolute-path",
+            "copy-wikilinks",
+            "export-pdf",
             "delete"
         ]
     );

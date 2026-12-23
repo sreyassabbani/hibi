@@ -62,32 +62,72 @@ pub fn quick_open_items(s: &State) -> Vec<Item> {
         (Origin::File(path), Some(root)) => path.starts_with(root),
         _ => false,
     };
-    let open_file = |rel: &str| {
-        let path = root.map(|root| root.join(rel));
-        s.tabs.iter().any(|tab| match tab {
-            Tab::Note(i) => matches!(
-                (&s.notes[*i].origin, &path),
-                (Origin::File(p), Some(path)) if p == path
-            ),
-            Tab::Blank(_) => false,
-            Tab::Other(i) => path.as_ref() == Some(&s.others[*i]),
-        })
+    let tab_of = |rel: &str| {
+        let path = root.map(|root| root.join(rel))?;
+        s.tabs
+            .iter()
+            .copied()
+            .find(|&tab| s.tab_path(tab).as_ref() == Some(&path))
     };
-    let files = s.listed_files().into_iter().map(|rel| Item {
-        open: open_file(&rel),
-        recent: None,
-        source: Source::File(rel.clone()),
-        path: rel,
+    // The tab on screen isn't somewhere to go, so the one before it comes first.
+    let recent =
+        |tab: Tab| (s.active != Some(tab) && s.was_used(tab)).then(|| s.used_rank(tab) as u32);
+    let files = s.listed_files().into_iter().map(|rel| {
+        let tab = tab_of(&rel);
+        Item {
+            open: tab.is_some(),
+            recent: tab.and_then(recent),
+            source: Source::File(rel.clone()),
+            path: rel,
+        }
     });
     let notes = (0..s.notes.len())
         .filter(|&i| !in_workspace(i))
         .map(|i| Item {
             path: s.notes[i].title.clone(),
             open: s.tabs.contains(&Tab::Note(i)),
-            recent: None,
+            recent: s
+                .tabs
+                .contains(&Tab::Note(i))
+                .then(|| recent(Tab::Note(i)))
+                .flatten(),
             source: Source::Note(i),
         });
     files.chain(notes).collect()
+}
+
+/// Closes the tab of the selected quick-open row and leaves the palette up. Pinned tabs stay.
+pub fn close_selected(s: &mut State, tx: &mut Tx) {
+    let Some(at) = s.palette.selected else { return };
+    let Some(Action::Open(item)) = s
+        .palette
+        .results
+        .get(at)
+        .map(|(i, _)| s.palette.entries[*i].action.clone())
+    else {
+        return;
+    };
+    let tab = s.tabs.iter().copied().find(|&tab| match &item.source {
+        Source::Note(i) => tab == Tab::Note(*i),
+        Source::File(rel) => s
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| s.tab_path(tab) == Some(ws.root.join(rel))),
+    });
+    let Some(tab) = tab.filter(|&tab| !s.is_pinned(tab)) else {
+        return;
+    };
+    s.close_tabs(&[tab], tx);
+    let query = s.palette.query.text.clone();
+    show(s, Mode::QuickOpen);
+    set_query(s, &query);
+    s.palette.selected = s
+        .palette
+        .results
+        .len()
+        .checked_sub(1)
+        .map(|last| at.min(last));
+    tx.focus(QUERY, false);
 }
 
 /// Opens a chosen item in a tab, reusing a blank tab or an existing tab for the same file.
@@ -173,7 +213,7 @@ impl Palette {
         self.query = TextEdit::new("");
         self.targets = entries
             .iter()
-            .map(|e| Target::new(&e.path).open_tab(e.open).recency(e.recent))
+            .map(|e| Target::new(&e.path).open_tab(e.open))
             .collect();
         self.entries = entries;
         self.refilter();
@@ -189,6 +229,12 @@ impl Palette {
             Some(Mode::Commands) => rank_targets(query, &self.targets, usize::MAX),
             _ => rank_targets(query, &self.targets, MAX_FILE_RESULTS),
         };
+        // With nothing typed, open tabs lead in the order they were last used.
+        if self.mode == Some(Mode::QuickOpen) && query.trim().is_empty() {
+            let entries = &self.entries;
+            self.results
+                .sort_by_key(|(i, _)| entries[*i].recent.unwrap_or(u32::MAX));
+        }
         self.find_days();
         // Enter can open a file or a resolved date immediately. A completion must be chosen.
         self.selected = self
