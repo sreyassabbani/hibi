@@ -20,6 +20,36 @@ def also(name):
     return step
 
 
+def story(c):
+    """The top of the README: one note, from an empty page to a finished one."""
+    c.wait(0.7)
+    c.zoom(1.36, (650, 300), lead=0.2)
+    c.type("Sun by ten. Counted **31 common blues** before lunch.\n\n", pace=0.043)
+    c.type("/math", pace=0.08)
+    c.wait(0.45)
+    c.press("Enter", show=False)
+    c.wait(0.2)
+    c.type("N(t) = \\frac{K}{1 + Ae^{-rt}}", pace=0.055)
+    c.wait(0.4)
+    c.press("Down", show=False)
+    c.type("\n\n- [ ] Label the photos\nCheck the count", pace=0.05)
+    c.wait(0.4)
+    c.click((313, 307))
+    c.wait(0.5)
+    c.move((269.5, 306))
+    c.wait(0.2)
+    c.drag((300, 354), seconds=0.7)
+    c.wait(0.5)
+    c.move((560, 470))
+    c.wide()
+    c.wait(3.8)
+
+
+def math_still(c):
+    c.press("cmd", "shift", "\\")
+    c.wait(1.0)
+
+
 def writing(c):
     c.wait(0.7)
     c.zoom(1.36, (650, 440))
@@ -86,30 +116,18 @@ def split(c):
     c.wait(2.2)
 
 
-def themes(c):
-    c.wait(0.6)
-    c.click("open-settings")
-    c.wait(0.3)
-    c.zoom(1.36, (800, 430), lead=0)
-    c.wait(0.4)
-    c.click("mode-light")
-    c.wait(0.8)
-    c.click("dark-scheme-trigger")
-    c.wait(0.4)
-    c.click("dark-scheme-option-catppuccin-mocha")
-    c.wait(0.5)
-    c.click("mode-dark")
-    c.wait(0.7)
-    c.wide()
-    c.click("settings-back")
-    c.wait(2.2)
+def as_it_is(c):
+    c.wait(0.2)
 
 
 CLIPS = {
+    "story": (story, WING, {"open_note": "North bank.md", "blank": True, "theme": "catppuccin-frappe"}),
+    "math-still": (math_still, DUSK, {"open_note": "Population model.md", "theme": "hibi-dark"}),
+    "themes-still": (as_it_is, PAPER, *({"open_note": "Common blue.md", "theme": theme} for theme in
+                     ("catppuccin-latte", "nord", "catppuccin-frappe", "hibi-dark"))),
     "writing": (writing, WING, {"theme": "catppuccin-frappe"}),
     "math": (math, DUSK, {"open_note": "Population model.md", "theme": "hibi-dark"}),
     "blocks": (blocks, PAPER, {"theme": "hibi-light"}),
     "split": (split, WING, {"open_note": "Population model.md", "theme": "catppuccin-mocha",
                             "setup": [also("reading"), also("population")]}),
-    "themes": (themes, DUSK, {"open_note": "Common blue.md"}),
 }

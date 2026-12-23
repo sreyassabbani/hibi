@@ -11,7 +11,7 @@ Rune plays each clip's script against the real app and captures the bare window 
 file then adds what a screen recorder would: a backdrop, the traffic lights, a pointer, key
 caps and a camera. It needs ffmpeg. The clips themselves are in clips.py.
 
-Each clip becomes a WebP for the README and a sharper 60 fps MP4, which Git ignores.
+Names ending in -still become one picture. Each other clip becomes a WebP for the README and a sharper 60 fps MP4, which Git ignores.
 """
 
 import bisect
@@ -53,10 +53,10 @@ def minimum_jerk(u):
 class Clip:
     """One recording, written as what a person does. `t` is when the next thing happens."""
 
-    def __init__(self, app, work, theme=None, open_note="Meadow walk.md", setup=()):
+    def __init__(self, app, work, theme=None, open_note="Meadow walk.md", setup=(), blank=False):
         self.app, self.work, self.theme = app, work, theme
         self.notes = work / "Field notebook"
-        shutil.copytree(HERE / "notes", self.notes)
+        self.blank = self.notes / open_note if blank else None
         self.random = random.Random(7)
         self.events, self.path, self.clicks, self.caps, self.shots = [], [], [], [], []
         self.typing = []
@@ -87,6 +87,11 @@ class Clip:
         self.event(type="key", name=name, **mods)
 
     def run(self, *args):
+        # The app saves as it goes, so every run starts from the notes as they were.
+        shutil.rmtree(self.notes, ignore_errors=True)
+        shutil.copytree(HERE / "notes", self.notes)
+        if self.blank:
+            self.blank.write_text("")
         script = self.work / "script.json"
         script.write_text(json.dumps(sorted(self.events, key=lambda e: e["t"])))
         env = {**os.environ, "HIBI_NATIVE_DATA_DIR": str(self.work)}
@@ -249,9 +254,8 @@ def rounded(w, h, radius):
     return np.asarray(mask.resize((w, h), Image.LANCZOS), np.float32) / 255
 
 
-def backdrop(colors):
-    """A soft mesh of colours with the window's shadow on it, at capture size."""
-    w, h = CANVAS[0] * SRC, CANVAS[1] * SRC
+def mesh(colors, w, h):
+    """A soft blend of colours."""
     y, x = np.mgrid[0 : h // 10, 0 : w // 10].astype(np.float32)
     x, y = x / (w // 10), y / (h // 10)
     total = np.zeros((*x.shape, 3), np.float32)
@@ -260,8 +264,13 @@ def backdrop(colors):
         near = np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * spread**2))[..., None]
         total += near * bgr(color)
         weight += near
-    image = cv2.resize(total / weight, (w, h), interpolation=cv2.INTER_CUBIC)
+    return cv2.resize(total / weight, (w, h), interpolation=cv2.INTER_CUBIC)
 
+
+def backdrop(colors):
+    """The mesh with the window's shadow on it, at capture size."""
+    w, h = CANVAS[0] * SRC, CANVAS[1] * SRC
+    image = mesh(colors, w, h)
     ox, oy = (round(v * SRC) for v in ORIGIN)
     ww, wh = WINDOW[0] * SRC, WINDOW[1] * SRC
     for sigma, drop, strength in ((30, 24, 0.42), (5, 3, 0.22)):
@@ -369,13 +378,65 @@ def pointer_at(clip, t):
     return x, y, 1 - 0.12 * press, shown
 
 
+class Stage:
+    """The backdrop with the window on it, and views of the two together."""
+
+    def __init__(self, colors):
+        self.scene = backdrop(colors)
+        self.size = w, h = WINDOW[0] * SRC, WINDOW[1] * SRC
+        ox, oy = (round(v * SRC) for v in ORIGIN)
+        self.window = self.scene[oy : oy + h, ox : ox + w]
+        self.behind = self.window.copy()
+        corner = 12 * SRC
+        self.mask = rounded(w, h, corner)[..., None]
+        ends = slice(None, corner), slice(-corner, None)
+        self.corners = [(a, b) for a in ends for b in ends]
+
+    def show(self, frame):
+        traffic_lights(frame)
+        for at in self.corners:
+            frame[at] = frame[at] * self.mask[at] + self.behind[at] * (1 - self.mask[at])
+        self.window[:] = frame
+
+    def view(self, cx, cy, w):
+        """The picture `w` points wide around a point, with its pixels per point and offset."""
+        big = (OUT[0] * SUPER, OUT[1] * SUPER)
+        k = big[0] / w
+        shift = (big[0] / 2 - cx * k, big[1] / 2 - cy * k)
+        matrix = np.array([[k / SRC, 0, shift[0]], [0, k / SRC, shift[1]]])
+        return cv2.warpAffine(self.scene, matrix, big, flags=cv2.INTER_CUBIC,
+                              borderMode=cv2.BORDER_REPLICATE), k, shift  # fmt: skip
+
+
+def still(clips, colors, out):
+    """One picture. Several clips share the window, cut on a slant."""
+    shots = []
+    for clip in clips:
+        snap = clip.work / "snap.png"
+        clip.run("--snap", snap, "--at", round(clip.t, 3), "--scale", SRC)
+        shots.append(cv2.imread(str(snap)).astype(np.float32))
+    stage = Stage(colors)
+    w, h = stage.size
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    lean = x + (y - h / 2) * 0.26
+    frame = shots[0]
+    for i, shot in enumerate(shots[1:], 1):
+        after = np.clip(lean - w * i / len(shots) + 0.5, 0, 1)[..., None]
+        frame = frame * (1 - after) + shot * after
+    stage.show(frame := np.clip(frame + 0.5, 0, 255).astype(np.uint8))
+    view, *_ = stage.view(CANVAS[0] / 2, CANVAS[1] / 2, CANVAS[0])
+    view = cv2.cvtColor(cv2.resize(view, OUT, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+    Image.fromarray(view).save(out.with_suffix(".webp"), quality=90, method=6)
+
+
 def render(clip, colors, out):
     seconds = clip.t - SETUP
     frames = round(seconds * FPS)
     raw, master = clip.work / "raw.mp4", clip.work / "master.mkv"
     clip.run("--start", SETUP, "--frames", frames, "--scale", SRC, "--video", raw, "--crf", 6)
 
-    size = (WINDOW[0] * SRC, WINDOW[1] * SRC)
+    stage = Stage(colors)
+    size = stage.size
     reader = subprocess.Popen(
         ["ffmpeg", "-v", "error", "-i", raw, "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
         stdout=subprocess.PIPE,
@@ -385,35 +446,15 @@ def render(clip, colors, out):
          "-r", str(FPS), "-i", "-", "-c:v", "libx264rgb", "-qp", "0", "-preset", "ultrafast", master],
         stdin=subprocess.PIPE,
     )  # fmt: skip
-    scene = backdrop(colors)
-    ox, oy = (round(v * SRC) for v in ORIGIN)
-    place = scene[oy : oy + size[1], ox : ox + size[0]]
-    behind = place.copy()
-    corner = 12 * SRC
-    mask = rounded(*size, corner)[..., None]
-    rim = mask - cv2.erode(mask[..., 0], np.ones((3, 3)), borderValue=0)[..., None]
-    rim[: corner, corner:-corner] = 0
-    rim[0:2, corner:-corner] = 1
-    edges = [np.s_[a, b] for a in (np.s_[:corner], np.s_[-corner:]) for b in (np.s_[:corner], np.s_[-corner:])]
     views = camera(clip.shots, frames)
     first = None
     for i in range(frames):
         data = reader.stdout.read(size[0] * size[1] * 3)
         if len(data) < size[0] * size[1] * 3:
             sys.exit(f"the capture stopped at frame {i} of {frames}")
-        frame = np.frombuffer(data, np.uint8).reshape(size[1], size[0], 3).copy()
-        traffic_lights(frame)
-        for edge in edges:
-            frame[edge] = frame[edge] * mask[edge] + behind[edge] * (1 - mask[edge])
-        place[:] = frame
-
+        stage.show(np.frombuffer(data, np.uint8).reshape(size[1], size[0], 3).copy())
         t = SETUP + i / FPS
-        cx, cy, w = views[i]
-        k = OUT[0] * SUPER / w  # drawn pixels per point
-        big = (OUT[0] * SUPER, OUT[1] * SUPER)
-        shift = (big[0] / 2 - cx * k, big[1] / 2 - cy * k)
-        matrix = np.array([[k / SRC, 0, shift[0]], [0, k / SRC, shift[1]]])
-        view = cv2.warpAffine(scene, matrix, big, flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        view, k, shift = stage.view(*views[i])
 
         x, y, scale, shown = pointer_at(clip, t)
         if shown > 0:
@@ -426,8 +467,8 @@ def render(clip, colors, out):
             if 0 <= age < 1.5:
                 shown = smooth(age / 0.16) * smooth((1.5 - age) / 0.25)
                 layer = keycaps(tuple(labels))
-                left = (big[0] - layer.shape[1]) / 2
-                top = big[1] - layer.shape[0] - 18 * SUPER + (1 - smooth(age / 0.22)) * 14 * SUPER
+                left = (view.shape[1] - layer.shape[1]) / 2
+                top = view.shape[0] - layer.shape[0] - 18 * SUPER + (1 - smooth(age / 0.22)) * 14 * SUPER
                 paint(view, layer, np.array([[1.0, 0, left], [0, 1.0, top]]), shown)
 
         view = cv2.resize(view, OUT, interpolation=cv2.INTER_AREA)
@@ -473,11 +514,17 @@ def main():
     out = Path(os.environ.get("DEMO_OUT", ROOT / "docs/media"))
     out.mkdir(parents=True, exist_ok=True)
     for name in names or CLIPS:
-        make, colors, options = CLIPS[name]
+        make, colors, *takes = CLIPS[name]
         with tempfile.TemporaryDirectory(prefix="hibi-demo-") as work:
-            clip = Clip(Path(app).resolve(), Path(work), **options)
-            make(clip)
-            render(clip, colors, out / name)
+            clips = []
+            for i, options in enumerate(takes):
+                (folder := Path(work, str(i))).mkdir()
+                clips.append(Clip(Path(app).resolve(), folder, **options))
+                make(clips[-1])
+            if name.endswith("-still"):
+                still(clips, colors, out / name)
+            else:
+                render(clips[0], colors, out / name)
         print(name, *(f"{f.suffix} {f.stat().st_size / 1e6:.1f} MB" for f in sorted(out.glob(f"{name}.*"))))
 
 

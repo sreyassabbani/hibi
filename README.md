@@ -4,25 +4,21 @@
 
 hibi is a desktop editor for local notes and documents. this branch is hibi rebuilt from scratch as a mac app in rust. no electron, no browser, no web view around your notes. write in markdown, latex or typst, edit the source, or keep both views side by side.
 
-<img alt="ticking a checkbox, adding a line to a list in markdown, then opening another note by name" src="docs/media/writing.webp" />
+<img alt="writing a note from an empty page: bold text, a typeset equation, and a checklist that gets ticked and reordered" src="docs/media/story.webp" />
 
-## a quick look
+**source and result, side by side.** type latex on the left and it's typeset on the right as you go. [see it typed](docs/media/math.webp).
 
-**source and result, side by side.** type latex on the left and it's typeset on the right as you go.
+<img alt="a note's source on the left and its typeset equation on the right" src="docs/media/math-still.webp" />
 
-<img alt="typing an equation in the source while the formatted note beside it updates" src="docs/media/math.webp" />
+**your colors.** hibi, catppuccin, nord and vscode, for light and dark.
 
-**blocks.** `/` inserts one, and the grip beside it moves it.
+<img alt="one window cut into four colorschemes: catppuccin latte, nord, catppuccin frappé and hibi dark" src="docs/media/themes-still.webp" />
 
-<img alt="inserting a quote from the slash menu, then dragging it below a list" src="docs/media/blocks.webp" />
+**and the rest**, a click away:
 
-**two notes at once.** drag a tab onto the right half of the page.
-
-<img alt="dragging a tab to the right to show two notes side by side" src="docs/media/split.webp" />
-
-**colorschemes.** hibi, catppuccin, nord and vscode, for light and dark.
-
-<img alt="switching to a light colorscheme, then to catppuccin mocha" src="docs/media/themes.webp" />
+- [open any note by name](docs/media/writing.webp) with ⌘P
+- [insert blocks with `/`](docs/media/blocks.webp) and drag them into place
+- [drag a tab to the right](docs/media/split.webp) for two notes at once
 
 ## why this branch exists
 
@@ -31,6 +27,11 @@ the electron app does a lot, and it pays for it. measured on an m4:
 | | electron | native |
 | --- | --- | --- |
 | app size | 375 MB | 48 MB |
+| launch to reading a note | 0.83 s | 0.33 s |
+
+<img alt="what each app shows after launch. at 0.34 seconds native shows the note and electron shows nothing. at 0.56 electron shows an empty window. at 0.84 both show the note." src="docs/media/launch-still.webp" />
+
+<sub>median of 12 warm launches each, timed from the pixels on screen by [launch.py](tools/demo/launch.py).</sub>
 
 the goal is an editor that opens before you notice, keeps up with your typing in long notes, and still feels like hibi: the same themes, the same keyboard, the same files on disk.
 
