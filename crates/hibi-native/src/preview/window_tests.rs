@@ -492,6 +492,50 @@ fn headings_without_tracking_stay_in_place() {
     }
 }
 
+/// Lines with formulas become spacers far from view once measured, like tables.
+#[test]
+fn math_lines_off_screen_keep_their_height() {
+    let source: String = (0..200)
+        .map(|i| {
+            let words = "Words that fill a line. ".repeat(1 + i % 7);
+            format!(
+                "{words}Then $\\frac{{x_{}}}{{2}}$ and $y^2$.\n\n## Part {i} $z$\n\n",
+                i % 3
+            )
+        })
+        .collect();
+    assert!(crate::preview::long(source.len()));
+    let part = &mut varied_runtime(&source, (1050.0, 720.0), false);
+    let whole = &mut varied_runtime(&source, (1050.0, 720.0), true);
+    let lines = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .filter(|el| {
+                el.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("math-line-"))
+            })
+            .count()
+    };
+    // The formulas are set on a worker. Wait until the whole note has all of them.
+    let started = std::time::Instant::now();
+    while lines(whole) < 399 && started.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        part.frame(DT);
+        whole.frame(DT);
+    }
+    for rt in [&mut *part, &mut *whole] {
+        rt.update(|_: &mut State, _| {});
+        settle_frames(rt);
+    }
+    // All but the one that holds the caret.
+    assert_eq!(lines(whole), 399);
+    assert!(lines(part) < 100, "{} lines mounted", lines(part));
+    for dy in [0.0, -2500.0, -6000.0, -1e7, 3000.0, 1e7] {
+        assert_same(part, whole, dy, &format!("wheeled by {dy}"));
+    }
+}
+
 /// Tables off screen become spacers as soon as they have been measured, without a scroll.
 #[test]
 fn tables_off_screen_are_mounted_only_to_be_measured() {

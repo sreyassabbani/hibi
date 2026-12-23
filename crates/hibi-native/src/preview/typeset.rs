@@ -908,6 +908,12 @@ impl Ctx<'_> {
     }
 
     fn set_line(&mut self, lines: Range<usize>, formulas: Vec<Formula>, index: usize) {
+        // Far from view a measured line is only space, and copying its decorations would
+        // read all of the note's.
+        if self.space_over(lines.end, ("math line", &self.src[lines.clone()])) {
+            self.conceal(lines);
+            return;
+        }
         let inside = |r: &Range<usize>| lines.start <= r.start && r.end <= lines.end;
         let local = |r: &Range<usize>| r.start - lines.start..r.end - lines.start;
         let out = &self.out;
