@@ -8,7 +8,7 @@ use rune_kit::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{State, icons};
+use crate::{State, icons, preview::Window};
 
 mod hidden;
 
@@ -443,7 +443,7 @@ fn replace(s: &mut State, all: bool, tx: &mut Tx) {
     }
 }
 
-pub fn highlights(s: &State, i: usize, k: &Kit) -> Vec<TextHighlight> {
+pub fn highlights(s: &State, i: usize, pane: usize, k: &Kit) -> Vec<TextHighlight> {
     if !s.find.open {
         return Vec::new();
     }
@@ -452,20 +452,30 @@ pub fn highlights(s: &State, i: usize, k: &Kit) -> Vec<TextHighlight> {
     paint.bg = k.c.bg_accent.alpha(0.22);
     paint.current_bg = k.c.bg_accent.alpha(0.40);
     paint.current_ring = Some((k.c.bg_accent, 1.0));
-    matches(s, i)
-        .iter()
-        .flat_map(|m| {
-            let active = m.range() == selected;
-            m.segments.iter().enumerate().map(move |(j, range)| {
-                let highlight = paint.highlight(range.clone(), active).radius(0.0).pad(0.0);
-                if active && j == 0 {
-                    highlight.key(ACTIVE_MATCH)
-                } else {
-                    highlight
-                }
-            })
-        })
-        .collect()
+    // A long note paints only near what shows, which is tracked and redrawn on scroll. Typeset
+    // documents aren't tracked, so they paint everything.
+    let window = if s.notes[i].engine().is_none() {
+        s.viewports.window(s, pane, i)
+    } else {
+        Window::everything()
+    };
+    let mut highlights = Vec::new();
+    for m in matches(s, i).iter() {
+        let active = m.range() == selected;
+        for (j, range) in m.segments.iter().enumerate() {
+            // The active match is always there to scroll to.
+            if !active && !window.touches(range.clone()) {
+                continue;
+            }
+            let highlight = paint.highlight(range.clone(), active).radius(0.0).pad(0.0);
+            highlights.push(if active && j == 0 {
+                highlight.key(ACTIVE_MATCH)
+            } else {
+                highlight
+            });
+        }
+    }
+    highlights
 }
 
 fn icon_button(icon: &'static rune::Icon, help: &str, disabled: bool) -> IconButton {

@@ -468,6 +468,74 @@ fn hidden_ranges_match_the_preview() {
 }
 
 #[test]
+fn a_long_note_paints_only_near_what_shows() {
+    let mut source = "Start orchid.\n\n".to_owned();
+    for _ in 0..1_500 {
+        source.push_str("A **separate** line with an orchid.\n\n");
+    }
+    for source_view in [false, true] {
+        let mut s = State::load(None).unwrap().with_prefs(None);
+        if source_view {
+            s.set_views(crate::panes::View::Source);
+        }
+        s.samples();
+        let note = &mut s.notes[0];
+        note.edit = TextEdit::new(&source).into();
+        note.edit.set_caret(0);
+        note.reparse(&s.parser);
+        let mut rt = app(s).headless_runtime((1050.0, 720.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        rt.frame(DT);
+        rt.click(EDITOR);
+        rt.state.notes[0].edit.set_caret(0);
+        command(&mut rt, 'f');
+        type_text(&mut rt, "orchid");
+        count(&rt, "1/1501");
+        let painted = |rt: &Runtime<State>| {
+            let kit = crate::ui::kit(rt.state.ui.scheme(true));
+            highlights(&rt.state, 0, 0, &kit)
+        };
+        let near = painted(&rt);
+        assert!(near.len() > 20 && near.len() < 400, "{}", near.len());
+        assert_eq!(near.iter().filter(|h| h.key.is_some()).count(), 1);
+
+        // Scrolling far down paints there, and the active match stays keyed.
+        let at = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(EDITOR))
+            .unwrap()
+            .rect;
+        for _ in 0..40 {
+            rt.wheel(500.0, 400.0, -600.0);
+            rt.frame(DT);
+            rt.settle_all();
+        }
+        rt.frame(DT);
+        let moved = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some(EDITOR))
+            .unwrap()
+            .rect;
+        assert!(moved[1] < at[1] - 10_000.0, "{at:?} {moved:?}");
+        let far = painted(&rt);
+        let deepest = far.iter().map(|h| h.start).max().unwrap();
+        assert!(deepest > 15_000, "{source_view}: {deepest}");
+        assert_eq!(far.iter().filter(|h| h.key.is_some()).count(), 1);
+
+        // Stepping back wraps to the last match, far from anything painted before.
+        key(&mut rt, Key::Enter, Mods::SHIFT);
+        count(&rt, "1501/1501");
+        let end = painted(&rt);
+        assert!(
+            end.iter()
+                .any(|h| h.key.is_some() && h.start as usize > source.len() - 40)
+        );
+    }
+}
+
+#[test]
 fn one_accent_at_the_end_of_eight_megabytes() {
     let mut text = "Plain Line.\r\n".repeat(8_000_000 / 13);
     let at = text.len();

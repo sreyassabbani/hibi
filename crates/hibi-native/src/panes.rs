@@ -1014,7 +1014,7 @@ fn editor(
         field
     };
     let field = if in_use {
-        field.text_highlights(editor_find::highlights(s, index, kit))
+        field.text_highlights(editor_find::highlights(s, index, pane.index(), kit))
     } else {
         field.text_highlights(mirrored_caret(s, pane, index, theme))
     };
