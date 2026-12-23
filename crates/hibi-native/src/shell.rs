@@ -127,7 +127,7 @@ pub fn header(
         .fill(color(theme.background))
         .child(controls);
     if s.ui.open {
-        return bar.pr(edge).child(crate::settings::title(s, theme, k));
+        return bar.pr(edge).child(crate::settings::title(s, theme));
     }
     let quick = commands::with_shortcut(s, "Quick open", "quick-open");
     let settings = commands::with_shortcut(s, "Settings", "settings");

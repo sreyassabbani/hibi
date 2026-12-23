@@ -283,18 +283,15 @@ fn every_page_opens_and_a_failed_save_keeps_the_old_choice() {
     let path = temp_prefs("unwritable");
     let mut rt = with_prefs(&path);
     command(&mut rt, ',');
-    for page in [
-        "workspace",
-        "editor",
-        "appearance",
-        "hotkeys",
-        "about",
-        "credits",
-    ] {
+    for page in ["workspace", "editor", "appearance", "hotkeys", "about"] {
         rt.click(&format!("settings-{page}"));
         rt.frame(DT);
         assert!(rt.state.ui.error.is_none(), "{page}");
     }
+    rt.click("settings-about");
+    rt.frame(DT);
+    rt.click("about-credits");
+    rt.frame(DT);
     // A file where the preferences folder should be makes saving fail.
     std::fs::create_dir_all(path.parent().unwrap().parent().unwrap()).unwrap();
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -338,19 +335,21 @@ fn electron_shortcuts_come_over_once() {
 }
 
 #[test]
-fn the_settings_sidebar_ends_with_the_versions() {
+fn the_about_page_names_both_versions() {
     let path = temp_prefs("versions");
     let mut rt = with_prefs(&path);
     command(&mut rt, ',');
-    let shown = |line: &str| {
-        rt.elements()
-            .iter()
-            .any(|e| e.text.as_deref() == Some(line))
-    };
-    assert!(shown(concat!("Hibi ", env!("CARGO_PKG_VERSION"))));
+    rt.click("settings-about");
+    rt.frame(DT);
     let manifest = include_str!("../../../Cargo.toml");
     let revision = manifest.split("rev = \"").nth(1).unwrap();
-    assert!(shown(&format!("Rune {}", &revision[..7])));
+    let line = format!(
+        "Native preview {} · Rune {}",
+        env!("CARGO_PKG_VERSION"),
+        &revision[..7]
+    );
+    let elements = rt.elements();
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some(&*line)));
     cleanup(&path);
 }
 
@@ -371,34 +370,12 @@ fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
     });
     rt.frame(DT);
 
-    // Open Settings -> Workspace settings -> click the workspace row.
+    // Open Settings and the folder at the foot of the sidebar.
     command(&mut rt, ',');
-    rt.click("settings-workspace");
-    rt.frame(DT);
-    let (x, y) = rt.find("workspace-item-0").expect("workspace row");
-    rt.pointer_move(x, y);
-    rt.frame(DT);
-    let elements = rt.elements();
-    let element = |key| {
-        elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some(key))
-            .unwrap()
-    };
-    let card = element("workspaces-list");
-    let row = element("workspace-item-0");
-    assert_eq!(row.role, "button");
-    assert!(row.radius > 0.0 && card.radius > row.radius);
-    assert!(row.effective_fill.is_some(), "hover highlights the row");
-    let [x, y, width, height] = row.rect;
-    let [left, top, card_width, card_height] = card.rect;
-    assert!(x > left && y > top);
-    assert!(x + width < left + card_width && y + height < top + card_height);
-
-    rt.click("workspace-item-0");
+    rt.click("settings-ws-0");
     rt.frame(DT);
     assert!(rt.find("workspace-detail").is_some());
-    assert!(rt.find("ws-compilers-group").is_some());
+    assert!(rt.find("ws-different").is_some());
     assert!(rt.find("ws-justfile-group").is_some());
 
     // Pick a Build recipe and verify it persists in the workspace, not in preferences.json.
@@ -510,40 +487,137 @@ fn code_in_a_sentence_has_room_and_a_path_has_no_chip() {
     assert!((room - 8.0).abs() < 0.6, "the chip reserved {room} pt");
 }
 
-#[test]
-fn a_workspace_page_is_named_in_the_title_bar_and_leads_back_to_the_list() {
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("thoughts");
-    std::fs::create_dir_all(&ws).unwrap();
-    let mut rt = with_prefs(&dir.path().join("preferences.json"));
-    rt.update(|s: &mut State, tx| s.switch_workspace(&ws, tx));
+/// A folder with a justfile, open, with a second one in the recent list.
+fn two_folders(dir: &Path) -> (Runtime<State>, PathBuf, PathBuf) {
+    let dir = dir.canonicalize().unwrap();
+    let (math, notes) = (dir.join("math"), dir.join("notes"));
+    for folder in [&math, &notes] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    std::fs::write(math.join("justfile"), "build:\n\ttrue\n\npdfs:\n\ttrue\n").unwrap();
+    let mut rt = with_prefs(&dir.join("preferences.json"));
+    rt.update(|s: &mut State, tx| s.switch_workspace(&math, tx));
     rt.frame(DT);
+    rt.state.recent = vec![math.clone(), notes.clone()];
+    (rt, math, notes)
+}
+
+#[test]
+fn the_folders_wait_at_the_foot_and_each_row_opens_its_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut rt, math, notes) = two_folders(dir.path());
     command(&mut rt, ',');
-    let rect = |rt: &Runtime<State>, key: &str| {
+    let top = |rt: &Runtime<State>, key: &str| {
         let elements = rt.elements();
         let el = elements.iter().find(|e| e.key.as_deref() == Some(key));
-        el.unwrap_or_else(|| panic!("no element {key}")).rect
+        el.unwrap_or_else(|| panic!("no element {key}")).rect[1]
     };
-    let title = rect(&rt, "settings-title");
+    // About ends the pages, well above the folders, and Credits has no row.
+    assert!(top(&rt, "settings-workspaces") - top(&rt, "settings-about") > 100.0);
+    assert!(rt.find("settings-credits").is_none() && rt.find("settings-versions").is_none());
+
+    rt.click("settings-ws-1");
+    rt.frame(DT);
+    assert_eq!(rt.state.ui.selected_workspace.as_deref(), Some(&*notes));
+    assert!(rt.find("ws-display-math").is_some() && rt.find("ws-justfile-group").is_none());
+    assert!(rt.find("ws-open").is_some());
+
+    // General is the way back, and holds autosave.
     rt.click("settings-workspace");
     rt.frame(DT);
-    rt.click("workspace-item-0");
-    rt.frame(DT);
-    assert!(rt.find("settings-title").is_none());
-    let bar = rect(&rt, "toolbar");
-    for key in ["ws-settings-back", "ws-settings-name", "ws-settings-path"] {
-        let [_, y, width, height] = rect(&rt, key);
-        assert!(width > 0.0 && y >= bar[1] && y + height <= bar[1] + bar[3]);
-    }
-    // The button's label starts where the title did.
-    let back = rect(&rt, "ws-settings-back")[0] + hibi_theme::metrics::SPACE_2;
-    assert!((back - title[0]).abs() < 0.6, "{back} and {}", title[0]);
-
-    rt.click("ws-settings-back");
-    rt.frame(DT);
     assert!(rt.state.ui.selected_workspace.is_none());
-    assert!(rt.find("settings-title").is_some());
-    assert!(rt.find("workspace-item-0").is_some());
+    assert!(rt.find("autosave-enabled").is_some());
+
+    // A difference is named under the app's setting and leads to the folder.
+    rt.update(|s: &mut State, _| {
+        s.ui.prefs
+            .edit_workspace(&math, |w| w.keys = Some(prefs::Keybindings::Vim));
+    });
+    rt.click("settings-editor");
+    rt.frame(DT);
+    rt.update(|_: &mut State, tx| tx.scroll_into_view_in("settings-content", "exception-0"));
+    rt.frame(DT);
+    rt.settle_all();
+    rt.click("exception-0");
+    rt.frame(DT);
+    assert_eq!(rt.state.ui.selected_workspace.as_deref(), Some(&*math));
+
+    rt.click("settings-about");
+    rt.frame(DT);
+    rt.click("about-credits");
+    rt.frame(DT);
+    assert_eq!(rt.state.ui.section, crate::settings::Section::Credits);
+}
+
+#[test]
+fn a_folder_that_has_gone_can_be_removed_and_short_windows_keep_every_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut rt, _, notes) = two_folders(dir.path());
+    std::fs::remove_dir_all(&notes).unwrap();
+    command(&mut rt, ',');
+    rt.click("settings-ws-1");
+    rt.frame(DT);
+    rt.click("ws-forget");
+    rt.frame(DT);
+    assert!(rt.find("settings-ws-1").is_none());
+    assert!(rt.state.ui.selected_workspace.is_none());
+
+    // With several folders, the shortest window scrolls them instead of squeezing the pages.
+    rt.state
+        .recent
+        .extend((0..4).map(|i| dir.path().join(i.to_string())));
+    rt.state.ui.window_height.set(420.0);
+    assert!(!crate::settings::folders_pinned(&rt.state));
+}
+
+#[test]
+fn typst_math_read_as_latex_is_offered_once_for_five_seconds() {
+    use crate::settings::offer::reads_as_typst;
+    assert!(reads_as_typst("integral_(-oo)^oo x dif x"));
+    assert!(reads_as_typst("sqrt(2)"));
+    for latex in ["\\int x \\, dx", "E = mc^2", "x_{foo} + moo", "summary(x)"] {
+        assert!(!reads_as_typst(latex), "{latex}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut rt, math, _) = two_folders(dir.path());
+    let note = math.join("Gauss.md");
+    std::fs::write(&note, "$$\nintegral x dif x\n$$\n").unwrap();
+    rt.update(|s: &mut State, _| s.open_file(&note).unwrap());
+    rt.frame(DT);
+    rt.frame(DT);
+    assert!(rt.find("math-toast").is_some());
+    for _ in 0..30 {
+        rt.frame(0.25);
+    }
+    assert!(rt.find("math-toast").is_none(), "gone after five seconds");
+    assert!(!rt.state.ui.prefs.workspace_prefs(&math).typst_display_math);
+}
+
+#[test]
+fn a_recipe_is_found_by_name_or_asked_for_where_you_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut rt, math, _) = two_folders(dir.path());
+    let run = |rt: &mut Runtime<State>, id: &str| {
+        let command = crate::commands::all()
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .run;
+        rt.update(|s, tx| command(s, tx));
+        rt.frame(DT);
+    };
+    // Nothing is called "export", so the palette asks and keeps the answer.
+    run(&mut rt, "workspace-export-just");
+    let mode = crate::palette::Mode::Recipe(crate::justfile::Action::Export);
+    assert_eq!(rt.state.palette.mode(), Some(mode));
+    press(&mut rt, Key::Enter, Mods::default());
+    let prefs = rt.state.ui.prefs.workspace_prefs(&math);
+    assert_eq!(prefs.export_recipe.as_deref(), Some("pdfs"));
+    // "build" needs no question.
+    assert_eq!(prefs.build_recipe, None);
+    run(&mut rt, "workspace-build");
+    assert_eq!(rt.state.palette.mode(), None);
 }
 
 #[test]

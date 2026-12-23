@@ -574,6 +574,10 @@ impl Prefs {
         self.workspaces.get(path.to_string_lossy().as_ref())
     }
 
+    pub fn is_workspace_broken(&self, key: &str) -> bool {
+        self.workspaces.is_broken(key)
+    }
+
     /// Updates the per-workspace override for `path`, removing what is back to its default.
     /// Settings kept in the workspace are written at once. If that fails, [`Self::save`] says why.
     pub fn edit_workspace(&mut self, path: &Path, f: impl FnOnce(&mut WorkspacePrefs)) {

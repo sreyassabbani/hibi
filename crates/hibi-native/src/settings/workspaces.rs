@@ -1,44 +1,45 @@
-//! Global workspace defaults, the list of known workspaces, and each workspace's own overrides.
+//! Settings for one folder: its rows at the foot of the sidebar, its page, and the General page
+//! that stands for every folder.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use hibi_theme::{Colors, metrics};
-use rune::{Current, El, FileDialogOptions, Tx, col, icon, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, ListRow, Select, SelectAppearance, SelectOption,
-    Switch,
-};
+use hibi_theme::{Colors, metrics, type_scale};
+use hibi_workspace::daily::Layout;
+use rune::{El, FileDialogOptions, Icon, TextStyle, Tx, col, el, row, spacer, text};
+use rune_kit::shell::SidebarRow;
+use rune_kit::{Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch};
 
 use super::{
-    change, code_detail, detail_text, display_path, group, path_detail, setting,
-    setting_with_detail, subheading, toggle_row,
+    SELECTION, Section, change, code_detail, detail_text, display_path, group, path_detail,
+    setting, setting_with_detail, subheading, toggle_row,
 };
 use crate::justfile::{self, Action};
-use crate::prefs::{Keybindings, WorkspacePrefs};
+use crate::menus::{self, Target};
+use crate::prefs::{Keybindings, WorkspacePrefs, workspace_key};
 use crate::preview::typeset::{Engine, workspace_compiler};
 use crate::session::State;
 use crate::workspace::folder_name;
-use crate::{UI, color, icons, ui};
+use crate::{SANS, UI, color, icons, ui};
 
 const NONE_ID: &str = "__none__";
 
-/// Opens Settings directly to the overrides pane for `path`.
+/// Opens Settings at the page for `path`.
 pub fn open(s: &mut State, path: PathBuf, tx: &mut Tx) {
     s.ui.open = true;
-    s.ui.section = super::Section::Workspace;
+    s.ui.section = Section::Workspace;
     s.ui.selected_workspace = Some(path);
     s.ui.search.clear();
     tx.scroll_to("settings-content", 0.0, 0.0);
-    tx.focus("ws-settings-back", false);
 }
 
 /// Opens the page for `path` at its Daily notes switch.
 pub(super) fn open_daily(s: &mut State, path: PathBuf, tx: &mut Tx) {
     open(s, path, tx);
-    tx.scroll_into_view_in("settings-content", "ws-daily-group");
+    tx.scroll_into_view_in("settings-content", "ws-setting-daily-notes");
     tx.focus("ws-daily-notes", tx.by_keys());
 }
 
+/// The open folder first, then the recent ones, and whether each is open.
 fn known_workspaces(s: &State) -> Vec<(PathBuf, bool)> {
     let active = s.workspace.as_ref().map(|ws| ws.root.clone());
     let mut list = Vec::new();
@@ -53,11 +54,133 @@ fn known_workspaces(s: &State) -> Vec<(PathBuf, bool)> {
     list
 }
 
-pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
-    if let Some(path) = s.ui.selected_workspace.clone() {
-        return detail(s, &path, theme, k, overlays);
+/// What a folder's own files say about its daily notes: how many there are, and today's name.
+pub struct Evidence {
+    path: PathBuf,
+    count: usize,
+    today: String,
+}
+
+/// Reads the folder whose page has just come up.
+pub(super) fn look(s: &mut State, path: &Path) {
+    let entries = hibi_workspace::scan(path, false).unwrap_or_default();
+    let layout = Layout::detect(entries.iter().map(|e| e.path.as_str()));
+    let count = entries
+        .iter()
+        .filter(|e| layout.date(&e.path).is_some())
+        .count();
+    let today = layout.path(s.daily.today());
+    let today = today.strip_suffix(".md").unwrap_or(&today).to_owned();
+    s.ui.evidence = Some(Evidence {
+        path: path.to_path_buf(),
+        count,
+        today,
+    });
+}
+
+// ---- The sidebar ---------------------------------------------------------------------------
+
+/// What stops a folder's settings from being used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trouble {
+    Missing,
+    Broken,
+}
+
+pub(super) fn trouble(s: &State, path: &Path) -> Option<Trouble> {
+    if !path.is_dir() {
+        Some(Trouble::Missing)
+    } else if s.ui.prefs.is_workspace_broken(&workspace_key(path)) {
+        Some(Trouble::Broken)
+    } else {
+        None
     }
-    let global_rows = vec![
+}
+
+/// The folder a workspace is in, when another one has the same name.
+fn told_apart(known: &[(PathBuf, bool)], path: &Path) -> Option<String> {
+    let name = folder_name(path);
+    let same = known
+        .iter()
+        .filter(|(other, _)| folder_name(other) == name)
+        .count();
+    (same > 1).then(|| path.parent().map(folder_name)).flatten()
+}
+
+/// Whether the foot has room for the folders without squeezing the pages above.
+pub fn pinned(s: &State) -> bool {
+    let rows = known_workspaces(s).len() as f32;
+    s.ui.window_height.get() >= 390.0 + rows * metrics::SIDEBAR_ROW_HEIGHT
+}
+
+/// The heading and a row for each folder. There is no rule: the space sets them apart.
+pub(super) fn sidebar_rows(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
+    let known = known_workspaces(s);
+    if known.is_empty() {
+        return Vec::new();
+    }
+    let heading = text(ui::case(s.ui.prefs.lowercase_ui, "Workspaces"))
+        .key("settings-workspaces")
+        .font(TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(14.0))
+        .color(color(theme.muted))
+        .w_full()
+        .px(metrics::SPACE_4)
+        .pt(metrics::SPACE_4)
+        .pb(metrics::SPACE_2);
+    let mut out = vec![heading];
+    for (i, (path, open)) in known.iter().enumerate() {
+        let selected =
+            s.ui.section == Section::Workspace && s.ui.selected_workspace.as_deref() == Some(path);
+        let trouble = trouble(s, path);
+        let glyph: &'static Icon = if *open {
+            &icons::FOLDER_OPEN
+        } else {
+            &icons::FOLDER
+        };
+        let mut row = SidebarRow::new(folder_name(path))
+            .icon(glyph)
+            .height(metrics::SIDEBAR_ROW_HEIGHT)
+            .selected(selected);
+        if let Some(parent) = told_apart(&known, path) {
+            row = row.detail(parent);
+        }
+        if trouble == Some(Trouble::Broken) {
+            let dot = el()
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(color(theme.status_danger));
+            row = row.trailing(dot.mr(4.0));
+        }
+        let (chosen, menu) = (path.clone(), path.clone());
+        let mut row = row
+            .on_select(move |s: &mut State, _: &mut Tx| {
+                s.ui.section = Section::Workspace;
+                s.ui.selected_workspace = Some(chosen.clone());
+            })
+            .build(k)
+            .key(format!("settings-ws-{i}"))
+            .help(display_path(path))
+            .radius(0.0)
+            .pl(metrics::SPACE_4)
+            .pr(metrics::SPACE_3)
+            .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                menus::open(s, Target::Workspace(menu.clone()), at);
+            });
+        if trouble == Some(Trouble::Missing) {
+            row = row.opacity(0.5);
+        }
+        if selected {
+            row = ui::selected(row, SELECTION, k.c.pressed, 0.0);
+        }
+        out.push(row);
+    }
+    out
+}
+
+// ---- General -------------------------------------------------------------------------------
+
+pub(super) fn general(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let rows = vec![
         toggle_row(
             s,
             theme,
@@ -77,76 +200,508 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
             |p| &mut p.all_files,
         ),
     ];
-    let mut out = col()
-        .key("workspace-settings")
+    col()
+        .key("general-settings")
         .w_full()
-        .child(group(theme, "workspace-group", global_rows).mb(metrics::SPACE_5));
-    let known = known_workspaces(s);
-    if !known.is_empty() {
-        let lower = s.ui.prefs.lowercase_ui;
-        let rows: Vec<El> = known
-            .into_iter()
-            .enumerate()
-            .map(|(i, (path, is_active))| workspace_row(s, i, path, is_active, theme, k))
-            .collect();
-        out = out
-            .child(subheading(theme, &ui::case(lower, "Workspaces")))
-            .child(
-                col()
-                    .key("workspaces-list")
-                    .role("group")
-                    .label("Workspaces")
-                    .w_full()
-                    .padding(metrics::SPACE_1)
-                    .gap(metrics::SPACE_1)
-                    .fill(color(theme.surface))
-                    .border(1.0, color(theme.border))
-                    .radius(metrics::RADIUS_POPOVER)
-                    .children(rows),
-            );
-    }
-    out
+        .gap(metrics::SPACE_5)
+        .child(group(theme, "workspace-group", rows))
+        .child(super::general::saving(s, theme, k, overlays))
 }
 
-fn workspace_row(
+/// Under a setting of the app: the folders that answer it differently, each a link to its page.
+pub(super) fn exceptions(
     s: &State,
-    index: usize,
-    path: PathBuf,
-    is_active: bool,
     theme: &Colors,
+    said: fn(&WorkspacePrefs) -> Option<String>,
+) -> Option<El> {
+    let links: Vec<El> = known_workspaces(s)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (path, _))| {
+            let value = said(&s.ui.prefs.workspace_prefs(&path))?;
+            let line = format!(
+                "{value} {} {}",
+                ui::case(s.ui.prefs.lowercase_ui, "in"),
+                folder_name(&path)
+            );
+            Some(
+                text(line)
+                    .key(format!("exception-{i}"))
+                    .role("button")
+                    .focusable(true)
+                    .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
+                    .color(color(theme.accent))
+                    .on_press(move |s: &mut State, _: &mut Tx| {
+                        s.ui.section = Section::Workspace;
+                        s.ui.selected_workspace = Some(path.clone());
+                    }),
+            )
+        })
+        .collect();
+    (!links.is_empty()).then(|| row().gap(metrics::SPACE_3).flex_wrap().children(links))
+}
+
+// ---- A folder's page ------------------------------------------------------------------------
+
+fn switch(
+    s: &State,
+    path: &Path,
+    key: &str,
+    label: &str,
+    on: bool,
+    field: fn(&mut WorkspacePrefs) -> &mut bool,
     k: &Kit,
 ) -> El {
-    let name = folder_name(&path);
-    let mut meta = String::new();
-    let prefs = s.ui.prefs.workspace_prefs(&path);
-    let has_override = !prefs.is_default();
-    let has_just = justfile::find(&path).is_some();
-    if is_active {
-        meta.push_str(" · Active");
-    }
-    if has_just {
-        meta.push_str(" · justfile detected");
-    }
-    if has_override {
-        meta.push_str(" · Customized");
-    }
-    let detail = path_detail(theme, "", &path, &meta);
-    let description = format!("{}{meta}", display_path(&path));
-    ListRow::new(name.clone())
-        .key(format!("workspace-item-{index}"))
-        .title_with(move |font, ink| {
-            col()
-                .gap(3.0)
-                .child(text(name).font(font).color(ink).truncate())
-                .child(detail)
+    let target = path.to_path_buf();
+    Switch::new(on)
+        .label(ui::case(s.ui.prefs.lowercase_ui, label))
+        .hide_label()
+        .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
+            change(s, |prefs| {
+                prefs.edit_workspace(&target, |wp| {
+                    let value = field(wp);
+                    *value = !*value;
+                })
+            });
         })
-        .leading(icon(&icons::FOLDER, metrics::ICON_SIZE).color(k.c.icon_muted))
-        .chevron()
-        .on_press(move |s: &mut State, tx: &mut Tx| open(s, path.clone(), tx))
         .build(k)
-        .role("button")
-        .description(description)
-        .radius(metrics::RADIUS_CONTROL)
+        .key(key.to_owned())
+}
+
+/// Daily notes and how math is read.
+fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
+    let wp = s.ui.prefs.workspace_prefs(path);
+    let low = s.ui.prefs.lowercase_ui;
+    let daily = s.ui.evidence.as_ref().filter(|e| e.path == path).map(|e| {
+        let before = if e.count > 0 {
+            format!("{} {} ", e.count, ui::case(low, "so far, named like"))
+        } else {
+            format!("{} ", ui::case(low, "Named like"))
+        };
+        code_detail(theme, &before, &e.today, "")
+    });
+    let math_path = path.to_path_buf();
+    let math = SegmentedControl::new(
+        &["LaTeX", "Typst"],
+        Some(usize::from(wp.typst_display_math)),
+    )
+    .label("Display math")
+    .fit()
+    .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
+        change(s, |prefs| {
+            prefs.edit_workspace(&math_path, |wp| wp.typst_display_math = i == 1)
+        });
+    })
+    .build(k)
+    .key("ws-math");
+    vec![
+        setting_with_detail(
+            theme,
+            "ws-setting-daily-notes",
+            &ui::case(low, "Daily notes"),
+            daily,
+            switch(
+                s,
+                path,
+                "ws-daily-notes",
+                "Daily notes",
+                wp.daily_notes,
+                |w| &mut w.daily_notes,
+                k,
+            ),
+        ),
+        setting(
+            theme,
+            "ws-setting-daily-log",
+            &ui::case(low, "Daily log"),
+            ui::case(low, "Links the notes you change today in today’s note."),
+            switch(
+                s,
+                path,
+                "ws-daily-log",
+                "Daily log",
+                wp.daily_notes && wp.daily_log,
+                |w| &mut w.daily_log,
+                k,
+            )
+            .disabled(!wp.daily_notes),
+        ),
+        setting_with_detail(
+            theme,
+            "ws-display-math",
+            &ui::case(low, "Display math"),
+            Some(code_detail(
+                theme,
+                &format!("{} ", ui::case(low, "The language of")),
+                "$$",
+                &format!(" {}", ui::case(low, "blocks. Inline math is always LaTeX.")),
+            )),
+            math,
+        ),
+    ]
+}
+
+/// The folder's justfile, when it has one: whether to use it, and which recipe does what.
+fn build_section(
+    s: &State,
+    path: &Path,
+    theme: &Colors,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) -> Option<El> {
+    let file = justfile::find(path)?;
+    let low = s.ui.prefs.lowercase_ui;
+    let enabled = s.ui.prefs.workspace_prefs(path).justfile_enabled;
+    let mut rows = vec![setting_with_detail(
+        theme,
+        "ws-justfile-row",
+        &ui::case(low, "Use justfile actions"),
+        Some(code_detail(
+            theme,
+            &format!("{} ", ui::case(low, "Found")),
+            &file.file_name().unwrap_or_default().to_string_lossy(),
+            "",
+        )),
+        switch(
+            s,
+            path,
+            "ws-justfile-enabled",
+            "Use justfile actions",
+            enabled,
+            |w| &mut w.justfile_enabled,
+            k,
+        ),
+    )];
+    if enabled {
+        let recipes = justfile::recipes(path);
+        for action in [Action::Build, Action::Export, Action::Clean] {
+            rows.push(recipe_row(s, path, action, &recipes, theme, k, overlays));
+        }
+    }
+    let status = s
+        .just
+        .running
+        .as_ref()
+        .map(|name| code_detail(theme, "Running ", &format!("just {name}"), "…"))
+        .or_else(|| {
+            s.just.last.as_ref().map(|(name, res)| match res {
+                Ok(output) => col()
+                    .gap(metrics::SPACE_1)
+                    .child(
+                        code_detail(theme, "Finished ", &format!("just {name}"), ".")
+                            .color(color(theme.status_success)),
+                    )
+                    .children((!output.is_empty()).then(|| {
+                        text(output.clone())
+                            .font(crate::MONO)
+                            .color(color(theme.muted))
+                            .wrap()
+                    })),
+                Err(err) => text(err.clone())
+                    .font(UI)
+                    .color(color(theme.status_danger))
+                    .wrap(),
+            })
+        });
+    Some(
+        col()
+            .w_full()
+            .child(subheading(theme, &ui::case(low, "Build")))
+            .child(group(theme, "ws-justfile-group", rows))
+            .children(status.map(|st| st.key("ws-justfile-status").mt(metrics::SPACE_3))),
+    )
+}
+
+fn choose_compiler(tx: &mut Tx, path: PathBuf, engine: Engine, directory: PathBuf) {
+    let options = FileDialogOptions {
+        title: format!("Choose {} for this workspace", engine.label()),
+        directory: Some(directory),
+        ..Default::default()
+    };
+    tx.open_files(options, move |s: &mut State, result, _| {
+        if let Ok(Some(paths)) = result
+            && let Some(bin) = paths.into_iter().next()
+        {
+            change(s, |prefs| {
+                prefs.edit_workspace(&path, |w| match engine {
+                    Engine::Typst => w.typst = Some(bin.clone()),
+                    Engine::Latex => w.tectonic = Some(bin.clone()),
+                    Engine::Pandoc => {}
+                });
+            });
+            s.typeset.look_again();
+        }
+    });
+}
+
+fn keys_row(s: &State, path: &Path, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let chosen = s.ui.prefs.workspace_prefs(path).keys;
+    let target = path.to_path_buf();
+    let select = Select::options(
+        "workspace-keys",
+        Keybindings::ALL.map(|keys| SelectOption::new(keys.id(), keys.label())),
+    )
+    .label("Keybindings")
+    .current(Some(chosen.map_or("", Keybindings::id)))
+    .appearance(SelectAppearance::Field)
+    .width(120.0)
+    .open_state(&s.ui.workspace_keys_select, |s: &mut State| {
+        &mut s.ui.workspace_keys_select
+    })
+    .on_choose(move |s: &mut State, id: &str, _: &mut Tx| {
+        change(s, |prefs| {
+            prefs.edit_workspace(&target, |wp| wp.keys = Keybindings::from_id(id))
+        });
+    });
+    let target = path.to_path_buf();
+    let reset = ui::tool(
+        "ws-keys-reset",
+        "Same as everywhere",
+        &icons::RESET,
+        false,
+        k,
+    )
+    .on_press(move |s: &mut State, _: &mut Tx| {
+        change(s, |prefs| {
+            prefs.edit_workspace(&target, |wp| wp.keys = None)
+        });
+    });
+    setting(
+        theme,
+        "ws-keys",
+        &ui::case(low, "Keybindings"),
+        format!(
+            "{} {}",
+            s.ui.prefs.editor.keys.label(),
+            ui::case(low, "everywhere else.")
+        ),
+        row()
+            .gap(metrics::SPACE_2)
+            .center_y()
+            .child(reset)
+            .child(ui::select(select, k, overlays)),
+    )
+}
+
+/// The app's own settings that this folder answers differently, and a way to add one.
+fn different_rows(
+    s: &State,
+    path: &Path,
+    theme: &Colors,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) -> Vec<El> {
+    let wp = s.ui.prefs.workspace_prefs(path);
+    let low = s.ui.prefs.lowercase_ui;
+    let mut rows = Vec::new();
+    if wp.keys.is_some() {
+        rows.push(keys_row(s, path, theme, k, overlays));
+    }
+    if wp.typst.is_some() {
+        rows.push(compiler_row(s, path, Engine::Typst, theme, k));
+    }
+    if wp.tectonic.is_some() {
+        rows.push(compiler_row(s, path, Engine::Latex, theme, k));
+    }
+    let more: Vec<SelectOption> = [
+        ("keys", "Keybindings", wp.keys.is_none()),
+        ("typst", "Typst compiler", wp.typst.is_none()),
+        ("tectonic", "Tectonic compiler", wp.tectonic.is_none()),
+    ]
+    .into_iter()
+    .filter(|(_, _, free)| *free)
+    .map(|(id, label, _)| SelectOption::new(id, ui::case(low, label)))
+    .collect();
+    if more.is_empty() {
+        return rows;
+    }
+    let target = path.to_path_buf();
+    let add = Select::options("ws-add", more)
+        .label("Change a setting here")
+        .placeholder(ui::case(low, "Change a setting…"))
+        .current(None)
+        .appearance(SelectAppearance::Field)
+        .width(184.0)
+        .open_state(&s.ui.add_select, |s: &mut State| &mut s.ui.add_select)
+        .on_choose(move |s: &mut State, id: &str, tx: &mut Tx| {
+            let path = target.clone();
+            match id {
+                "keys" => {
+                    let keys = s.ui.prefs.editor.keys;
+                    change(s, |prefs| {
+                        prefs.edit_workspace(&path, |wp| wp.keys = Some(keys))
+                    });
+                }
+                "typst" => choose_compiler(tx, path.clone(), Engine::Typst, path),
+                "tectonic" => choose_compiler(tx, path.clone(), Engine::Latex, path),
+                _ => {}
+            }
+        });
+    let label = if rows.is_empty() {
+        "Same as everywhere"
+    } else {
+        "The rest is the same as everywhere"
+    };
+    rows.push(
+        row()
+            .key("ws-same")
+            .w_full()
+            .min_h(56.0)
+            .center_y()
+            .child(
+                text(ui::case(low, label))
+                    .font(UI)
+                    .color(color(theme.muted)),
+            )
+            .child(spacer())
+            .child(ui::select(add, k, overlays)),
+    );
+    rows
+}
+
+fn notice(theme: &Colors, title: &str, detail: El, action: El) -> El {
+    row()
+        .key("ws-notice")
+        .role("alert")
+        .w_full()
+        .gap(metrics::SPACE_4)
+        .center_y()
+        .px(metrics::SPACE_4)
+        .py(metrics::SPACE_3)
+        .mb(metrics::SPACE_5)
+        .radius(metrics::RADIUS_POPOVER)
+        .fill(color(theme.status_danger).alpha(0.08))
+        .border(1.0, color(theme.status_danger).alpha(0.35))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    text(title.to_owned())
+                        .font(TextStyle {
+                            weight: 500.0,
+                            ..UI
+                        })
+                        .color(color(theme.ink)),
+                )
+                .child(detail),
+        )
+        .child(action)
+}
+
+fn page_heading(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
+    let place = display_path(path);
+    let end = place.len();
+    let target = path.to_path_buf();
+    let open = s.workspace.as_ref().is_some_and(|ws| ws.root == path);
+    row()
+        .w_full()
+        .min_h(metrics::CONTROL_HEIGHT)
+        .mb(metrics::SPACE_4)
+        .gap(metrics::SPACE_2)
+        .center_y()
+        .child(
+            text(folder_name(path))
+                .key("ws-name")
+                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
+                .color(color(theme.ink))
+                .truncate()
+                .shrink_by(0.0)
+                .max_w(320.0),
+        )
+        .child(
+            ui::path(text(place).font(UI), 0..end, theme)
+                .key("ws-path")
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(spacer())
+        .children((!open && path.is_dir()).then(|| {
+            Button::new(ui::case(s.ui.prefs.lowercase_ui, "Open"))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.ui.open = false;
+                    s.switch_workspace(&target, tx);
+                })
+                .build(k)
+                .key("ws-open")
+        }))
+}
+
+pub(super) fn page(s: &State, path: &Path, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let out = col()
+        .key("workspace-detail")
+        .w_full()
+        .child(page_heading(s, path, theme, k));
+    match trouble(s, path) {
+        Some(Trouble::Missing) => {
+            let gone = path.to_path_buf();
+            let forget = Button::new(ui::case(low, "Remove from list"))
+                .on_press(move |s: &mut State, _: &mut Tx| {
+                    s.forget_workspace(&gone);
+                    s.ui.selected_workspace = None;
+                })
+                .build(k)
+                .key("ws-forget");
+            return out.child(notice(
+                theme,
+                &ui::case(low, "This folder isn’t there"),
+                detail_text(
+                    theme,
+                    ui::case(
+                        low,
+                        "It may have moved, or be on a disk that isn’t connected.",
+                    ),
+                ),
+                forget,
+            ));
+        }
+        Some(Trouble::Broken) => {
+            let file = path.join(".hibi/workspace.json");
+            let show = Button::new(ui::case(low, "Show in Finder"))
+                .on_press(move |s: &mut State, tx: &mut Tx| s.reveal(&file, tx))
+                .build(k)
+                .key("ws-reveal");
+            let rows = folder_rows(s, path, theme, k);
+            return out
+                .child(notice(
+                    theme,
+                    &ui::case(low, "Hibi can’t read this folder’s settings"),
+                    path_detail(
+                        theme,
+                        "",
+                        Path::new(".hibi/workspace.json"),
+                        &ui::case(
+                            low,
+                            " isn’t valid. The defaults are in use until it is fixed.",
+                        ),
+                    ),
+                    show,
+                ))
+                .child(
+                    col()
+                        .w_full()
+                        .opacity(0.5)
+                        .inert()
+                        .child(group(theme, "ws-folder", rows)),
+                );
+        }
+        None => {}
+    }
+    let mut out =
+        out.child(group(theme, "ws-folder", folder_rows(s, path, theme, k)).mb(metrics::SPACE_5));
+    if let Some(section) = build_section(s, path, theme, k, overlays) {
+        out = out.child(section.mb(metrics::SPACE_5));
+    }
+    out.child(subheading(theme, &ui::case(low, "Different here")))
+        .child(group(
+            theme,
+            "ws-different",
+            different_rows(s, path, theme, k, overlays),
+        ))
 }
 
 fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Colors, k: &Kit) -> El {
@@ -202,26 +757,7 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
                 "Choose…"
             })
             .on_press(move |_: &mut State, tx: &mut Tx| {
-                let target = pick_path.clone();
-                let options = FileDialogOptions {
-                    title: format!("Choose {label} for this workspace"),
-                    directory: Some(directory.clone()),
-                    ..Default::default()
-                };
-                tx.open_files(options, move |s: &mut State, result, _| {
-                    if let Ok(Some(paths)) = result
-                        && let Some(bin) = paths.into_iter().next()
-                    {
-                        change(s, |prefs| {
-                            prefs.edit_workspace(&target, |w| match engine {
-                                Engine::Typst => w.typst = Some(bin.clone()),
-                                Engine::Latex => w.tectonic = Some(bin.clone()),
-                                Engine::Pandoc => {}
-                            });
-                        });
-                        s.typeset.look_again();
-                    }
-                });
+                choose_compiler(tx, pick_path.clone(), engine, directory.clone());
             })
             .build(k)
             .key(format!("ws-{key}-choose")),
@@ -245,8 +781,10 @@ fn recipe_row(
     overlays: &mut Vec<El>,
 ) -> El {
     let wp = s.ui.prefs.workspace_prefs(path);
-    let current = action.recipe(&wp).unwrap_or(NONE_ID);
-    let mut options = vec![SelectOption::new(NONE_ID, "Not set")];
+    let low = s.ui.prefs.lowercase_ui;
+    let settled = action.settled(&wp, recipes);
+    let current = settled.as_deref().unwrap_or(NONE_ID);
+    let mut options = vec![SelectOption::new(NONE_ID, ui::case(low, "Not chosen"))];
     for recipe in recipes {
         options.push(SelectOption::new(recipe.clone(), recipe.clone()));
     }
@@ -279,14 +817,14 @@ fn recipe_row(
         });
     let select = crate::ui::select(select, k, overlays);
     let run_path = path.to_path_buf();
-    let run_recipe = action.recipe(&wp).map(str::to_owned);
+    let run_recipe = settled.clone();
     let controls = row()
         .gap(metrics::SPACE_2)
         .center_y()
         .child(select)
         .children(run_recipe.map(|recipe| {
             let busy = s.just.running.is_some();
-            let mut btn = Button::new("Run")
+            let mut btn = Button::new(ui::case(low, "Run"))
                 .on_press(move |s: &mut State, _: &mut Tx| {
                     justfile::run_recipe(s, run_path.clone(), recipe.clone());
                 })
@@ -297,289 +835,16 @@ fn recipe_row(
             }
             btn
         }));
-    let desc = match action {
-        Action::Build => "Run from the Command Palette as “Build workspace”.",
-        Action::Export => "Run from the Command Palette as “Export with justfile”.",
-        Action::Clean => "Run from the Command Palette as “Clean workspace”.",
+    let desc = match (action.recipe(&wp), &settled) {
+        (None, Some(_)) => "Found by its name.",
+        (None, None) => "Asks the first time.",
+        _ => "",
     };
     setting(
         theme,
         &format!("setting-{key}"),
-        action.label(),
-        desc.into(),
+        &ui::case(low, action.label()),
+        ui::case(low, desc),
         controls,
     )
-}
-
-/// Daily notes and their lists of changed notes, which need daily notes on.
-fn daily_group(
-    path: &std::path::Path,
-    wp: &WorkspacePrefs,
-    lower: bool,
-    theme: &Colors,
-    k: &Kit,
-) -> El {
-    let switch = |key: &str, label: &str, on: bool, field: fn(&mut WorkspacePrefs) -> &mut bool| {
-        let target = path.to_path_buf();
-        Switch::new(on)
-            .label(ui::case(lower, label))
-            .hide_label()
-            .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
-                change(s, |prefs| {
-                    prefs.edit_workspace(&target, |wp| {
-                        let value = field(wp);
-                        *value = !*value;
-                    })
-                });
-            })
-            .build(k)
-            .key(key)
-    };
-    let notes = switch("ws-daily-notes", "Daily notes", wp.daily_notes, |wp| {
-        &mut wp.daily_notes
-    });
-    let log = switch(
-        "ws-daily-log",
-        "Daily log",
-        wp.daily_notes && wp.daily_log,
-        |wp| &mut wp.daily_log,
-    )
-    .disabled(!wp.daily_notes);
-    group(
-        theme,
-        "ws-daily-group",
-        vec![
-            setting(
-                theme,
-                "ws-setting-daily-notes",
-                &ui::case(lower, "Daily notes"),
-                String::new(),
-                notes,
-            ),
-            setting(
-                theme,
-                "ws-setting-daily-log",
-                &ui::case(lower, "Daily log"),
-                ui::case(lower, "Links the notes you change today in today’s note."),
-                log,
-            ),
-        ],
-    )
-}
-
-/// The way back to the workspace list, then this workspace and where it is. It sits in the title
-/// bar, where the other pages say "Settings".
-pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: &Kit) -> El {
-    let section = ui::case(s.ui.prefs.lowercase_ui, super::Section::Workspace.label());
-    let parent = Button::new(section.clone())
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .label_with(move |_, ink| text(section).font(UI).color(ink))
-        .on_press(|s: &mut State, tx: &mut Tx| {
-            if let Some(path) = s.ui.selected_workspace.take()
-                && let Some(index) = known_workspaces(s)
-                    .iter()
-                    .position(|(root, _)| *root == path)
-            {
-                let key = format!("workspace-item-{index}");
-                tx.scroll_into_view_in("settings-content", &key);
-                tx.focus(key, false);
-            }
-        })
-        .build(k)
-        .key("ws-settings-back")
-        .px(metrics::SPACE_2);
-    let place = display_path(path);
-    let end = place.len();
-
-    row()
-        .key("workspace-settings-breadcrumbs")
-        .role("navigation")
-        .label("Breadcrumb")
-        .grow(1.0)
-        .min_w(0.0)
-        // The button's padding hangs out, so its label starts where "Settings" does.
-        .ml(-metrics::SPACE_2)
-        .center_y()
-        .gap(metrics::SPACE_1)
-        .child(parent)
-        .child(
-            icon(&icons::CHEVRON_RIGHT, 12.0)
-                .color(color(theme.muted))
-                .mirror_in_rtl()
-                .a11y_hidden(),
-        )
-        .child(
-            text(folder_name(path))
-                .key("ws-settings-name")
-                .current(Current::Page)
-                .font(UI)
-                .color(color(theme.ink))
-                .truncate()
-                // In a narrow window the path gives way first.
-                .shrink_by(0.0)
-                .max_w(240.0)
-                .ml(metrics::SPACE_1),
-        )
-        .child(
-            ui::path(text(place).font(UI), 0..end, theme)
-                .key("ws-settings-path")
-                .truncate()
-                .ml(metrics::SPACE_1),
-        )
-}
-
-fn detail(
-    s: &State,
-    path: &std::path::Path,
-    theme: &Colors,
-    k: &Kit,
-    overlays: &mut Vec<El>,
-) -> El {
-    let lower = s.ui.prefs.lowercase_ui;
-    let wp = s.ui.prefs.workspace_prefs(path);
-    let keys_path = path.to_owned();
-    let keys = Select::options(
-        "workspace-keys",
-        std::iter::once(SelectOption::new(NONE_ID, "Use global setting"))
-            .chain(Keybindings::ALL.map(|keys| SelectOption::new(keys.id(), keys.label()))),
-    )
-    .label("Keybindings")
-    .current(Some(wp.keys.map_or(NONE_ID, Keybindings::id)))
-    .appearance(SelectAppearance::Field)
-    .width(168.0)
-    .open_state(&s.ui.workspace_keys_select, |s: &mut State| {
-        &mut s.ui.workspace_keys_select
-    })
-    .on_choose(move |s: &mut State, id: &str, _: &mut Tx| {
-        change(s, |prefs| {
-            prefs.edit_workspace(&keys_path, |wp| wp.keys = Keybindings::from_id(id))
-        });
-    });
-    let math_path = path.to_owned();
-    let math = Switch::new(wp.typst_display_math)
-        .label("Typst display math")
-        .hide_label()
-        .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
-            change(s, |prefs| {
-                prefs.edit_workspace(&math_path, |wp| {
-                    wp.typst_display_math = !wp.typst_display_math;
-                })
-            });
-        })
-        .build(k);
-    let daily = daily_group(path, &wp, lower, theme, k);
-    let found_just = justfile::find(path);
-    let use_justfile = found_just.is_some() && wp.justfile_enabled;
-    let toggle_path = path.to_path_buf();
-    let just_switch = Switch::new(use_justfile)
-        .disabled(found_just.is_none())
-        .label("Use justfile actions")
-        .hide_label()
-        .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
-            let target = toggle_path.clone();
-            change(s, |prefs| {
-                prefs.edit_workspace(&target, |w| w.justfile_enabled = !w.justfile_enabled);
-            });
-        })
-        .build(k)
-        .key("ws-justfile-enabled");
-    let mut just_rows = vec![setting_with_detail(
-        theme,
-        "ws-justfile-row",
-        &ui::case(lower, "Use justfile actions"),
-        Some(match &found_just {
-            Some(file) => code_detail(
-                theme,
-                "Detected ",
-                &file.file_name().unwrap_or_default().to_string_lossy(),
-                "",
-            ),
-            None => code_detail(theme, "No ", "justfile", " found at this workspace root."),
-        }),
-        just_switch,
-    )];
-    if use_justfile {
-        let recipes = justfile::recipes(path);
-        for action in [Action::Build, Action::Export, Action::Clean] {
-            just_rows.push(recipe_row(s, path, action, &recipes, theme, k, overlays));
-        }
-    }
-    let status_note = s
-        .just
-        .running
-        .as_ref()
-        .map(|name| code_detail(theme, "Running ", &format!("just {name}"), "…"))
-        .or_else(|| {
-            s.just.last.as_ref().map(|(name, res)| match res {
-                Ok(output) => col()
-                    .gap(metrics::SPACE_1)
-                    .child(
-                        code_detail(theme, "Finished ", &format!("just {name}"), ".")
-                            .color(color(theme.status_success)),
-                    )
-                    .children((!output.is_empty()).then(|| {
-                        text(output.clone())
-                            .font(crate::MONO)
-                            .color(color(theme.muted))
-                            .wrap()
-                    })),
-                Err(err) => text(err.clone())
-                    .font(UI)
-                    .color(color(theme.status_danger))
-                    .wrap(),
-            })
-        });
-    let mut out = col()
-        .key("workspace-detail")
-        .w_full()
-        .child(subheading(theme, &ui::case(lower, "Editor")))
-        .child(
-            group(
-                theme,
-                "workspace-editor",
-                vec![
-                    setting(
-                        theme,
-                        "ws-keys",
-                        &ui::case(lower, "Keybindings"),
-                        String::new(),
-                        ui::select(keys, k, overlays),
-                    ),
-                    setting_with_detail(
-                        theme,
-                        "ws-display-math",
-                        &ui::case(lower, "Typst display math"),
-                        Some(code_detail(
-                            theme,
-                            "Use Typst in standalone ",
-                            "$$",
-                            " blocks. Inline math uses LaTeX.",
-                        )),
-                        math,
-                    ),
-                ],
-            )
-            .mb(metrics::SPACE_5),
-        )
-        .child(subheading(theme, &ui::case(lower, "Daily notes")))
-        .child(daily.mb(metrics::SPACE_5))
-        .child(subheading(theme, &ui::case(lower, "Compilers")))
-        .child(
-            group(
-                theme,
-                "ws-compilers-group",
-                vec![
-                    compiler_row(s, path, Engine::Typst, theme, k),
-                    compiler_row(s, path, Engine::Latex, theme, k),
-                ],
-            )
-            .mb(metrics::SPACE_5),
-        )
-        .child(subheading(theme, &ui::case(lower, "Build & justfile")))
-        .child(group(theme, "ws-justfile-group", just_rows));
-    if let Some(status) = status_note {
-        out = out.child(status.key("ws-justfile-status").mt(metrics::SPACE_3));
-    }
-    out
 }

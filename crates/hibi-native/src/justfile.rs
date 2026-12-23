@@ -34,6 +34,18 @@ impl Action {
         }
     }
 
+    /// The recipe chosen for this action, or else the one named after it.
+    pub fn settled(self, prefs: &WorkspacePrefs, recipes: &[String]) -> Option<String> {
+        let name = match self {
+            Self::Build => "build",
+            Self::Export => "export",
+            Self::Clean => "clean",
+        };
+        self.recipe(prefs)
+            .map(str::to_owned)
+            .or_else(|| recipes.iter().find(|r| *r == name).cloned())
+    }
+
     pub fn recipe(self, prefs: &WorkspacePrefs) -> Option<&str> {
         match self {
             Self::Build => prefs.build_recipe.as_deref(),
@@ -153,7 +165,7 @@ impl Runner {
 }
 
 /// Runs a configured `justfile` recipe for `action` on the active workspace in the background.
-pub fn run(s: &mut State, action: Action) {
+pub fn run(s: &mut State, action: Action, tx: &mut rune::Tx) {
     let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
         s.error = Some("Open a workspace first to run a justfile recipe.".into());
         return;
@@ -163,11 +175,9 @@ pub fn run(s: &mut State, action: Action) {
         s.error = Some("No justfile is configured for this workspace.".into());
         return;
     }
-    let Some(recipe) = action.recipe(&prefs).map(str::to_owned) else {
-        s.error = Some(format!(
-            "Choose a {} recipe in Workspace settings first.",
-            action.label()
-        ));
+    // Ask where the person already is, instead of sending them to Settings.
+    let Some(recipe) = action.settled(&prefs, &recipes(&root)) else {
+        crate::palette::open(s, crate::palette::Mode::Recipe(action), tx);
         return;
     };
     run_recipe(s, root, recipe);

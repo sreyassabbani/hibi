@@ -225,6 +225,27 @@ pub fn menu_kit(k: &Kit) -> Kit {
     menu
 }
 
+/// A copy of `k` for toasts. Rune Kit draws a toast without a border, so this one takes its
+/// outline from the elevation, and sits on the page colour: the surface colour is darker than the
+/// page, which makes a card read as a smudge inside its shadow.
+pub fn toast_kit(k: &Kit, theme: &Colors) -> Kit {
+    let mut toast = k.clone();
+    toast.c.layer_01 = color(theme.background);
+    let ring = Shadow {
+        spread: 1.0,
+        color: color(theme.border),
+        ..Shadow::default()
+    };
+    let soft = Shadow {
+        y: 4.0,
+        blur: 12.0,
+        color: color(theme.overlay).alpha(0.18),
+        ..Shadow::default()
+    };
+    toast.elevation.floating = vec![soft, ring];
+    toast
+}
+
 pub fn select(control: Select, k: &Kit, overlays: &mut Vec<El>) -> El {
     let mut listbox = k.clone();
     // Rune insets the options by four points and draws the listbox without a border.

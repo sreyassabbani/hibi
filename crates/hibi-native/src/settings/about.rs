@@ -26,23 +26,6 @@ fn rune_revision() -> &'static str {
         .unwrap_or("unknown")
 }
 
-/// Which Hibi and which Rune this is, at the foot of the settings sidebar.
-pub fn versions(theme: &Colors) -> El {
-    let line = |line: String| {
-        text(line)
-            .font(TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.5))
-            .color(color(theme.muted))
-    };
-    col()
-        .key("settings-versions")
-        .w_full()
-        .px(metrics::SPACE_4)
-        .pb(metrics::SPACE_3)
-        .gap(2.0)
-        .child(line(format!("Hibi {}", env!("CARGO_PKG_VERSION"))))
-        .child(line(format!("Rune {}", rune_revision())))
-}
-
 pub fn about(theme: &Colors, k: &Kit) -> El {
     let small = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(18.0);
     let identity = col()
@@ -59,15 +42,21 @@ pub fn about(theme: &Colors, k: &Kit) -> El {
                 .color(color(theme.ink)),
         )
         .child(
-            text(format!("Native preview {}", env!("CARGO_PKG_VERSION")))
-                .font(small)
-                .color(color(theme.muted)),
+            text(format!(
+                "Native preview {} · Rune {}",
+                env!("CARGO_PKG_VERSION"),
+                rune_revision()
+            ))
+            .key("about-version")
+            .font(small)
+            .color(color(theme.muted)),
         );
     let links = row()
         .key("about-links")
         .w_full()
         .py(metrics::SPACE_3)
         .gap(metrics::SPACE_2)
+        .flex_wrap()
         .children(LINKS.map(|(label, url)| {
             Button::new(label)
                 .variant(ButtonVariant::Ghost)
@@ -77,7 +66,14 @@ pub fn about(theme: &Colors, k: &Kit) -> El {
                     }
                 })
                 .build(k)
-        }));
+        }))
+        .child(
+            Button::new("Credits and licenses")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State, _: &mut Tx| s.ui.section = super::Section::Credits)
+                .build(k)
+                .key("about-credits"),
+        );
     group(theme, "about-group", vec![identity, links])
 }
 

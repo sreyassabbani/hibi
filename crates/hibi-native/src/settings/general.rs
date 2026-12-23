@@ -20,22 +20,6 @@ fn delay_label(seconds: u64) -> String {
 
 pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     let prefs = &s.ui.prefs;
-    let options = Autosave::DELAYS.map(|s| SelectOption::new(s.to_string(), delay_label(s)));
-    let delay = Select::options("autosave-delay", options)
-        .label("Save after")
-        .current(Some(&prefs.autosave.delay.to_string()))
-        .appearance(SelectAppearance::Field)
-        .width(160.0)
-        .disabled(!prefs.autosave.enabled)
-        .open_state(&s.ui.delay_select, |s: &mut State| &mut s.ui.delay_select)
-        .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
-            if let Ok(delay) = id.parse()
-                && Autosave::DELAYS.contains(&delay)
-            {
-                change(s, |prefs| prefs.autosave.delay = delay);
-            }
-        });
-    let delay = crate::ui::select(delay, k, overlays);
     let indent = Select::options(
         "indent-unit",
         Indent::ALL.map(|i| SelectOption::new(i.label(), i.label())),
@@ -97,7 +81,6 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         }
     });
     let view = crate::ui::select(view, k, overlays);
-    let recovery = super::recovery::rows(s, theme, k, overlays);
     col()
         .key("editor")
         .w_full()
@@ -172,32 +155,6 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         ))
         .child(section(
             theme,
-            "Saving",
-            "saving-group",
-            vec![
-                toggle_row(
-                    s,
-                    theme,
-                    k,
-                    "autosave-enabled",
-                    "Autosave",
-                    "Save new drafts once before using autosave.",
-                    |p| &mut p.autosave.enabled,
-                ),
-                setting(
-                    theme,
-                    "setting-autosave-delay",
-                    "Save after",
-                    String::new(),
-                    delay,
-                ),
-            ]
-            .into_iter()
-            .chain(recovery)
-            .collect(),
-        ))
-        .child(section(
-            theme,
             "Layout",
             "layout-group",
             vec![
@@ -268,6 +225,54 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         .child(section(theme, "Keyboard", "keyboard-settings", keyboard(s, theme, k)))
 }
 
+/// Autosave and recovery.
+pub(super) fn saving(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let prefs = &s.ui.prefs;
+    let options = Autosave::DELAYS.map(|s| SelectOption::new(s.to_string(), delay_label(s)));
+    let delay = Select::options("autosave-delay", options)
+        .label("Save after")
+        .current(Some(&prefs.autosave.delay.to_string()))
+        .appearance(SelectAppearance::Field)
+        .width(160.0)
+        .disabled(!prefs.autosave.enabled)
+        .open_state(&s.ui.delay_select, |s: &mut State| &mut s.ui.delay_select)
+        .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+            if let Ok(delay) = id.parse()
+                && Autosave::DELAYS.contains(&delay)
+            {
+                change(s, |prefs| prefs.autosave.delay = delay);
+            }
+        });
+    let delay = crate::ui::select(delay, k, overlays);
+    let recovery = super::recovery::rows(s, theme, k, overlays);
+    section(
+        theme,
+        "Saving",
+        "saving-group",
+        vec![
+            toggle_row(
+                s,
+                theme,
+                k,
+                "autosave-enabled",
+                "Autosave",
+                "Save new drafts once before using autosave.",
+                |p| &mut p.autosave.enabled,
+            ),
+            setting(
+                theme,
+                "setting-autosave-delay",
+                "Save after",
+                String::new(),
+                delay,
+            ),
+        ]
+        .into_iter()
+        .chain(recovery)
+        .collect(),
+    )
+}
+
 /// The choice of keybindings, and the options of the modal ones.
 fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
     let chosen = s.ui.prefs.editor.keys;
@@ -293,11 +298,14 @@ fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
         Keybindings::Vim => "Vim keys, in source view.",
         Keybindings::Helix => "Helix keys: select with a motion, then act on the selection.",
     };
-    let mut rows = vec![setting(
+    let elsewhere =
+        super::workspaces::exceptions(s, theme, |w| w.keys.map(|keys| keys.label().to_owned()));
+    let mut rows = vec![super::setting_with_detail(
         theme,
         "setting-keybindings",
         "Keybindings",
-        description.into(),
+        elsewhere
+            .or_else(|| (!description.is_empty()).then(|| super::detail_text(theme, description))),
         picker,
     )];
     if chosen != Keybindings::Standard {

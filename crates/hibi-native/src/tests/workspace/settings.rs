@@ -6,18 +6,23 @@ use crate::prefs::Keybindings;
 const FILE: &str = "workspace/.hibi/workspace.json";
 
 fn choose_keys(rt: &mut Runtime<State>, keys: &str) {
+    // A folder lists only what it answers differently, so the setting is added first.
+    if rt.find("workspace-keys-trigger").is_none() {
+        rt.click("ws-add-trigger");
+        rt.frame(DT);
+        rt.click("ws-add-option-keys");
+        rt.frame(DT);
+    }
     rt.click("workspace-keys-trigger");
     rt.frame(DT);
     rt.click(&format!("workspace-keys-option-{keys}"));
     rt.frame(DT);
 }
 
-/// Settings → Workspace settings → the open workspace.
+/// Settings → the open folder.
 fn open_page(rt: &mut Runtime<State>) {
     command(rt, ',');
-    rt.click("settings-workspace");
-    rt.frame(DT);
-    rt.click("workspace-item-0");
+    rt.click("settings-ws-0");
     rt.frame(DT);
 }
 
@@ -40,7 +45,8 @@ fn the_settings_page_writes_the_file_and_shows_outside_edits() {
     rt.frame(DT);
     assert_eq!(rt.state.editing_keys(), Keybindings::Helix);
 
-    choose_keys(&mut rt, "__none__");
+    rt.click("ws-keys-reset");
+    rt.frame(DT);
     assert!(!dir.0.join("workspace/.hibi").exists());
     assert_eq!(rt.state.ui.error, None);
 }
@@ -80,15 +86,10 @@ fn a_malformed_file_is_reported_and_left_alone() {
             .unwrap()
             .contains("workspace.json")
     );
-    choose_keys(&mut rt, "vim");
-    assert!(
-        rt.state
-            .ui
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("Couldn’t save")
-    );
+    // The page says so itself, and offers nothing that would write over the file.
+    assert!(rt.find("ws-notice").is_some() && rt.find("ws-reveal").is_some());
+    assert!(rt.find("settings-error").is_none());
+    assert!(rt.find("ws-add-trigger").is_none());
     assert_eq!(dir.read(FILE), "{ broken");
 }
 

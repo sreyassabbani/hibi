@@ -115,37 +115,37 @@ fn index() -> Vec<Entry> {
             "close old tabs maximum automatically",
         ),
         entry(
-            Section::Editor,
+            Section::Workspace,
             "setting-autosave-enabled",
             "Autosave",
             "saving drafts files",
         ),
         entry(
-            Section::Editor,
+            Section::Workspace,
             "setting-autosave-delay",
             "Save after",
             "autosave delay seconds wait",
         ),
         entry(
-            Section::Editor,
+            Section::Workspace,
             "setting-keep-recovery",
             "Keep unsaved text for recovery",
             "crash restore copies unsaved privacy",
         ),
         entry(
-            Section::Editor,
+            Section::Workspace,
             "setting-recovery-days",
             "Delete unclaimed copies after",
             "recovery retention expire",
         ),
         entry(
-            Section::Editor,
+            Section::Workspace,
             "setting-recovery-megabytes",
             "Recovery copies size limit",
             "recovery storage disk space",
         ),
         entry(
-            Section::Editor,
+            Section::Workspace,
             "setting-recovery-open",
             "Open unsaved text at launch",
             "recovery restore startup",
@@ -324,7 +324,7 @@ pub fn field(s: &State, k: &Kit) -> El {
 }
 
 fn pick(s: &mut State, section: Section, key: &str, tx: &mut Tx) {
-    s.ui.section = section;
+    super::show(s, section);
     s.ui.picked = Some((section, key.to_owned()));
     // A hotkey filter would hide the row, so it gives way.
     s.ui.hotkey_filter = Default::default();

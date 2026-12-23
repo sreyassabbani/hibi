@@ -32,6 +32,8 @@ const SEARCH_PAD: (f32, f32) = (12.0, 14.0);
 pub enum Mode {
     QuickOpen,
     Commands,
+    /// Which recipe an action runs in this workspace.
+    Recipe(crate::justfile::Action),
 }
 
 /// One quick-open candidate.
@@ -153,6 +155,7 @@ enum Action {
     },
     /// An index into `commands::all()`.
     Run(usize),
+    Recipe(crate::justfile::Action),
 }
 
 #[derive(Clone)]
@@ -223,10 +226,14 @@ impl Palette {
         let query = self.query.text.as_str();
         self.results = match self.mode {
             // Commands keep their menu order until there is a query to rank by.
-            Some(Mode::Commands) if query.trim().is_empty() => (0..self.entries.len())
-                .filter_map(|i| Some((i, fuzzy_match("", &self.targets[i])?)))
-                .collect(),
-            Some(Mode::Commands) => rank_targets(query, &self.targets, usize::MAX),
+            Some(Mode::Commands | Mode::Recipe(_)) if query.trim().is_empty() => {
+                (0..self.entries.len())
+                    .filter_map(|i| Some((i, fuzzy_match("", &self.targets[i])?)))
+                    .collect()
+            }
+            Some(Mode::Commands | Mode::Recipe(_)) => {
+                rank_targets(query, &self.targets, usize::MAX)
+            }
             _ => rank_targets(query, &self.targets, MAX_FILE_RESULTS),
         };
         // With nothing typed, open tabs lead in the order they were last used.
@@ -316,7 +323,7 @@ impl Palette {
     }
 }
 
-fn open(s: &mut State, mode: Mode, tx: &mut Tx) {
+pub fn open(s: &mut State, mode: Mode, tx: &mut Tx) {
     if s.confirm_quit {
         return;
     }
@@ -352,6 +359,25 @@ pub fn show(s: &mut State, mode: Mode) {
                 action: Action::Run(i),
             })
             .collect(),
+        Mode::Recipe(action) => {
+            let root = s.workspace.as_ref().map(|ws| ws.root.clone());
+            let mut recipes = root
+                .map(|r| crate::justfile::recipes(&r))
+                .unwrap_or_default();
+            // The likely ones first. Choosing is still up to the person.
+            if action == crate::justfile::Action::Export {
+                recipes.sort_by_key(|r| !r.contains("pdf"));
+            }
+            recipes
+                .into_iter()
+                .map(|path| Entry {
+                    path,
+                    open: false,
+                    recent: None,
+                    action: Action::Recipe(action),
+                })
+                .collect()
+        }
     };
     s.palette.days = crate::daily::enabled(s).then(|| (s.daily.today(), crate::daily::layout(s)));
     s.palette.start(mode, entries);
@@ -384,11 +410,12 @@ pub fn close(s: &mut State, tx: &mut Tx) {
 }
 
 fn accept(s: &mut State, index: usize, right: bool, tx: &mut Tx) {
-    let Some(action) = s
+    let Some((name, action)) = s
         .palette
         .results
         .get(index)
-        .map(|(i, _)| s.palette.entries[*i].action.clone())
+        .map(|(i, _)| &s.palette.entries[*i])
+        .map(|entry| (entry.path.clone(), entry.action.clone()))
     else {
         return;
     };
@@ -401,6 +428,24 @@ fn accept(s: &mut State, index: usize, right: bool, tx: &mut Tx) {
         }
         Action::Day { date, .. } => crate::daily::open_day(s, date, tx),
         Action::Run(i) => (commands::all()[i].run)(s, tx),
+        Action::Recipe(action) => {
+            let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
+                return;
+            };
+            use crate::justfile::Action as Just;
+            let saved = crate::settings::change(s, |prefs| {
+                prefs.edit_workspace(&root, |w| match action {
+                    Just::Build => w.build_recipe = Some(name.clone()),
+                    Just::Export => w.export_recipe = Some(name.clone()),
+                    Just::Clean => w.clean_recipe = Some(name.clone()),
+                })
+            });
+            if saved {
+                crate::justfile::run_recipe(s, root, name);
+            } else {
+                s.error = s.ui.error.take();
+            }
+        }
     }
 }
 
@@ -531,6 +576,7 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
     let glyph = match &entry.action {
         Action::Open(_) | Action::Day { .. } => icons::for_file(name),
         Action::Run(i) => category_icon(commands::all()[*i].category),
+        Action::Recipe(_) => &icons::CODE,
     };
 
     let mut copy = col().grow(1.0).min_w(0.0).child(
@@ -606,7 +652,7 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
                 line = line.child(keycaps(&caps, k));
             }
         }
-        Action::Open(_) => {}
+        Action::Open(_) | Action::Recipe(_) => {}
         Action::Day {
             completion, exists, ..
         } => {
@@ -639,9 +685,22 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
             "Search commands…",
             "Close command palette",
         ),
+        Some(Mode::Recipe(_)) => ("Search recipes", "", "Close"),
         _ => ("Search files", "Open file…", "Close quick open"),
     };
     let lower = s.ui.prefs.lowercase_ui;
+    let placeholder = match s.palette.mode {
+        Some(Mode::Recipe(action)) => {
+            use crate::justfile::Action as Just;
+            let name = s.workspace.as_ref().map_or("", |ws| &ws.name);
+            match action {
+                Just::Build => format!("Which recipe builds {name}?"),
+                Just::Export => format!("Which recipe exports {name}?"),
+                Just::Clean => format!("Which recipe cleans {name}?"),
+            }
+        }
+        _ => placeholder.to_owned(),
+    };
     let placeholder = ui::case(lower, placeholder);
     let muted = color(theme.muted);
     let field = text_input(
@@ -723,6 +782,8 @@ fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
             &["↵"],
             if s.palette.mode == Some(Mode::Commands) {
                 "Run"
+            } else if matches!(s.palette.mode, Some(Mode::Recipe(_))) {
+                "Run, and use from now on"
             } else {
                 "Open"
             },
@@ -798,6 +859,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
             lower,
             match mode {
                 Mode::Commands => "No commands found.",
+                Mode::Recipe(_) => "No recipes found.",
                 Mode::QuickOpen if s.palette.entries.is_empty() => {
                     "Open a workspace to search files."
                 }

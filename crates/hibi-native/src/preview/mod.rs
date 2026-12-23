@@ -356,6 +356,9 @@ impl Preview {
                 "Table" => cx.table(i, index),
                 "Image" => cx.image(i, s, index, images),
                 "BlockMath" => {
+                    if !typst_math && crate::settings::offer::reads_as_typst(cx.text(i)) {
+                        s.ui.offer.seen.set(true);
+                    }
                     let drawn = cx.block_math(i, s, index, typst_math);
                     if !drawn {
                         cx.block_math_source(i, if typst_math { "typst" } else { "latex" });

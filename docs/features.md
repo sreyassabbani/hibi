@@ -176,8 +176,8 @@ Markdown.
 
 ## Daily notes
 
-Turn on **Daily notes** for a workspace in **Settings → Workspace settings**. It
-is off by default. Daily notes keep the layout the workspace already uses, such
+Turn on **Daily notes** on a workspace’s page in Settings. It is off by
+default. Daily notes keep the layout the workspace already uses, such
 as `Journal/YYYY/MM/DD.md` or `YYYY-MM-DD.md`, and `YYYY/MM/DD.md` when there
 are none.
 
@@ -256,16 +256,24 @@ window commands.
 
 ## Workspace tools
 
-Open **Settings → Workspace settings** and choose a workspace, or right-click
-a workspace in the sidebar and choose **Workspace settings…**. Keybindings,
-Typst display math, and the justfile choices are saved in the folder, in
-`.hibi/workspace.json`, so they travel with it. Compiler overrides stay on this
-Mac: a folder never chooses which program runs. Settings saved by earlier
-versions move into the folder the first time they are read. The file is read
-when the workspace opens and when its settings page shows, not while it is
-open. With `just` installed, run configured recipes from the workspace settings
-or the command palette. Recipes read the files on disk. A recipe that takes
-an argument receives the active note’s folder relative to the workspace.
+Workspaces are listed at the foot of the Settings sidebar. Pick one, or
+right-click a workspace and choose **Workspace settings…**. Its page has daily
+notes, the language of `$$` blocks, the justfile choices and what it answers
+differently from the app, such as keybindings or a compiler. Keybindings, math
+and justfile choices are saved in the folder, in `.hibi/workspace.json`, so they
+travel with it. Compiler overrides stay on this Mac: a folder never chooses
+which program runs. Settings saved by earlier versions move into the folder the
+first time they are read. The file is read when the workspace opens and when
+Settings shows, not while it is open.
+
+With `just` installed, run recipes from the workspace's page or the command
+palette. A recipe called `build`, `export` or `clean` is used as is. Otherwise
+the palette asks which one, once. Recipes read the files on disk. A recipe that
+takes an argument receives the active note's folder relative to the workspace.
+
+When a note on screen has Typst math in a `$$` block that is read as LaTeX, a
+notice offers to switch the workspace to Typst. It shows once for each
+workspace until Hibi restarts, and leaves after five seconds.
 
 Standalone Typst previews use installed `typst watch`. Hibi stages unsaved
 edits in a temporary project, retains the last good pages during a compile

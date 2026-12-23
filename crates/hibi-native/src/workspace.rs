@@ -138,6 +138,8 @@ impl State {
 
     /// Takes a folder off the list of known workspaces. The folder itself stays as it is.
     pub fn forget_workspace(&mut self, path: &Path) {
+        // Without a saved list, only the one in memory has it.
+        self.recent.retain(|recent| recent != path);
         if let Some(recents) = &self.recents {
             if let Err(err) = recents.forget(path) {
                 self.error = Some(format!("Couldn’t remove {}. {err}", path.display()));

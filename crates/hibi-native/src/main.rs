@@ -161,8 +161,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         slash::overlay(s, cx, theme, &kit, &mut overlays);
         daily::menu::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
+        settings::offer::overlay(s, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
     }
+    s.ui.window_height.set(cx.window_size().1);
     rune_kit::root(base, overlays)
 }
 
@@ -319,7 +321,9 @@ fn app(state: State) -> App<State> {
             if just && let Some((_, Err(err))) = &s.just.last {
                 s.error = Some(err.clone());
             }
+            let offered = settings::offer::poll(s, now, tx);
             sidebar::poll(s, now, tx)
+                || offered
                 || workspace
                 || synced
                 || images
@@ -429,13 +433,9 @@ fn app(state: State) -> App<State> {
             ("settings-workspace-dark", |s| {
                 settings_scene(s, Mode::Dark, settings::Section::Workspace)
             }),
-            ("settings-workspace-list", |s| {
-                settings_workspace_scene(s, settings::Section::Workspace)
-            }),
-            ("settings-workspace-page", |s| {
-                settings_workspace_scene(s, settings::Section::Workspace);
-                s.ui.selected_workspace = s.workspace.as_ref().map(|ws| ws.root.clone());
-            }),
+            ("settings-folder", settings::scenes::folder),
+            ("settings-folder-trouble", settings::scenes::trouble),
+            ("math-offer", settings::scenes::math_offer),
             ("settings-hotkeys-daily-off", |s| {
                 settings_workspace_scene(s, settings::Section::Hotkeys);
                 s.ui.hotkey_filter = rune::TextEdit::new("to");

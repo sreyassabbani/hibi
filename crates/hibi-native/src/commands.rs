@@ -173,9 +173,10 @@ static COMMANDS: &[Command] = &{
             "file",
             "Build workspace with justfile",
             "",
-            guarded!(|s: &mut State, _: &mut Tx| crate::justfile::run(
+            guarded!(|s: &mut State, tx: &mut Tx| crate::justfile::run(
                 s,
-                crate::justfile::Action::Build
+                crate::justfile::Action::Build,
+                tx
             )),
         ),
         command(
@@ -185,9 +186,10 @@ static COMMANDS: &[Command] = &{
             "file",
             "Export workspace with justfile",
             "",
-            guarded!(|s: &mut State, _: &mut Tx| crate::justfile::run(
+            guarded!(|s: &mut State, tx: &mut Tx| crate::justfile::run(
                 s,
-                crate::justfile::Action::Export
+                crate::justfile::Action::Export,
+                tx
             )),
         ),
         command(
@@ -197,9 +199,10 @@ static COMMANDS: &[Command] = &{
             "file",
             "Clean workspace with justfile",
             "",
-            guarded!(|s: &mut State, _: &mut Tx| crate::justfile::run(
+            guarded!(|s: &mut State, tx: &mut Tx| crate::justfile::run(
                 s,
-                crate::justfile::Action::Clean
+                crate::justfile::Action::Clean,
+                tx
             )),
         ),
         command(

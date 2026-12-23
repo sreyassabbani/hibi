@@ -11,11 +11,15 @@ mod appearance;
 mod dependencies;
 mod general;
 mod hotkeys;
+pub mod offer;
 mod recovery;
+pub mod scenes;
 mod search;
 mod workspaces;
 
 pub use workspaces::open as open_workspace;
+#[cfg(test)]
+pub use workspaces::pinned as folders_pinned;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -50,20 +54,20 @@ pub enum Section {
 }
 
 impl Section {
-    /// Electron's order (`settings-categories.ts`).
+    /// The order of the sidebar and of search results.
     pub const ALL: [Self; 7] = [
         Self::Workspace,
         Self::Editor,
-        Self::Dependencies,
         Self::Appearance,
         Self::Hotkeys,
+        Self::Dependencies,
         Self::About,
         Self::Credits,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::Workspace => "Workspace settings",
+            Self::Workspace => "General",
             Self::Editor => "Editor",
             Self::Dependencies => "Dependencies",
             Self::Appearance => "Appearance",
@@ -87,23 +91,13 @@ impl Section {
 
     fn icon(self) -> &'static Icon {
         match self {
-            Self::Workspace => &icons::FOLDER,
+            Self::Workspace => &icons::SLIDERS,
             Self::Editor => &icons::FILE_TEXT,
             Self::Dependencies => &icons::PACKAGE,
             Self::Appearance => &icons::PANEL_TOP,
             Self::Hotkeys => &icons::KEYBOARD,
-            Self::About => &icons::FILE,
+            Self::About => &icons::INFO,
             Self::Credits => &icons::SCROLL_TEXT,
-        }
-    }
-
-    /// What separates this page from the ones above it: a titled group, a plain rule or nothing.
-    fn divider(self) -> Option<&'static str> {
-        match self {
-            Self::Editor => Some("Editing"),
-            Self::Appearance => Some("Interface"),
-            Self::About => Some(""),
-            Self::Workspace | Self::Dependencies | Self::Hotkeys | Self::Credits => None,
         }
     }
 }
@@ -144,8 +138,14 @@ pub struct Ui {
     pub view_select: SelectState,
     pub indent_select: SelectState,
     pub tab_limit_select: SelectState,
-    /// The workspace whose overrides pane is open under Settings → Workspace settings.
+    /// The folder whose page is showing in place of General.
     pub selected_workspace: Option<std::path::PathBuf>,
+    /// What that folder's files say.
+    evidence: Option<workspaces::Evidence>,
+    pub add_select: SelectState,
+    /// Decides whether the folders can stay at the foot of the sidebar.
+    pub window_height: std::cell::Cell<f32>,
+    pub offer: offer::Offer,
     pub build_recipe_select: SelectState,
     pub export_recipe_select: SelectState,
     pub clean_recipe_select: SelectState,
@@ -198,6 +198,10 @@ impl Ui {
             indent_select: SelectState::new(),
             tab_limit_select: SelectState::new(),
             selected_workspace: None,
+            evidence: None,
+            add_select: SelectState::new(),
+            window_height: Default::default(),
+            offer: Default::default(),
             build_recipe_select: SelectState::new(),
             export_recipe_select: SelectState::new(),
             clean_recipe_select: SelectState::new(),
@@ -282,14 +286,20 @@ impl Ui {
 /// Keeps the window frame and the native menu in step with the settings. Runs on the first frame
 /// and after every handler.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    // However the page was reached, it shows what the workspaces' files say now.
-    let shown =
-        (s.ui.open && s.ui.section == Section::Workspace).then(|| s.ui.selected_workspace.clone());
+    // However a page was reached, it shows what the folders' files say now.
+    let shown = s.ui.open.then(|| {
+        s.ui.selected_workspace
+            .clone()
+            .filter(|_| s.ui.section == Section::Workspace)
+    });
     let arrived = shown != s.ui.shown_workspaces;
     if arrived {
         s.ui.shown_workspaces.clone_from(&shown);
         if let Some(selected) = &shown {
             s.workspace_settings_shown(selected.as_deref());
+            if let Some(path) = selected {
+                workspaces::look(s, path);
+            }
         }
     }
     let daily_notes = crate::daily::enabled(s);
@@ -328,6 +338,7 @@ pub fn find(s: &mut State, tx: &mut Tx) {
         &mut s.ui.export_recipe_select,
         &mut s.ui.clean_recipe_select,
         &mut s.ui.workspace_keys_select,
+        &mut s.ui.add_select,
         &mut s.recovery.days_select,
         &mut s.recovery.size_select,
     ] {
@@ -417,12 +428,18 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         }
     } else {
         for section in Section::ALL {
-            if let Some(title) = section.divider() {
-                list = list.child(nav_divider(&ui::case(lower, title), theme));
+            if section != Section::Credits {
+                list = list.child(nav_row(section, is_current(s, section), lower, k));
             }
-            list = list.child(nav_row(section, s.ui.section == section, lower, k));
         }
-        list = list.footer(about::versions(theme));
+        if workspaces::pinned(s) {
+            let rows = workspaces::sidebar_rows(s, theme, k);
+            list = list.footer(col().w_full().pb(metrics::SPACE_4).children(rows));
+        } else {
+            for el in workspaces::sidebar_rows(s, theme, k) {
+                list = list.child(el);
+            }
+        }
     }
     row()
         .key("settings-sidebar")
@@ -432,23 +449,22 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
         .child(list.build(k).w(metrics::SIDEBAR_WIDTH))
 }
 
-fn nav_divider(title: &str, theme: &Colors) -> El {
-    let rule = el().w_full().h(1.0).fill(color(theme.border)).a11y_hidden();
-    let block = col()
-        .w_full()
-        .px(metrics::SPACE_4)
-        .pt(if title.is_empty() { 6.0 } else { 8.0 })
-        .pb(6.0)
-        .gap(metrics::SPACE_2)
-        .child(rule);
-    if title.is_empty() {
-        return block;
+/// Whether `section`'s row is the one for the page showing. Credits is reached from About, and a
+/// folder's page has its own row.
+fn is_current(s: &State, section: Section) -> bool {
+    match section {
+        Section::Workspace => s.ui.section == section && s.ui.selected_workspace.is_none(),
+        Section::About => matches!(s.ui.section, Section::About | Section::Credits),
+        _ => s.ui.section == section,
     }
-    block.child(
-        text(title)
-            .font(TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(14.0))
-            .color(color(theme.muted)),
-    )
+}
+
+/// Shows one of the app's pages.
+fn show(s: &mut State, section: Section) {
+    s.ui.section = section;
+    if section == Section::Workspace {
+        s.ui.selected_workspace = None;
+    }
 }
 
 fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
@@ -456,7 +472,7 @@ fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
         .icon(section.icon())
         .height(metrics::SIDEBAR_ROW_HEIGHT)
         .selected(selected)
-        .on_select(move |s: &mut State, _: &mut Tx| s.ui.section = section)
+        .on_select(move |s: &mut State, _: &mut Tx| show(s, section))
         .build(k)
         .key(section.key())
         .radius(0.0)
@@ -468,36 +484,32 @@ fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
     row
 }
 
-/// The workspace whose own page is showing.
-fn shown_workspace(s: &State) -> Option<&Path> {
-    s.ui.selected_workspace
-        .as_deref()
-        .filter(|_| s.ui.section == Section::Workspace)
-}
-
-/// What the title bar says over the page: "Settings", or the way back from one workspace's page.
-pub fn title(s: &State, theme: &Colors, k: &Kit) -> El {
-    match shown_workspace(s) {
-        Some(path) => workspaces::breadcrumbs(s, path, theme, k),
-        None => text(ui::case(s.ui.prefs.lowercase_ui, "Settings"))
-            .key("settings-title")
-            .font(UI)
-            .color(color(theme.muted)),
-    }
+/// What the title bar says over the page.
+pub fn title(s: &State, theme: &Colors) -> El {
+    text(ui::case(s.ui.prefs.lowercase_ui, "Settings"))
+        .key("settings-title")
+        .font(UI)
+        .color(color(theme.muted))
 }
 
 fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &scheme.colors;
     let lower = s.ui.prefs.lowercase_ui;
-    // A workspace's page is named in the title bar.
-    let heading = shown_workspace(s)
+    let folder =
+        s.ui.selected_workspace
+            .as_deref()
+            .filter(|_| s.ui.section == Section::Workspace);
+    // A folder's page has its own heading, and says itself when its file can't be read.
+    let heading = folder
         .is_none()
         .then(|| subheading(theme, &ui::case(lower, s.ui.section.label())));
+    let broken = folder
+        .is_some_and(|path| workspaces::trouble(s, path) == Some(workspaces::Trouble::Broken));
     let page = col()
         .key("settings-page")
         .w_full()
         .children(heading)
-        .children(s.ui.error.as_ref().map(|error| {
+        .children(s.ui.error.as_ref().filter(|_| !broken).map(|error| {
             text(error.clone())
                 .key("settings-error")
                 .role("alert")
@@ -507,7 +519,10 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
                 .mb(metrics::SPACE_4)
         }));
     let page = match s.ui.section {
-        Section::Workspace => page.child(workspaces::page(s, theme, k, overlays)),
+        Section::Workspace => page.child(match folder {
+            Some(path) => workspaces::page(s, path, theme, k, overlays),
+            None => workspaces::general(s, theme, k, overlays),
+        }),
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
         Section::Dependencies => page.child(dependencies::page(s, theme, k)),
         Section::Appearance => page.child(appearance(s, scheme, k, overlays)),
