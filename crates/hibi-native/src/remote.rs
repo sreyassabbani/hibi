@@ -11,14 +11,15 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
-use hibi_theme::metrics;
-use rune::{Cx, El, Tx, WakeKey, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Toast, ToastRegion, ToastTimer, glyphs};
+use hibi_theme::{Colors, metrics};
+use rune::{Cx, Edge, El, Spring, Transition, Tx, WakeKey, row, text};
+use rune_headless::toast::Toast;
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, ToastRegion, ToastTimer};
 use serde_json::{Value, json};
 
 use crate::session::{State, Tab};
 use crate::sidebar::resize::{self, Side};
-use crate::ui::tool;
+use crate::ui::{toast_kit, tool};
 use crate::{UI, icons, launch};
 
 const SOCKET: &str = "hibi.sock";
@@ -430,22 +431,23 @@ pub fn bar_label(s: &State) -> Option<&str> {
         .map(|arrival| arrival.label.as_str())
 }
 
-/// The bar along the bottom after tabs arrive.
-pub fn overlay(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) {
+/// The bar along the bottom after tabs arrive: what came and one way back, as wide as that
+/// takes. It is Rune's toast underneath; Rune Kit's has a set width and its own close button.
+pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     let Some(arrival) = &s.remote.arrival else {
         return;
     };
+    let k = &toast_kit(k, theme);
     let undo = Button::new("Undo")
         .variant(ButtonVariant::Neutral)
         .control_size(ControlSize::Regular)
         .on_press(State::undo_arrival)
         .build(k)
         .key("remote-undo");
-    // Our own, so it lines up with Undo and says what it does.
-    let dismiss = tool("remote-dismiss", "Dismiss", &glyphs::CLOSE, false, k)
+    let dismiss = tool("remote-dismiss", "Dismiss", &icons::CLOSE, false, k)
         .on_press(|s: &mut State| s.remote.arrival = None);
-    let body = row()
-        .w_full()
+    // The message is one group and what to do about it another, so the wider gap is between.
+    let message = row()
         .items_center()
         .gap(metrics::SPACE_2)
         .child(rune::icon(&icons::TERMINAL, metrics::ICON_SIZE).color(k.c.icon_muted))
@@ -453,24 +455,40 @@ pub fn overlay(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) {
             text(arrival.label.clone())
                 .font(UI)
                 .color(k.c.text_base)
-                .truncate()
-                .grow(1.0),
-        )
+                .truncate(),
+        );
+    let actions = row()
+        .items_center()
+        .gap(metrics::SPACE_1)
         .child(undo)
         .child(dismiss);
-    // As wide as what it says, within reason; a long folder name ends in an ellipsis.
-    let width = (140.0 + 7.0 * arrival.label.chars().count() as f32).clamp(240.0, 420.0);
-    let toast = Toast::custom("remote-arrival", body)
-        .width(width)
+    // The buttons sit the same distance from three edges, and the corners share their centres.
+    let inset = metrics::SPACE_2 - 2.0;
+    let surface = k.elevate(
+        row()
+            .items_center()
+            .gap(metrics::SPACE_4)
+            .py(inset)
+            .pr(inset)
+            .pl(metrics::SPACE_3)
+            .max_w(420.0)
+            .radius(metrics::RADIUS_CONTROL + inset)
+            .fill(k.c.layer_01)
+            .child(message)
+            .child(actions),
+        &k.elevation.floating,
+    );
+    let toast = Toast::new("remote-arrival")
+        .content(surface)
+        .label(arrival.label.clone())
         .on_hover_change(|s: &mut State, over, _| {
             if let Some(arrival) = &mut s.remote.arrival {
                 arrival.hovered = over;
             }
         })
-        .countdown(arrival.timer, BAR_SECS, s.remote.now)
-        .progress_color(k.c.icon_muted.alpha(0.45))
-        .progress_height(2.0)
-        .build(k);
+        .build()
+        .transition(Transition::move_edge(Edge::Bottom))
+        .motion(Spring::new(0.28, 0.0));
     // Centred under the writing, not under the window.
     let beside = |open: bool, side| {
         if open && !s.zen && !s.ui.open {

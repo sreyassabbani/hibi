@@ -488,12 +488,7 @@ fn session(s: &State, samples: bool, theme: &Colors, k: &Kit) -> El {
             item = item.icon(icons::for_file(&note.title));
         }
         if note.changed() {
-            item = item.trailing(
-                text("•")
-                    .font(UI)
-                    .color(k.c.bg_accent)
-                    .label("Unsaved changes"),
-            );
+            item = item.trailing(ui::unsaved_dot(k).key(format!("file-{i}-unsaved")));
         } else if !samples && matches!(note.origin, Origin::Sample) {
             item = item.detail("Sample");
         }

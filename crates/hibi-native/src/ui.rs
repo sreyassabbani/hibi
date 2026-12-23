@@ -225,6 +225,15 @@ pub fn menu_kit(k: &Kit) -> Kit {
     menu
 }
 
+/// The mark of a note with unsaved changes in a list, the size of the one Rune Kit puts on a tab.
+pub fn unsaved_dot(k: &Kit) -> El {
+    let side = k.text_size(7.0);
+    el().size(side, side)
+        .radius(side / 2.0)
+        .fill(k.c.bg_accent)
+        .label("Unsaved changes")
+}
+
 /// A copy of `k` for toasts. Rune Kit draws a toast without a border, so this one takes its
 /// outline from the elevation, and sits on the page colour: the surface colour is darker than the
 /// page, which makes a card read as a smudge inside its shadow.

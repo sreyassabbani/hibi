@@ -201,3 +201,34 @@ fn a_command_starts_hibi_when_none_is_listening_and_says_when_it_cannot() {
     .unwrap_err();
     assert!(started && said.contains("quit it"), "{said}");
 }
+
+#[test]
+fn the_bar_fits_its_words_and_stays_while_pointed_at() {
+    let mut app = listening();
+    app.send(&["open", "Bravo"]);
+    let find = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("no element {key}")).rect
+    };
+    let [x, y, w, h] = find(&app.rt, "remote-arrival");
+    let [dx, dy, dw, dh] = find(&app.rt, "remote-dismiss");
+    // As far from the top and the bottom as from the end.
+    let (top, end, bottom) = (dy - y, x + w - (dx + dw), y + h - (dy + dh));
+    assert!(
+        (top - end).abs() < 0.5 && (bottom - end).abs() < 0.5,
+        "{top} {end} {bottom}"
+    );
+    assert!(w < 300.0, "no wider than it needs: {w}");
+
+    let (px, py) = app.rt.find("remote-undo").unwrap();
+    app.rt.pointer_move(px, py);
+    for _ in 0..30 {
+        app.frame(0.5);
+    }
+    assert!(app.bar().is_some(), "held by the pointer");
+    app.rt.click("remote-dismiss");
+    settle(&mut app.rt);
+    assert!(app.bar().is_none());
+    assert_eq!(strip(&app.rt), ["Bravo"], "dismissing keeps the tabs");
+}

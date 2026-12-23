@@ -164,7 +164,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         settings::offer::overlay(s, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
-        remote::overlay(s, cx, &kit, &mut overlays);
+        remote::overlay(s, cx, theme, &kit, &mut overlays);
     }
     s.ui.window_height.set(cx.window_size().1);
     rune_kit::root(base, overlays)
