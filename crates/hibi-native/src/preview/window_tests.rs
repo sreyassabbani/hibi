@@ -426,6 +426,46 @@ fn long_note_lines_are_where_the_whole_note_puts_them() {
     }
 }
 
+/// Checkboxes come from the editor's family list, so a long list of tasks wraps the same drawn in
+/// part as drawn whole, through fast scrolling and toggling.
+#[test]
+fn a_long_task_list_stays_in_place_while_scrolling_and_toggling() {
+    let mut source = String::new();
+    for i in 0..150 {
+        let words = "word ".repeat(10 + i % 17);
+        let mark = if i % 3 == 0 { 'x' } else { ' ' };
+        source.push_str(&format!("- [{mark}] task_{i:03} {words}end\n"));
+        if i % 20 == 19 {
+            source.push_str(&format!("\n# Heading {i} with *tracking*\n\n"));
+        }
+    }
+    assert!(crate::preview::long(source.len()));
+    let part = &mut varied_runtime(&source, (760.0, 640.0), false);
+    let whole = &mut varied_runtime(&source, (760.0, 640.0), true);
+    for dy in [0.0, -6000.0, -1e7, 9000.0, 1e7] {
+        assert_same(part, whole, dy, &format!("wheeled by {dy}"));
+    }
+    // Click the first box, which flips it, then look far away and back.
+    for rt in [&mut *part, &mut *whole] {
+        let line = rt.text_line("note-editor", 0).expect("first line");
+        let [x, y, _, h] = line.rect;
+        for _ in 0..2 {
+            let before = rt.state.notes[0].edit.text.clone();
+            rt.pointer_move(x + 8.0, y + h / 2.0);
+            rt.pointer_down(x + 8.0, y + h / 2.0);
+            rt.pointer_up(x + 8.0, y + h / 2.0);
+            settle_frames(rt);
+            assert_ne!(
+                rt.state.notes[0].edit.text, before,
+                "the box was not clicked"
+            );
+        }
+    }
+    for dy in [-4000.0, -4000.0, 1e7] {
+        assert_same(part, whole, dy, &format!("after toggling, wheeled by {dy}"));
+    }
+}
+
 /// Tables off screen become spacers as soon as they have been measured, without a scroll.
 #[test]
 fn tables_off_screen_are_mounted_only_to_be_measured() {

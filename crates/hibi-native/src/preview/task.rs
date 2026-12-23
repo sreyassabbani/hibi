@@ -1,14 +1,18 @@
 //! Task checkboxes: two glyphs of our own font stand for `[ ]` and `[x]`, hanging in the list's
 //! gutter. `tools/marks-font.py` draws them.
+//!
+//! The editor's family list names our font after the UI face, so the two glyphs need no style of
+//! their own. Rune reads every span style for every paragraph, so one per task made a keystroke
+//! cost paragraphs × tasks.
 
-use rune::text::SpanStyle;
-use rune::{Span, TextStyle};
+use rune::{Family, Span, TextStyle};
 
 use super::{Action, Ctx, EM, Hit};
 use crate::color;
 
 pub const FONT: &[u8] = include_bytes!("../../../../assets/fonts/HibiMarks.ttf");
-const FAMILY: &str = "Hibi Marks";
+/// The editor's family: the UI face, then ours for the boxes it lacks.
+pub const EDITOR_FAMILY: Family = Family::Named("Geist, Hibi Marks");
 pub const OPEN: &str = "\u{e000}";
 pub const DONE: &str = "\u{e001}";
 
@@ -45,9 +49,6 @@ impl Ctx<'_> {
         } else {
             self.theme.muted
         };
-        self.out
-            .spacing
-            .push(SpanStyle::new(range.start, range.end).family(FAMILY));
         // The box keeps one size in headings, so it stays in the gutter.
         self.style(Span::new(range.start, range.end).size(EM).color(color(ink)));
         if done {

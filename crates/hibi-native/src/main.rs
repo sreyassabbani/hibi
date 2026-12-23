@@ -75,7 +75,7 @@ const GEIST_MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variab
 const SANS: Family = Family::Named(type_scale::FONT_UI);
 const UI: TextStyle = TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0);
 const BODY: TextStyle = TextStyle::new(type_scale::EDITOR, 400.0)
-    .family(SANS)
+    .family(preview::task::EDITOR_FAMILY)
     .lh(type_scale::EDITOR * preview::LEADING);
 const MONO: TextStyle = TextStyle::new(type_scale::EDITOR * 0.9, 400.0)
     .family(Family::Named(type_scale::FONT_MONO))

@@ -251,6 +251,15 @@ fn lists_draw_bullets_by_depth_and_number_items_in_order() {
     assert_eq!(style_at(&p, 0).color, Some(rgb(light().muted)));
 }
 
+/// Rune reads every span style for every paragraph, so tasks must not add one each.
+#[test]
+fn tasks_add_no_span_styles() {
+    let source = "- [ ] open\n".repeat(2_000);
+    let p = preview(&source, "");
+    assert_eq!(p.replacements.len(), 2_000);
+    assert!(p.spacing.is_empty());
+}
+
 #[test]
 fn tasks_become_checkboxes_that_toggle() {
     let source = "- [ ] open\n- [x] done\n\nend";
