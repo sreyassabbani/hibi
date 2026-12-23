@@ -123,6 +123,103 @@ impl Change {
     fn bytes(&self) -> usize {
         self.removed.len() + self.inserted.len()
     }
+
+    /// `first` and then `next` as one replacement, as [`Self::between`] would find it, without
+    /// building either text. `text` is the one between them. The outer `None` means they don't
+    /// fit it, and the inner one that together they change nothing.
+    fn joined(first: &Self, next: &Self, text: &str) -> Option<Option<Self>> {
+        let made = first.at..first.at + first.inserted.len();
+        let taken = next.at..next.at + next.removed.len();
+        if text.get(made.clone())? != first.inserted || text.get(taken.clone())? != next.removed {
+            return None;
+        }
+        // The stretch of `text` that holds both.
+        let (from, to) = (made.start.min(taken.start), made.end.max(taken.end));
+        let removed = [&text[from..made.start], &first.removed, &text[made.end..to]].concat();
+        let inserted = [
+            &text[from..taken.start],
+            &next.inserted,
+            &text[taken.end..to],
+        ]
+        .concat();
+        if removed == inserted {
+            return Some(None);
+        }
+        let before = Around {
+            head: &text[..from],
+            mid: &removed,
+            tail: &text[to..],
+        };
+        let after = Around {
+            mid: &inserted,
+            ..before
+        };
+        let shorter = before.len().min(after.len());
+        let mut start = from;
+        while start < shorter && before.byte(start) == after.byte(start) {
+            start += 1;
+        }
+        while !before.boundary(start) || !after.boundary(start) {
+            start -= 1;
+        }
+        // Both end in the same tail, which needs no reading.
+        let most = shorter - start;
+        let mut end = before.tail.len().min(most);
+        while end < most && before.byte(before.len() - end - 1) == after.byte(after.len() - end - 1)
+        {
+            end += 1;
+        }
+        while !before.boundary(before.len() - end) || !after.boundary(after.len() - end) {
+            end -= 1;
+        }
+        Some(Some(Self {
+            at: start,
+            removed: before.slice(start, before.len() - end),
+            inserted: after.slice(start, after.len() - end),
+        }))
+    }
+}
+
+/// A text in three parts, read as one.
+#[derive(Clone, Copy)]
+struct Around<'a> {
+    head: &'a str,
+    mid: &'a str,
+    tail: &'a str,
+}
+
+impl Around<'_> {
+    fn len(&self) -> usize {
+        self.head.len() + self.mid.len() + self.tail.len()
+    }
+
+    fn byte(&self, at: usize) -> u8 {
+        let (head, mid) = (self.head.len(), self.head.len() + self.mid.len());
+        if at < head {
+            self.head.as_bytes()[at]
+        } else if at < mid {
+            self.mid.as_bytes()[at - head]
+        } else {
+            self.tail.as_bytes()[at - mid]
+        }
+    }
+
+    fn boundary(&self, at: usize) -> bool {
+        at == 0 || at == self.len() || (self.byte(at) as i8) >= -0x40
+    }
+
+    fn slice(&self, from: usize, to: usize) -> String {
+        let mut out = String::with_capacity(to - from);
+        let mut start = 0;
+        for part in [self.head, self.mid, self.tail] {
+            let end = start + part.len();
+            if from < end && to > start {
+                out.push_str(&part[from.max(start) - start..to.min(end) - start]);
+            }
+            start = end;
+        }
+        out
+    }
 }
 
 /// Where a [`Change`] happened and how many bytes it took out and put in.
@@ -303,6 +400,10 @@ impl Tree {
             .version
             .replace((edit.model_id(), edit.content_revision()));
         let (undid, redid) = std::mem::replace(&mut self.depth, (undo, redo));
+        // Neither the text nor the history moved, so there is nothing to compare.
+        if previous == self.version && (undid, redid) == (undo, redo) {
+            return None;
+        }
         let text = edit.text.as_str();
         if redo > redid {
             self.open = false;
@@ -314,13 +415,17 @@ impl Tree {
             if &*self.text != text && !self.travel(false, redid - redo, text) {
                 self.record(text, true, now);
             }
-        } else if &*self.text != text {
+        } else {
+            // A splice says what changed; only without one are the texts compared.
+            let change = Change::splice(&self.text, previous, edit)
+                .or_else(|| Change::between(&self.text, text))?;
+            if change.removed == change.inserted {
+                return None;
+            }
             let new_step = redid > 0
                 || undo > undid
                 || self.emptied == Some(false)
                 || self.left_a_step_behind(edit, undid);
-            let change = Change::splice(&self.text, previous, edit)
-                .or_else(|| Change::between(&self.text, text))?;
             return self.record_change(text, change, new_step, now);
         }
         None
@@ -373,8 +478,24 @@ impl Tree {
                     .map(Some)
                     .collect()
             };
-            line.into_iter()
-                .find(|&at| self.text_of(at).as_deref() == Some(expect))
+            // One working text follows the line, a step at a time.
+            let mut text = self.text.to_string();
+            let mut from = self.current;
+            for at in line {
+                let fits = if back {
+                    from.is_some_and(|i| self.steps[i].change.revert(&mut text))
+                } else {
+                    at.is_some_and(|i| self.steps[i].change.apply(&mut text))
+                };
+                if !fits {
+                    return None;
+                }
+                if text == expect {
+                    return Some(at);
+                }
+                from = at;
+            }
+            None
         });
         // Several Rune steps were recorded as one: keep the state between them too.
         let Some(to) = found else {
@@ -497,9 +618,8 @@ impl Tree {
             step.time = now;
             change.apply(self.text.make_mut());
         } else if let Some(i) = join {
-            let mut parent = self.text.to_string();
-            if self.steps[i].change.revert(&mut parent) {
-                match Change::between(&parent, text) {
+            if let Some(joined) = Change::joined(&self.steps[i].change, &change, &self.text) {
+                match joined {
                     Some(change) => {
                         let step = &mut self.steps[i];
                         step.change = change;
@@ -681,15 +801,26 @@ impl Tree {
         let line: Vec<usize> =
             std::iter::successors(self.next_of(self.current), |&i| self.steps[i].next).collect();
         let mut redo = Vec::new();
-        let mut text = self.text.to_string();
+        let mut text = if line.is_empty() {
+            String::new()
+        } else {
+            self.text.to_string()
+        };
         for group in groups(&line).iter().take(STEPS) {
-            let before = text.clone();
+            // The hunks are in the offsets of the text before the group, so the step is made
+            // from it first and then the group applied.
+            let (mut removed, mut inserted) = (0, 0);
+            for &i in group {
+                removed += self.steps[i].change.removed.len();
+                inserted += self.steps[i].change.inserted.len();
+            }
+            let after = (text.len() + inserted).checked_sub(removed)?;
+            redo.extend(rune_step(&text, after, &hunks(group))?);
             for &i in group {
                 if !self.steps[i].change.apply(&mut text) {
                     return None;
                 }
             }
-            redo.extend(rune_step(&before, text.len(), &hunks(group))?);
         }
         // Rune takes the next step to redo from the end.
         redo.reverse();
@@ -727,37 +858,44 @@ impl Tree {
     /// Branches go first, oldest first, then the oldest undo steps, then the farthest redo
     /// steps. The newest step stays however large it is.
     fn trim_to(&mut self, steps: usize, bytes: usize) {
-        while self.steps.len() > 1 && (self.steps.len() > steps || self.bytes() > bytes) {
-            let mut kept = vec![false; self.steps.len()];
-            let line = self
-                .path(self.current)
-                .into_iter()
-                .chain(std::iter::successors(self.next_of(self.current), |&i| {
-                    self.steps[i].next
-                }));
-            for i in line {
-                kept[i] = true;
+        let mut total = self.bytes();
+        if self.steps.len() <= 1 || (self.steps.len() <= steps && total <= bytes) {
+            return;
+        }
+        // Both are kept up as steps go: removing one never takes another off the line.
+        let mut kept = vec![false; self.steps.len()];
+        let line = self
+            .path(self.current)
+            .into_iter()
+            .chain(std::iter::successors(self.next_of(self.current), |&i| {
+                self.steps[i].next
+            }));
+        for i in line {
+            kept[i] = true;
+        }
+        let mut leaf = vec![true; self.steps.len()];
+        for step in &self.steps {
+            if let Some(parent) = step.parent {
+                leaf[parent] = false;
             }
-            let mut leaf = vec![true; self.steps.len()];
-            for step in &self.steps {
-                if let Some(parent) = step.parent {
-                    leaf[parent] = false;
-                }
-            }
-            if let Some(i) = (0..self.steps.len()).find(|&i| leaf[i] && !kept[i]) {
-                let step = &self.steps[i];
-                let (parent, newest) = (step.parent, i);
-                if self.next_of(parent) == Some(newest) {
-                    let other = (0..self.steps.len())
-                        .rev()
-                        .find(|&j| j != i && self.steps[j].parent == parent);
+        }
+        while self.steps.len() > 1 && (self.steps.len() > steps || total > bytes) {
+            let gone = if let Some(i) = (0..self.steps.len()).find(|&i| leaf[i] && !kept[i]) {
+                let parent = self.steps[i].parent;
+                let other = (0..self.steps.len())
+                    .rev()
+                    .find(|&j| j != i && self.steps[j].parent == parent);
+                if self.next_of(parent) == Some(i) {
                     self.set_next(parent, other);
                 }
-                self.remove(i);
+                if let Some(parent) = parent {
+                    leaf[parent] = other.is_none();
+                }
+                i
             } else if let Some(&first) = self.path(self.current).first() {
                 // Only one line is left: its first state becomes the oldest one.
                 self.root_saved = self.steps[first].saved;
-                self.root_next = self.steps[first].next;
+                let next = self.steps[first].next;
                 for step in &mut self.steps {
                     if step.parent == Some(first) {
                         step.parent = None;
@@ -767,14 +905,25 @@ impl Tree {
                 if self.current == Some(first) {
                     self.current = None;
                 }
-                let next = self.root_next;
+                self.root_next = next;
+                total -= self.steps[first].change.bytes() + 64;
                 self.remove(first);
                 self.root_next = next.map(|n| if n > first { n - 1 } else { n });
+                kept.remove(first);
+                leaf.remove(first);
+                continue;
             } else {
                 // Everything is redo: drop the farthest.
                 let last = self.steps.len() - 1;
-                self.remove(last);
-            }
+                if let Some(parent) = self.steps[last].parent {
+                    leaf[parent] = !self.steps[..last].iter().any(|s| s.parent == Some(parent));
+                }
+                last
+            };
+            total -= self.steps[gone].change.bytes() + 64;
+            self.remove(gone);
+            kept.remove(gone);
+            leaf.remove(gone);
         }
     }
 }
@@ -814,3 +963,282 @@ fn rune_step(before: &str, after_len: usize, hunks: &[Hunk]) -> Option<Option<Va
 #[cfg(test)]
 #[path = "undo_tree_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The same choices every run.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (self.0 >> 33) as usize % n.max(1)
+        }
+    }
+
+    const PIECES: [&str; 10] = [
+        "",
+        "a",
+        "b",
+        "aa",
+        " ",
+        "\n",
+        "é",
+        "👍",
+        "e\u{301}",
+        "ab 🌱\r\n",
+    ];
+
+    /// A replacement in `text`, mostly at or next to `near`, as typing and Backspace are.
+    fn random_change(random: &mut Random, text: &str, near: usize) -> Change {
+        let at = match random.below(8) {
+            0 => random.below(text.len() + 1),
+            1 => near.saturating_sub(random.below(6)),
+            _ => near,
+        };
+        let at = text.floor_char_boundary(at.min(text.len()));
+        let mut end = text.floor_char_boundary((at + random.below(7)).min(text.len()));
+        if random.below(3) == 0 {
+            end = at;
+        }
+        let end = end.max(at);
+        Change {
+            at,
+            removed: text[at..end].to_owned(),
+            inserted: PIECES[random.below(PIECES.len())].to_owned(),
+        }
+    }
+
+    #[test]
+    fn joining_changes_matches_comparing_the_whole_texts() {
+        let mut random = Random(11);
+        let mut emptied = 0;
+        for case in 0..100_000 {
+            // Repetitive text lets the common start and end reach past the edits.
+            let mut before = String::new();
+            for _ in 0..random.below(12) {
+                before.push_str(PIECES[random.below(PIECES.len())]);
+            }
+            let near = random.below(before.len() + 1);
+            let first = random_change(&mut random, &before, near);
+            let mut between = before.clone();
+            assert!(first.apply(&mut between));
+            let next = if random.below(5) == 0 {
+                Change {
+                    at: first.at,
+                    removed: first.inserted.clone(),
+                    inserted: first.removed.clone(),
+                }
+            } else {
+                random_change(&mut random, &between, first.at + first.inserted.len())
+            };
+            let mut after = between.clone();
+            assert!(next.apply(&mut after));
+            let expected = Change::between(&before, &after);
+            emptied += usize::from(expected.is_none());
+            assert_eq!(
+                Change::joined(&first, &next, &between),
+                Some(expected),
+                "case {case}: {before:?} {first:?} {next:?}"
+            );
+        }
+        assert!(emptied > 1000);
+    }
+
+    /// Records as `record_change` did before it composed changes: by rebuilding the parent text.
+    #[test]
+    fn recorded_steps_match_comparing_whole_texts_through_branches() {
+        let mut random = Random(5);
+        let mut tree = Tree::new("note 🌱\n");
+        let mut emptied = 0;
+        let mut near = 0;
+        for edit in 0..10_000u64 {
+            let text = tree.text.to_string();
+            if random.below(25) == 0 && !tree.steps.is_empty() {
+                // Go back, so that the next edit branches.
+                let to = random.below(tree.steps.len());
+                tree.text = tree.text_of(Some(to)).unwrap().into();
+                tree.current = Some(to);
+                tree.open = false;
+                continue;
+            }
+            // Now and then the whole current step is taken back.
+            let change = match tree.current {
+                Some(i) if random.below(10) == 0 => {
+                    let step = &tree.steps[i].change;
+                    Change {
+                        at: step.at,
+                        removed: step.inserted.clone(),
+                        inserted: step.removed.clone(),
+                    }
+                }
+                _ => random_change(&mut random, &text, near),
+            };
+            near = change.at + change.inserted.len();
+            let mut after = text.clone();
+            assert!(change.apply(&mut after));
+            if after == text {
+                continue;
+            }
+            let current = tree.current;
+            let parent = current.map(|i| {
+                let mut parent = text.clone();
+                assert!(tree.steps[i].change.revert(&mut parent));
+                parent
+            });
+            let steps = tree.steps.len();
+            let new_step = random.below(20) == 0;
+            // Trimming renumbers steps, so these stay within its limits.
+            if steps >= MAX_STEPS - 1 {
+                tree = Tree::new(&after);
+                continue;
+            }
+            tree.record_change(&after, change, new_step, edit);
+            assert_eq!(&*tree.text, after);
+            if tree.emptied.is_some() {
+                emptied += 1;
+                assert_eq!(tree.steps.len(), steps - 1);
+                assert_eq!(parent.as_deref(), Some(after.as_str()), "edit {edit}");
+            } else if tree.steps.len() == steps {
+                let i = current.unwrap();
+                let step = &tree.steps[i];
+                let mut applied = parent.clone().unwrap();
+                assert!(step.change.apply(&mut applied), "edit {edit}");
+                assert_eq!(applied, after, "edit {edit}");
+            }
+            if edit % 500 == 0 {
+                assert!(tree.fits(), "edit {edit}");
+            }
+        }
+        assert!(tree.fits());
+        assert!(emptied > 200, "{emptied}");
+    }
+
+    #[test]
+    fn typing_and_taking_it_back_leaves_no_step() {
+        let mut tree = Tree::new("kept 🌱 text");
+        for text in [
+            "kept a🌱 text",
+            "kept aé🌱 text",
+            "kept a🌱 text",
+            "kept 🌱 text",
+        ] {
+            tree.record(text, false, 0);
+        }
+        assert_eq!((tree.steps.len(), tree.current), (0, None));
+        assert_eq!(&*tree.text, "kept 🌱 text");
+        let mut edit = TextEdit::new(&*tree.text);
+        tree.seen(&edit);
+        let revision = tree.revision;
+        // The same revision, or one that reads the same, records nothing.
+        assert_eq!(tree.observe(&edit, 0), None);
+        edit.set_selection(0, 4);
+        edit.insert("kept");
+        assert_eq!(tree.observe(&edit, 0), None);
+        assert_eq!(tree.revision, revision);
+    }
+
+    #[test]
+    fn a_state_several_steps_away_is_found_by_its_text() {
+        let mut tree = Tree::new("");
+        for text in ["a", "ab", "abc"] {
+            tree.record(text, true, 0);
+        }
+        // Rune took all three as fewer steps than the tree did.
+        assert!(tree.travel(true, 1, "a"));
+        assert_eq!((tree.current, &*tree.text), (Some(0), "a"));
+        assert!(tree.travel(false, 1, "abc"));
+        assert_eq!((tree.current, &*tree.text), (Some(2), "abc"));
+        assert!(tree.travel(true, 1, ""));
+        assert_eq!(tree.current, None);
+        // With only redo left, the farthest step goes first.
+        tree.trim_to(2, MAX_BYTES);
+        assert_eq!(tree.steps.len(), 2);
+        assert_eq!(tree.text_of(Some(1)).unwrap(), "ab");
+    }
+
+    #[test]
+    fn rune_takes_the_projected_line_both_ways() {
+        let mut edit = TextEdit::new("one\ntwo 🌱\n");
+        let mut tree = Tree::new(&edit.text);
+        tree.seen(&edit);
+        let mut states = vec![edit.text.clone()];
+        for i in 0..6 {
+            edit.set_caret(edit.text.floor_char_boundary(i * 2));
+            edit.break_history_group();
+            edit.insert(["x", "é", "👍\n"][i % 3]);
+            tree.observe(&edit, PAUSE * (i as u64 + 1));
+            states.push(edit.text.clone());
+        }
+        assert!(tree.go(&mut edit, Some(2)));
+        for state in &states[4..] {
+            edit.redo();
+            assert_eq!(&edit.text, state);
+        }
+        for state in states.iter().rev().skip(1) {
+            edit.undo();
+            assert_eq!(&edit.text, state);
+        }
+    }
+
+    /// `cargo test --release -p hibi-native undo_latency -- --ignored --nocapture`
+    #[test]
+    #[ignore = "release latency probe"]
+    fn undo_latency() {
+        let source = "a line of note text\n".repeat((1 << 20) / 20);
+        let mut edit = TextEdit::new(source.clone());
+        let mut tree = Tree::new(&source);
+        tree.seen(&edit);
+        edit.set_caret(source.len() / 2 + 2);
+        edit.insert("abcdefgh");
+        tree.observe(&edit, 0);
+        let mut times = Vec::new();
+        for _ in 0..25 {
+            for key in [None, None, Some("x"), Some("y")] {
+                match key {
+                    Some(key) => {
+                        edit.insert(key);
+                    }
+                    None => {
+                        edit.key(&rune::KeyEvent::from(rune::Key::Backspace), None);
+                    }
+                }
+                let start = Instant::now();
+                tree.observe(&edit, 0);
+                if key.is_none() {
+                    times.push(start.elapsed());
+                }
+            }
+        }
+        times.sort();
+        println!(
+            "bench undo 1MiB backspace observe {:.2?}",
+            times[times.len() / 2]
+        );
+
+        // Twenty separate steps, then walk them all back and give Rune the line again.
+        for i in 0..20 {
+            edit.set_caret(1000 * (i + 1));
+            edit.break_history_group();
+            edit.insert("z");
+            tree.observe(&edit, PAUSE * (i as u64 + 1));
+        }
+        let mut spent = Duration::ZERO;
+        for _ in 0..10 {
+            edit.undo();
+            let start = Instant::now();
+            tree.observe(&edit, 0);
+            spent += start.elapsed();
+        }
+        println!("bench undo 1MiB undo observe {:.2?}", spent / 10);
+        let mut probe = edit.clone();
+        let start = Instant::now();
+        for _ in 0..5 {
+            tree.project(&mut probe);
+        }
+        println!("bench undo 1MiB project {:.2?}", start.elapsed() / 5);
+    }
+}

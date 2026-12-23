@@ -402,8 +402,8 @@ fn update(s: &mut State, root: &Path, day: &Day, earlier: bool, now: f64, tx: &m
 /// Makes `edits` part of the last undo step, so undoing what was typed isn't preceded by undoing
 /// lists nobody typed. The caret stays on its text, and before text added where it is.
 fn amend(note: &mut Note, edits: &[notes::Edit]) {
-    let before = (note.edit.anchor, note.edit.focus);
-    let (mut anchor, mut focus) = before;
+    let mut carets = note.edit.carets();
+    let mut text = note.edit.text.clone();
     for (range, insert) in edits.iter().rev() {
         let follow = |at: usize| {
             if at <= range.start {
@@ -414,13 +414,18 @@ fn amend(note: &mut Note, edits: &[notes::Edit]) {
                 range.start + insert.len().min(at - range.start)
             }
         };
-        (anchor, focus) = (follow(anchor), follow(focus));
-        let mut text = note.edit.text.clone();
+        for caret in &mut carets {
+            (caret.anchor, caret.focus) = (follow(caret.anchor), follow(caret.focus));
+        }
         text.replace_range(range.clone(), insert);
-        note.edit.amend_text(text);
     }
-    if (note.edit.anchor, note.edit.focus) != (anchor, focus) {
-        note.edit.set_selection(anchor, focus);
+    note.edit.amend_text(text);
+    // Rune maps carets across everything from the first edit to the last, so put them back.
+    let spots = |carets: &[rune::Caret]| -> Vec<(usize, usize)> {
+        carets.iter().map(|c| (c.anchor, c.focus)).collect()
+    };
+    if spots(&note.edit.carets()) != spots(&carets) {
+        note.edit.set_carets(carets[0], carets[1..].iter().copied());
     }
 }
 
@@ -461,5 +466,50 @@ pub fn scene(s: &mut State) {
         edit.set_caret(edit.text.len());
         edit.focused = true;
         edited(s, i, 0.0);
+    }
+}
+
+#[cfg(test)]
+mod amend_tests {
+    use super::*;
+
+    #[test]
+    fn several_edits_keep_every_caret_and_stay_in_the_last_undo_step() {
+        let mut state = State::load(None).unwrap();
+        state.add(
+            "test.md".into(),
+            Origin::Draft,
+            "a\n[one]\nmiddle 🌱\n[two]\nend\n".into(),
+        );
+        let note = state.notes.last_mut().unwrap();
+        let before = note.edit.text.clone();
+        note.edit.set_caret(0);
+        note.edit.insert("z");
+        // One caret between the edits, one after both and the primary inside the second.
+        let at = |text: &str, find: &str| text.find(find).unwrap();
+        let spots = ["two", "middle", "end"].map(|find| at(&note.edit.text, find));
+        note.edit.set_caret(spots[0] + 1);
+        assert!(note.edit.add_caret(spots[1]));
+        assert!(note.edit.add_caret(spots[2]));
+        let one = at(&note.edit.text, "one");
+        let two = at(&note.edit.text, "two");
+        let steps = note.edit.history_len();
+        amend(
+            note,
+            &[
+                (one..one + 3, "first list".into()),
+                (two..two + 3, "2".into()),
+            ],
+        );
+        let text = note.edit.text.clone();
+        assert_eq!(text, "za\n[first list]\nmiddle 🌱\n[2]\nend\n");
+        let focus: Vec<usize> = note.edit.carets().iter().map(|c| c.focus).collect();
+        assert_eq!(
+            focus,
+            [at(&text, "2]") + 1, at(&text, "middle"), at(&text, "end")]
+        );
+        assert_eq!(note.edit.history_len(), steps);
+        note.edit.undo();
+        assert_eq!(note.edit.text, before);
     }
 }
