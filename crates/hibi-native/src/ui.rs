@@ -156,6 +156,7 @@ pub fn kit(scheme: &Colorscheme) -> Kit {
     let border = color(theme.border);
     let mut k = Kit::neutral(scheme.appearance == Appearance::Dark);
     k.c = palette(theme);
+    k.glyph = crate::icons::GLYPHS;
     k.ty.ui = UI;
     k.ty.ui_compact = UI;
     k.ty.ui_medium = UI;

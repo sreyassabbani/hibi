@@ -328,6 +328,57 @@ fn shift_enter_follows_the_link_under_the_caret_and_otherwise_breaks_the_line() 
 }
 
 #[test]
+fn the_line_between_panes_reaches_the_bottom_with_and_without_the_bar() {
+    let mut rt = samples();
+    rt.update(|s: &mut State, tx| s.show_view(crate::panes::View::Beside, tx));
+    for bar in [true, false] {
+        rt.update(move |s: &mut State, _| s.ui.prefs.status_bar = bar);
+        settle(&mut rt);
+        assert_eq!(rt.find("statusbar").is_some(), bar);
+        let elements = rt.elements();
+        let line = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("pane-line"))
+            .expect("a line between the panes");
+        assert_eq!(line.rect[1] + line.rect[3], 720.0, "bar: {bar}");
+    }
+}
+
+#[test]
+fn every_icon_comes_from_lucide() {
+    let g = crate::icons::GLYPHS;
+    for icon in [
+        g.check,
+        g.check_small,
+        g.chevron_down,
+        g.chevron_up,
+        g.caret_right,
+        g.triangle_down,
+        g.triangle_right,
+        g.close,
+        g.clear,
+        g.copy,
+        g.search,
+        g.lock,
+        g.eye,
+        g.eye_off,
+        g.circle_x,
+        g.dash,
+    ] {
+        assert!(icon.name.starts_with("lucide-"), "{}", icon.name);
+    }
+    // Rune Kit names what kind of file it is; a renamed kind would fall back to the plain page.
+    for (name, id) in [
+        ("main.rs", "lucide-file-code"),
+        ("budget.csv", "lucide-file-text"),
+        ("photo.PNG", "lucide-file-image"),
+        ("archive.zip", "lucide-file"),
+    ] {
+        assert_eq!(crate::icons::of_file(name).name, id, "{name}");
+    }
+}
+
+#[test]
 fn the_sidebar_reaches_the_bottom_and_the_bar_sits_under_the_page() {
     let mut rt = samples();
     settle(&mut rt);

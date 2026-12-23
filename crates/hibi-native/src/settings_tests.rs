@@ -68,8 +68,8 @@ fn assert_notes_paint(rt: &Runtime<State>, id: &str) {
         "{id} editor"
     );
     assert_eq!(
-        fill(rt, "statusbar"),
-        Some(color(c.background)),
+        fill(rt, "word-count"),
+        Some(color(c.surface)),
         "{id} status bar"
     );
 }

@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use hibi_theme::{Colors, metrics};
 use hibi_workspace::{Changes, Entry, Recents, Watcher, scan, write_atomic_if_unchanged};
 use rune::{Color, El, FileDialogOptions, Tx, WakeKey, col, row, text};
-use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle, glyphs};
+use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle};
 
 use crate::menus::{self, Target};
 use crate::session::{Conflict, Note, Origin, State, Tab};
 use crate::sidebar::{Backlinks, View};
-use crate::{UI, color};
+use crate::{UI, color, icons};
 
 const AUTOSAVE_WAKE: WakeKey = WakeKey::new(0x4849_4253);
 pub const TREE: &str = "workspace-tree";
@@ -726,15 +726,11 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
         if is_md && hide_icons {
             item
         } else {
-            let ours = crate::icons::for_file(&node.name);
-            // Rune Kit's icons for folders and other files, and Hibi's for Typst and LaTeX.
-            item.icon(
-                if node.dir || std::ptr::eq(ours, &crate::icons::FILE_TEXT) {
-                    node.icon(row.expanded == Some(true))
-                } else {
-                    ours
-                },
-            )
+            item.icon(match (node.dir, row.expanded) {
+                (true, Some(true)) => &icons::FOLDER_OPEN,
+                (true, _) => &icons::FOLDER,
+                (false, _) => icons::of_file(&node.name),
+            })
         }
     })
     .row_el(move |s: &State, _, row, mut el| {
@@ -798,7 +794,7 @@ pub fn notice(s: &State, i: usize, theme: &Colors, k: &Kit) -> Option<El> {
             .radius(metrics::RADIUS_CONTROL)
             .fill(color(theme.surface))
             .border(1.0, warning.alpha(0.4))
-            .child(rune::icon(&glyphs::WARNING, metrics::ICON_SIZE).color(warning))
+            .child(rune::icon(&icons::WARNING, metrics::ICON_SIZE).color(warning))
             .child(body),
     )
 }

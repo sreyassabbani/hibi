@@ -696,7 +696,7 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
             .h_full();
         if s.panes.split.is_some() {
             if side == Side::Right && sides.len() > 1 {
-                shown = shown.child(el().w(1.0).h_full().fill(color(theme.border)));
+                shown = shown.child(line(s, theme).key("split-divider"));
             }
             column = column
                 .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
@@ -712,6 +712,21 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
         shown = shown.child(column.child(page));
     }
     shown
+}
+
+/// The line between two panes. It runs behind the bar under them to the bottom of the window.
+fn line(s: &State, theme: &Colors) -> El {
+    let under = if shell::has_footer(s) {
+        -metrics::STATUS_BAR_HEIGHT
+    } else {
+        0.0
+    };
+    el().w(1.0).h_full().child(
+        el().key("pane-line")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(under))
+            .fill(color(theme.border))
+            .inert(),
+    )
 }
 
 /// The window width at which a split shows only the side in use (`max-width: 700px`).
@@ -797,13 +812,9 @@ fn note(
             kit,
         )
     });
-    let divider = beside.is_some().then(|| {
-        el().key("divider")
-            .w(1.0)
-            .h_full()
-            .fill(color(theme.border))
-            .motion(Spring::NONE)
-    });
+    let divider = beside
+        .is_some()
+        .then(|| line(s, theme).key("divider").motion(Spring::NONE));
     let shown = match view {
         View::Source => scroller(
             s,
@@ -858,6 +869,10 @@ fn editor(
         Some(images) => {
             let window = s.viewports.window(s, pane.index(), index);
             Preview::within(s, index, in_use, window, images, theme)
+        }
+        None if note.engine().is_none() => {
+            let window = s.viewports.window(s, pane.index(), index);
+            Preview::source(s, index, window, theme)
         }
         None => Preview::default(),
     };
@@ -941,7 +956,7 @@ fn editor(
     } else {
         preview.decorate_in(field, theme, None)
     };
-    if formatted && preview::long(note.edit.text.len()) {
+    if note.engine().is_none() && preview::long(note.edit.text.len()) {
         // What shows decides how much of a long note is drawn in full.
         let column = s.panes.places[pane.index()].rect.clone();
         field = field.on_layout_tx(move |_: &mut State, rect, tx: &mut Tx| {

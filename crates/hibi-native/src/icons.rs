@@ -2,6 +2,7 @@
 //! see <https://lucide.dev/license>.
 
 use rune::Icon;
+use rune_kit::Glyphs;
 
 macro_rules! lucide {
     ($($name:ident = $id:literal $body:literal)*) => {
@@ -20,8 +21,8 @@ macro_rules! lucide {
 lucide! {
     CHEVRON_RIGHT = "chevron-right" r#"<path d="m9 18 6-6-6-6"/>"#
     CHEVRON_DOWN = "chevron-down" r#"<path d="m6 9 6 6 6-6"/>"#
-    TAG = "tag" r#"<path d="M20 13.5 13.5 20a2.1 2.1 0 0 1-3 0L3 12.5V3h9.5l7.5 7.5a2.1 2.1 0 0 1 0 3z"/><circle cx="7.5" cy="7.5" r="1"/>"#
-    BOLD = "bold" r#"<path d="M6 4h8a4 4 0 0 1 0 8H6zM6 12h9a4 4 0 0 1 0 8H6z"/>"#
+    TAG = "tag" r#"<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>"#
+    BOLD = "bold" r#"<path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"/>"#
     UNDO = "undo" r#"<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>"#
     REDO = "redo" r#"<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>"#
     ITALIC = "italic" r#"<line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/>"#
@@ -64,9 +65,59 @@ lucide! {
     SETTINGS = "settings" r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#
     SLIDERS = "settings-2" r#"<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>"#
     SUN = "sun" r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>"#
+    CLOSE = "x" r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#
+    PLUS = "plus" r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#
+    CHECK = "check" r#"<path d="M20 6 9 17l-5-5"/>"#
+    CHEVRON_UP = "chevron-up" r#"<path d="m18 15-6-6-6 6"/>"#
+    CHEVRONS_RIGHT = "chevrons-right" r#"<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>"#
+    ARROW_RIGHT = "arrow-right" r#"<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>"#
+    WARNING = "triangle-alert" r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#
+    COPY = "copy" r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+    LOCK = "lock" r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#
+    EYE = "eye" r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>"#
+    EYE_OFF = "eye-off" r#"<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>"#
+    CIRCLE_X = "circle-x" r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>"#
+    FILE_CODE = "file-code" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/>"#
+    FILE_IMAGE = "file-image" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><circle cx="10" cy="12" r="2"/><path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22"/>"#
     // Not from Lucide, which has neither: its page with a mark for the language.
     TYPST = "file-typst" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M11 10.5v6.25a1.75 1.75 0 0 0 2.9 1.3"/><path d="M8.75 12.75h5.5"/>"#
     LATEX = "file-latex" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M15.25 12v-1h-6.5l3.75 4-3.75 4h6.5v-1"/>"#
+}
+
+/// Rune Kit draws its own geometric glyphs unless every slot is filled, so its close buttons,
+/// check marks and chevrons would come from another set. Each slot is named, without a `..`
+/// fallback, so one Rune adds later has to be chosen here too.
+pub const GLYPHS: Glyphs = Glyphs {
+    check: &CHECK,
+    check_small: &CHECK,
+    chevron_down: &CHEVRON_DOWN,
+    chevron_up: &CHEVRON_UP,
+    caret_right: &CHEVRON_RIGHT,
+    triangle_down: &CHEVRON_DOWN,
+    triangle_right: &CHEVRON_RIGHT,
+    close: &CLOSE,
+    clear: &CLOSE,
+    copy: &COPY,
+    search: &SEARCH,
+    lock: &LOCK,
+    eye: &EYE,
+    eye_off: &EYE_OFF,
+    circle_x: &CIRCLE_X,
+    dash: &MINUS,
+};
+
+/// The icon of any file in the tree, which holds more than text files.
+pub fn of_file(name: &str) -> &'static Icon {
+    let text = for_file(name);
+    if !std::ptr::eq(text, &FILE_TEXT) {
+        return text;
+    }
+    match rune_kit::file_icon(name).name {
+        "kit-file-code" => &FILE_CODE,
+        "kit-file-text" => &FILE_TEXT,
+        "kit-file-image" => &FILE_IMAGE,
+        _ => &FILE,
+    }
 }
 
 /// The icon a text file has in the file tree, tabs and lists.

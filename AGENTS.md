@@ -75,6 +75,9 @@ building buttons out of rows.
   `ui::picked_tab`). `picked.rs` holds the Shift and ⌘ clicks of a flat list.
 - Every color comes from the colorscheme. `ui::kit` names each of Rune Kit's
   colors, so a Rune default showing through is a bug there, not at the caller.
+- Every icon is a Lucide one from `icons.rs`, copied as Lucide draws it, except
+  the Typst and LaTeX pages, which Lucide lacks. Rune Kit's own `glyphs`
+  are another set, so don't use them; `icons::GLYPHS` replaces the ones its controls draw.
 - Files, folders, tabs and workspaces have context menus. Add actions in
   `menus.rs`.
 - Settings show only what works natively. Add a setting with its behavior.

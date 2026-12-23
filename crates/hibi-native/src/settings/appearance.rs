@@ -2,11 +2,11 @@
 
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme_groups, metrics, type_scale};
 use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
-use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch, glyphs};
+use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch};
 
 use super::{change, group, setting, subheading, toggle_row};
 use crate::session::State;
-use crate::{SANS, color, ui};
+use crate::{SANS, color, icons, ui};
 
 fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
     if change(s, |prefs| prefs.mode = mode) {
@@ -240,9 +240,9 @@ fn license(s: &State, active: &Colorscheme, k: &Kit) -> El {
         .child(
             icon(
                 if open {
-                    &glyphs::CHEVRON_DOWN
+                    &icons::CHEVRON_DOWN
                 } else {
-                    &glyphs::CHEVRON_RIGHT
+                    &icons::CHEVRON_RIGHT
                 },
                 12.0,
             )

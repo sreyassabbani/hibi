@@ -12,7 +12,7 @@ use rune::{
     Cx, El, Icon, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, col, el, icon, rich,
     row, spacer, text, text_input,
 };
-use rune_kit::{IconButton, IconButtonVariant, Keybind, Kit, glyphs, headless};
+use rune_kit::{IconButton, IconButtonVariant, Keybind, Kit, headless};
 
 use crate::session::{Origin, State, Tab};
 use crate::{SANS, UI, color, commands, icons, ui};
@@ -675,7 +675,7 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], color(theme.border))
         .child(
-            icon(&glyphs::SEARCH, metrics::ICON_SIZE)
+            icon(&icons::SEARCH, metrics::ICON_SIZE)
                 .color(muted)
                 .a11y_hidden(),
         )

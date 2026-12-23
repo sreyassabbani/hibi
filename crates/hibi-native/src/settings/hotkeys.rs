@@ -12,7 +12,7 @@ use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, Icon, Shortcut, ShortcutError, TextStyle, Tx, col, row, text};
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Link, ShortcutRecorder,
-    ShortcutRecorderState, TextInput, glyphs, shortcut_error_message,
+    ShortcutRecorderState, TextInput, shortcut_error_message,
 };
 
 use super::{change, detail_text, group, workspaces};
@@ -272,7 +272,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                 .child(
                     icon_button(
                         k,
-                        &glyphs::CLOSE,
+                        &icons::CLOSE,
                         format!("hotkey-clear-{}", info.id),
                         format!("Clear shortcut for {}", info.name),
                         capturing || unassigned,

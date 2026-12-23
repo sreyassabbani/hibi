@@ -3,7 +3,7 @@
 use hibi_theme::{Colors, metrics, motion, type_scale};
 use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
-    Button, Dialog, Kit, glyphs,
+    Button, Dialog, Kit,
     shell::{
         TabDensity, TabGroup, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip,
         TabWords,
@@ -211,7 +211,7 @@ pub fn zen_bar(theme: &Colors, k: &Kit) -> El {
         .window_drag()
         .fill(color(theme.background))
         .child(
-            tool("exit-zen", "Exit zen mode", &glyphs::CLOSE, false, k).on_press(State::toggle_zen),
+            tool("exit-zen", "Exit zen mode", &icons::CLOSE, false, k).on_press(State::toggle_zen),
         )
 }
 
@@ -318,7 +318,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let plus = tool(
         "new-tab",
         &commands::with_shortcut(s, "New tab", "new-tab"),
-        &glyphs::PLUS,
+        &icons::PLUS,
         false,
         k,
     )
@@ -526,24 +526,36 @@ pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
     body
 }
 
-/// The bar under the page: the word-count addon's item, or why something just failed. A failure
-/// shows even when the bar is turned off. Unsaved changes are the dot on the note's tab.
-pub fn footer(s: &State, theme: &Colors) -> Option<El> {
-    let counted = s.active_note().filter(|_| s.ui.prefs.status_bar && !s.zen);
-    let just_status = s
-        .just
-        .running
-        .as_ref()
+/// The note the word-count addon's item counts, if it shows.
+fn counted(s: &State) -> Option<usize> {
+    s.active_note().filter(|_| s.ui.prefs.status_bar && !s.zen)
+}
+
+/// How the last `just` recipe is doing.
+fn just_status(s: &State) -> Option<String> {
+    let finished = || {
+        let (name, result) = s.just.last.as_ref()?;
+        result.is_ok().then(|| format!("Finished just {name}."))
+    };
+    let running = s.just.running.as_ref();
+    running
         .map(|name| format!("Running just {name}…"))
-        .or_else(|| {
-            s.just
-                .last
-                .as_ref()
-                .and_then(|(name, res)| res.is_ok().then(|| format!("Finished just {name}.")))
-        });
-    if counted.is_none() && s.error.is_none() && just_status.is_none() {
+        .or_else(finished)
+}
+
+/// Whether [`footer`] draws a bar.
+pub fn has_footer(s: &State) -> bool {
+    counted(s).is_some() || s.error.is_some() || just_status(s).is_some()
+}
+
+/// The bar under the page: the word-count addon's item, or why something just failed. A failure
+/// shows even when the bar is turned off. Unsaved changes are the dot on the note's tab. It has
+/// no fill, so the line between two panes shows through; what it says is filled instead.
+pub fn footer(s: &State, theme: &Colors) -> Option<El> {
+    if !has_footer(s) {
         return None;
     }
+    let (counted, just_status) = (counted(s), just_status(s));
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(15.4);
     let count = counted.map(|i| {
         let counts = status::counts(s, i);
@@ -572,6 +584,7 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
                 .key(key)
                 .role("status")
                 .font(small)
+                .fill(color(theme.background))
                 .color(color(theme.muted))
         });
     let error = s.error.as_ref().map(|error| {
@@ -579,6 +592,7 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             .key("status-detail")
             .role("alert")
             .font(small)
+            .fill(color(theme.background))
             .color(color(theme.status_danger))
             .truncate()
             .shrink()
@@ -593,7 +607,6 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             .px(metrics::SPACE_2)
             .gap(metrics::SPACE_2)
             .center_y()
-            .fill(color(theme.background))
             .children(count)
             .children(mode)
             .child(spacer())
@@ -601,6 +614,7 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
                 text(label)
                     .role("status")
                     .font(small)
+                    .fill(color(theme.background))
                     .color(color(theme.muted))
             }))
             .children(error),

@@ -587,13 +587,13 @@ impl View<'_> {
         let (key, label, current, open): (_, _, _, &SelectState) = match appearance {
             Appearance::Light => (
                 "export-light",
-                "light theme",
+                "Light theme",
                 form.options.theme.light.clone(),
                 &form.light,
             ),
             Appearance::Dark => (
                 "export-dark",
-                "dark theme",
+                "Dark theme",
                 form.options.theme.dark.clone(),
                 &form.dark,
             ),

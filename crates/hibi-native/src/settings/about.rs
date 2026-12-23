@@ -2,11 +2,11 @@
 
 use hibi_theme::{BUNDLED, Colors, metrics, type_scale};
 use rune::{El, Family, TextStyle, Tx, col, icon, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Kit, glyphs};
+use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::group;
 use crate::session::State;
-use crate::{SANS, UI, color};
+use crate::{SANS, UI, color, icons};
 
 const LINKS: [(&str, &str); 4] = [
     ("Docs", "https://docs.hibi.garden"),
@@ -144,9 +144,9 @@ fn credit_row(s: &State, credit: Credit, theme: &Colors, k: &Kit) -> El {
         .child(
             icon(
                 if open {
-                    &glyphs::CHEVRON_DOWN
+                    &icons::CHEVRON_DOWN
                 } else {
-                    &glyphs::CHEVRON_RIGHT
+                    &icons::CHEVRON_RIGHT
                 },
                 metrics::ICON_SIZE,
             )

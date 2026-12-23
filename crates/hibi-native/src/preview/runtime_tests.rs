@@ -4,6 +4,7 @@ use rune::{Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, TextEdit};
 
 use crate::app;
 use crate::panes::View;
+use crate::preview::{Preview, Window};
 use crate::session::{State, Tab};
 
 const DT: f64 = 1.0 / 60.0;
@@ -540,6 +541,45 @@ fn typst_and_latex_source_panes_get_syntax_highlighting_spans() {
         tex_spans.iter().any(|s| s.color == comment_color),
         "expected LaTeX comment color in spans"
     );
+}
+
+#[test]
+fn markdown_source_is_colored_and_sets_code_and_math_in_monospace() {
+    let source = "# Head\n\nprose `code` $x^2$\n\n$$\n\\frac{a}{b}\n$$\n\nend";
+    let mut rt = runtime(source);
+    rt.update(|s: &mut State, tx| s.show_view(View::Source, tx));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    let theme = &crate::prefs::Prefs::default().scheme(true).colors;
+    let shown = Preview::source(&rt.state, 0, Window::everything(), theme);
+    let ink = |text: &str| {
+        let at = source.find(text).unwrap();
+        let on = |s: &&rune::Span| s.start as usize <= at && at < s.end as usize;
+        shown
+            .styles
+            .iter()
+            .filter(on)
+            .filter_map(|s| s.color)
+            .last()
+    };
+    let mono = |text: &str| {
+        let at = source.find(text).unwrap();
+        let covers = |s: &rune::Span| s.start as usize <= at && at < s.end as usize;
+        shown.styles.iter().any(|s| s.mono && covers(s))
+    };
+    for text in ["`code`", "$x^2$", "$$", "\\frac"] {
+        assert!(mono(text), "{text}");
+    }
+    assert!(!mono("prose") && !mono("Head") && !mono("end"));
+    let color = |c| Some(crate::color(c));
+    assert_eq!(ink("Head"), color(theme.syntax_heading));
+    assert_eq!(ink("# Head"), color(theme.syntax_meta));
+    assert_eq!(ink("$$"), color(theme.syntax_meta));
+    assert_eq!(ink("code`"), color(theme.syntax_code));
+    let command = ink("\\frac");
+    assert!(command.is_some() && command != color(theme.code_ink));
+    assert!(shown.concealed.is_empty(), "source hides nothing");
 }
 
 /// Where each of `words` is drawn.

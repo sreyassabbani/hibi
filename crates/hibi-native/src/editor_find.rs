@@ -4,11 +4,11 @@ use std::ops::Range;
 use hibi_theme::metrics;
 use rune::{El, Key, KeyEvent, Mods, TextEdit, TextHighlight, Tx, col, row, text};
 use rune_kit::{
-    ControlSize, FindBar, FindBarAppearance, IconButton, IconButtonVariant, Kit, TextInput, glyphs,
+    ControlSize, FindBar, FindBarAppearance, IconButton, IconButtonVariant, Kit, TextInput,
 };
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{State, preview::Preview};
+use crate::{State, icons, preview::Preview};
 
 const LABEL: &str = "Find in document";
 const QUERY: &str = "editor-find-query";
@@ -485,7 +485,7 @@ pub fn bar(s: &State, i: usize, kit: &Kit) -> Option<El> {
                 .center_y()
                 .child(input)
                 .child(
-                    icon_button(&glyphs::ARROW_RIGHT, "Replace current match", !can_replace)
+                    icon_button(&icons::ARROW_RIGHT, "Replace current match", !can_replace)
                         .on_press(replace_one)
                         .build(kit)
                         .key("editor-replace-one")
@@ -494,7 +494,7 @@ pub fn bar(s: &State, i: usize, kit: &Kit) -> Option<El> {
                 )
                 .child(
                     icon_button(
-                        &glyphs::CHEVRONS_RIGHT,
+                        &icons::CHEVRONS_RIGHT,
                         "Replace all matches",
                         !can_replace_all,
                     )

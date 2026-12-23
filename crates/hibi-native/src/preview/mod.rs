@@ -13,6 +13,7 @@ mod images;
 mod inline;
 #[cfg(test)]
 mod runtime_tests;
+mod source;
 mod tables;
 pub mod task;
 #[cfg(test)]

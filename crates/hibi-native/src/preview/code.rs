@@ -162,13 +162,21 @@ impl Ctx<'_> {
                 .size(size)
                 .color(color(self.theme.code_ink)),
         );
+        self.code_tokens(i);
+    }
+
+    /// Colors the tokens of a code block that names its language.
+    pub(super) fn code_tokens(&mut self, i: usize) {
+        let Some(body) = self.shape(i).body else {
+            return;
+        };
         let lang = self
             .child(i, "CodeInfo")
             .map(|info| self.text(info).split_whitespace().next().unwrap_or(""))
             .filter(|lang| !lang.is_empty());
         if let Some(lang) = lang {
             let lang = lang.trim_matches(|c| c == '{' || c == '}').to_lowercase();
-            self.highlight_code(&lang, body.clone());
+            self.highlight_code(&lang, body);
         }
     }
 }

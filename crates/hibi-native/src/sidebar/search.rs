@@ -17,7 +17,7 @@ use rune::{
     El, Family, Key, KeyEvent, Mods, ScrollSpec, TextEdit, TextHighlight, TextStyle, Tx, col, icon,
     row, text,
 };
-use rune_kit::{Kit, TextInput, glyphs, shell::SidebarRow};
+use rune_kit::{Kit, TextInput, shell::SidebarRow};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{SELECTION, View, message};
@@ -637,9 +637,9 @@ fn file_rows(search: &Search, file: &FileHits, hide_md: bool, theme: &Colors, k:
     let name = crate::ui::display_name(name, hide_md);
     let collapsed = search.collapsed.contains(path);
     let chevron = if collapsed {
-        &glyphs::CHEVRON_RIGHT
+        &icons::CHEVRON_RIGHT
     } else {
-        &glyphs::CHEVRON_DOWN
+        &icons::CHEVRON_DOWN
     };
     let count = file.lines.len();
     let mut heading = SidebarRow::new(name)

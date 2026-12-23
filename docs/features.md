@@ -138,6 +138,8 @@ on both sides has one caret and selection between them.
 ## The formatted view
 
 The formatted view and the source share one text buffer and one undo history.
+Source shows every character, colored by the theme, with code, math and
+frontmatter in monospace. Unlike Electron, its prose keeps the reading font.
 Markers such as `**` hide until the caret is on their line.
 
 - **Text.** Headings, emphasis, strong, strikethrough, `==highlight==`, inline

@@ -7,11 +7,11 @@
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, Key, KeyEvent, TextStyle, Tx, col, icon, text};
 use rune_kit::shell::SidebarRow;
-use rune_kit::{Kit, TextInput, glyphs};
+use rune_kit::{Kit, TextInput};
 
 use super::{Section, nav_row};
 use crate::session::State;
-use crate::{SANS, color, commands, ui};
+use crate::{SANS, color, commands, icons, ui};
 
 /// The search field's key.
 pub const FIELD: &str = "settings-search";
@@ -343,7 +343,7 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
                 .items_center()
                 .gap(metrics::SPACE_2)
                 .py(metrics::SPACE_5)
-                .child(icon(&glyphs::SEARCH, 32.0).color(muted).a11y_hidden())
+                .child(icon(&icons::SEARCH, 32.0).color(muted).a11y_hidden())
                 .child(
                     text("No matching settings")
                         .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
