@@ -74,10 +74,13 @@ impl Ctx<'_> {
         let highlights = Highlighter::builtin().highlight(Some(lang), &self.src[body.clone()]);
         for (range, paint) in highlights.iter() {
             let Paint::Kind(kind) = paint else { continue };
+            // A long block has tokens far from view, which would only be dropped again.
+            let range = body.start + range.start..body.start + range.end;
+            if !self.out.window.touches(range.clone()) {
+                continue;
+            }
             if let Some(rgba) = token(self.theme, *kind) {
-                self.style(
-                    Span::new(body.start + range.start, body.start + range.end).color(color(rgba)),
-                );
+                self.style(Span::new(range.start, range.end).color(color(rgba)));
             }
         }
     }
