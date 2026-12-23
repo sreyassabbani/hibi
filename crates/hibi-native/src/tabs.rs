@@ -1,6 +1,7 @@
 //! Acting on several tabs at once: Shift- and Cmd-clicks, closing and moving a group, and
 //! reopening what was closed. Also the same clicks on the session notes in the sidebar.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use rune::{Mods, Tx};
@@ -126,17 +127,15 @@ impl State {
         self.multi.closed.retain(|batch| !batch.is_empty());
     }
 
-    pub fn was_used(&self, tab: Tab) -> bool {
-        self.multi.used.contains(&tab)
-    }
-
-    /// How long ago `tab` was used: 0 for the latest, and past the end for never.
-    pub fn used_rank(&self, tab: Tab) -> usize {
+    /// How long ago each open tab was used, 0 being the latest. A tab never used has no rank.
+    pub fn used_ranks(&self) -> HashMap<Tab, usize> {
+        let open: HashSet<Tab> = self.tabs.iter().copied().collect();
         let latest_first = self.multi.used.iter().rev();
         latest_first
-            .filter(|tab| self.tabs.contains(tab))
-            .position(|&other| other == tab)
-            .unwrap_or(self.tabs.len())
+            .filter(|tab| open.contains(tab))
+            .enumerate()
+            .map(|(rank, &tab)| (tab, rank))
+            .collect()
     }
 
     /// Closes the tabs used longest ago once there are more than the limit. Only saved files that
@@ -159,7 +158,9 @@ impl State {
                     && !matches!(tab, Tab::Note(i) if self.notes[i].changed())
             })
             .collect();
-        spare.sort_by_key(|&tab| std::cmp::Reverse(self.used_rank(tab)));
+        let ranks = self.used_ranks();
+        let never = self.tabs.len();
+        spare.sort_by_key(|tab| std::cmp::Reverse(ranks.get(tab).copied().unwrap_or(never)));
         spare.truncate(unpinned.len() - limit);
         self.take_tabs(&spare);
         self.settle_split();

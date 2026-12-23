@@ -1,6 +1,7 @@
 //! Tabs as links. A set of tabs saves as an ordinary note that links to each, so a set is
 //! something you can name, edit, sync and read anywhere, and any note of links opens as a set.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::export::Chosen;
@@ -46,6 +47,11 @@ fn file_name(rel: &str) -> &str {
     rel.rsplit('/').next().unwrap_or(rel)
 }
 
+/// A file's name as a wikilink compares it, whatever its case.
+fn link_name(rel: &str) -> String {
+    without_md(file_name(rel)).to_ascii_lowercase()
+}
+
 impl State {
     /// The selection, or every tab without one.
     pub fn tabs_to_link(&self) -> Vec<Tab> {
@@ -59,34 +65,48 @@ impl State {
 
     /// `[[name]]` for a file of the workspace, with its folders when the name alone is shared. A
     /// name that a wikilink would cut short is written as a Markdown link.
-    fn wikilink(&self, rel: &str, files: &[String]) -> String {
+    /// `shared` counts the workspace's files by [`link_name`].
+    fn wikilink(&self, rel: &str, shared: &HashMap<String, usize>) -> String {
         if rel.contains(['#', '|', '[', ']']) {
             return markdown_link(rel);
         }
         let name = without_md(file_name(rel));
-        let shared = files
-            .iter()
-            .filter(|other| without_md(file_name(other)).eq_ignore_ascii_case(name))
-            .nth(1)
-            .is_some();
+        let shared = shared.get(&link_name(rel)).is_some_and(|&files| files > 1);
         format!("[[{}]]", if shared { without_md(rel) } else { name })
+    }
+
+    /// How many workspace files have each of the names that `rels` have. One pass over the
+    /// files, however many links are asked for.
+    fn shared_names<'a>(&self, rels: impl Iterator<Item = &'a str>) -> HashMap<String, usize> {
+        let mut names: HashMap<String, usize> = rels.map(|rel| (link_name(rel), 0)).collect();
+        for file in self.listed_files() {
+            if let Some(count) = names.get_mut(&link_name(&file)) {
+                *count += 1;
+            }
+        }
+        names
     }
 
     /// The links to `tabs`, and how many of them can't be linked: a file outside the workspace,
     /// or a note never saved. Without a workspace, notes are linked by their titles.
     fn links_to(&self, tabs: &[Tab]) -> (Vec<String>, usize) {
-        let files = self.listed_files();
         let root = self.workspace.as_ref().map(|ws| ws.root.as_path());
-        let mut left_out = 0;
-        let links = tabs
+        let targets: Vec<(Tab, Option<String>)> = tabs
             .iter()
             .filter(|tab| !matches!(tab, Tab::Blank(_)))
-            .filter_map(|&tab| {
-                let link = match (self.tab_path(tab), root, tab) {
-                    (Some(path), Some(root), _) => {
-                        relative(root, &path).map(|rel| self.wikilink(&rel, &files))
-                    }
-                    (None, None, Tab::Note(i)) => {
+            .map(|&tab| {
+                let path = self.tab_path(tab);
+                (tab, path.zip(root).and_then(|(p, root)| relative(root, &p)))
+            })
+            .collect();
+        let shared = self.shared_names(targets.iter().filter_map(|(_, rel)| rel.as_deref()));
+        let mut left_out = 0;
+        let links = targets
+            .into_iter()
+            .filter_map(|(tab, rel)| {
+                let link = match (rel, tab) {
+                    (Some(rel), _) => Some(self.wikilink(&rel, &shared)),
+                    (None, Tab::Note(i)) if root.is_none() && self.tab_path(tab).is_none() => {
                         Some(format!("[[{}]]", without_md(&self.notes[i].title)))
                     }
                     _ => None,
@@ -108,11 +128,11 @@ impl State {
     }
 
     pub fn entry_wikilinks(&self, entries: &[String]) -> Option<String> {
-        let files = self.listed_files();
+        let entries: Vec<&String> = entries.iter().filter(|rel| !self.is_folder(rel)).collect();
+        let shared = self.shared_names(entries.iter().map(|rel| rel.as_str()));
         let links: Vec<String> = entries
             .iter()
-            .filter(|rel| !self.is_folder(rel))
-            .map(|rel| self.wikilink(rel, &files))
+            .map(|rel| self.wikilink(rel, &shared))
             .collect();
         match links.as_slice() {
             [] => None,

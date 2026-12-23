@@ -3,6 +3,7 @@
 //! The Electron reference is `src/renderer/src/{PaletteFrame,FileFinder,CommandPalette}.tsx` and the
 //! `.command-*` rules in `styles.css`. Ranking is `hibi_semantics::fuzzy`, a port of Hibi's matcher.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use hibi_semantics::fuzzy::{Match, Target, fuzzy_match, rank_targets, utf16_to_byte_ranges};
@@ -15,6 +16,7 @@ use rune::{
 use rune_kit::{IconButton, IconButtonVariant, Keybind, Kit, headless};
 
 use crate::session::{Origin, State, Tab};
+use crate::workspace::relative;
 use crate::{SANS, UI, color, commands, icons, ui};
 
 const QUERY: &str = "palette-query";
@@ -64,18 +66,25 @@ pub fn quick_open_items(s: &State) -> Vec<Item> {
         (Origin::File(path), Some(root)) => path.starts_with(root),
         _ => false,
     };
-    let tab_of = |rel: &str| {
-        let path = root.map(|root| root.join(rel))?;
-        s.tabs
-            .iter()
-            .copied()
-            .find(|&tab| s.tab_path(tab).as_ref() == Some(&path))
-    };
+    // The first tab of each workspace file.
+    let mut tab_of: HashMap<String, Tab> = HashMap::new();
+    for &tab in &s.tabs {
+        if let Some((path, root)) = s.tab_path(tab).zip(root)
+            && let Some(rel) = relative(root, &path)
+        {
+            tab_of.entry(rel).or_insert(tab);
+        }
+    }
+    let ranks = s.used_ranks();
     // The tab on screen isn't somewhere to go, so the one before it comes first.
-    let recent =
-        |tab: Tab| (s.active != Some(tab) && s.was_used(tab)).then(|| s.used_rank(tab) as u32);
+    let recent = |tab: Tab| {
+        ranks
+            .get(&tab)
+            .filter(|_| s.active != Some(tab))
+            .map(|&rank| rank as u32)
+    };
     let files = s.listed_files().into_iter().map(|rel| {
-        let tab = tab_of(&rel);
+        let tab = tab_of.get(&rel).copied();
         Item {
             open: tab.is_some(),
             recent: tab.and_then(recent),
