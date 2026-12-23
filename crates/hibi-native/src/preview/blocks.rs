@@ -1,5 +1,8 @@
 //! Block structure: lists, tasks, quotes and callouts, rules, and the margins between blocks.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use rune::{Color, LineFill, LineLayout, Span, TextStyle};
 
 use super::{Ctx, EM, Gap, LEADING, LINE, heading_level, heading_size, task};
@@ -284,10 +287,26 @@ impl Ctx<'_> {
     }
 }
 
-/// How wide `text` is in the editor's font at `size` points.
+/// How wide `text` is in the editor's font at `size` points. List markers and quote marks ask
+/// on every build, and the font never changes, so each answer is kept.
 fn width(text: &str, size: f32) -> f32 {
-    let style = TextStyle::new(size, 400.0).family(crate::SANS);
-    rune::text::measure(text, &[], style, None).0
+    thread_local! {
+        static KEPT: RefCell<HashMap<u32, HashMap<String, f32>>> = RefCell::default();
+    }
+    KEPT.with_borrow_mut(|kept| {
+        let kept = kept.entry(size.to_bits()).or_default();
+        if let Some(&width) = kept.get(text) {
+            return width;
+        }
+        // A list numbered in the billions must not keep them all.
+        if kept.len() >= 20_000 {
+            kept.clear();
+        }
+        let style = TextStyle::new(size, 400.0).family(crate::SANS);
+        let width = rune::text::measure(text, &[], style, None).0;
+        kept.insert(text.to_owned(), width);
+        width
+    })
 }
 
 fn is_block(kind: &str) -> bool {
