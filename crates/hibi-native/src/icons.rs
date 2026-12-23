@@ -80,10 +80,23 @@ lucide! {
     CIRCLE_X = "circle-x" r#"<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>"#
     FILE_CODE = "file-code" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/>"#
     FILE_IMAGE = "file-image" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><circle cx="10" cy="12" r="2"/><path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22"/>"#
-    // Not from Lucide, which has neither: its page with a mark for the language.
-    TYPST = "file-typst" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M11 10.5v6.25a1.75 1.75 0 0 0 2.9 1.3"/><path d="M8.75 12.75h5.5"/>"#
+    // Not from Lucide, which lacks it: its page with a sum. LaTeX's own mark is a hummingbird,
+    // which at this size is only a bird.
     LATEX = "file-latex" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M15.25 12v-1h-6.5l3.75 4-3.75 4h6.5v-1"/>"#
 }
+
+// Typst's own mark, from Simple Icons (CC0 file; the mark stays Typst's), filled in the text color
+// and inset to the size a Lucide icon draws at. Typst's brand guidelines allow its logo to refer
+// to the compiler: https://typst.app/legal/brand
+pub static TYPST: Icon = Icon {
+    name: "mark-typst",
+    view: 24.0,
+    body: concat!(
+        r#"<path fill="currentColor" transform="translate(2 2) scale(0.8333)" d=""#,
+        "M12.654 17.846c0 1.114.16 1.861.479 2.242.32.381.901.572 1.743.572.872 0 1.99-.44 3.356-1.319l.871 1.45C16.547 22.931 14.44 24 12.785 24c-1.656 0-2.964-.395-3.922-1.187-.959-.82-1.438-2.256-1.438-4.307V6.989H5.246l-.349-1.626 2.528-.791V2.418L12.654 0v4.835l5.142-.395-.48 2.857-4.662-.176v10.725Z",
+        r#""/>"#,
+    ),
+};
 
 /// Rune Kit draws its own geometric glyphs unless every slot is filled, so its close buttons,
 /// check marks and chevrons would come from another set. Each slot is named, without a `..`

@@ -76,7 +76,7 @@ building buttons out of rows.
 - Every color comes from the colorscheme. `ui::kit` names each of Rune Kit's
   colors, so a Rune default showing through is a bug there, not at the caller.
 - Every icon is a Lucide one from `icons.rs`, copied as Lucide draws it, except
-  the Typst and LaTeX pages, which Lucide lacks. Rune Kit's own `glyphs`
+  Typst's own mark and the LaTeX page, which Lucide lacks. Rune Kit's own `glyphs`
   are another set, so don't use them; `icons::GLYPHS` replaces the ones its controls draw.
 - Files, folders, tabs and workspaces have context menus. Add actions in
   `menus.rs`.
