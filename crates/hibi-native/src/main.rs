@@ -48,6 +48,7 @@ mod snapshot;
 mod split_drag;
 mod status;
 mod suggest;
+mod tab_motion;
 mod tabs;
 #[cfg(test)]
 mod tests;

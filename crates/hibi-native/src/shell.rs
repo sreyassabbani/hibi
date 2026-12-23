@@ -278,16 +278,18 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                     Some((side, _)) => join(el, side),
                     None => el,
                 };
-                el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-                    // Outside the selection, the menu is that tab's alone.
-                    let target = if group.is_empty() {
-                        s.clear_picked();
-                        Target::Tab(tab)
-                    } else {
-                        Target::Tabs(group.clone())
-                    };
-                    menus::open(s, target, at);
-                })
+                crate::tab_motion::tab(el).on_secondary_press(
+                    move |s: &mut State, at, _: &mut Tx| {
+                        // Outside the selection, the menu is that tab's alone.
+                        let target = if group.is_empty() {
+                            s.clear_picked();
+                            Target::Tab(tab)
+                        } else {
+                            Target::Tabs(group.clone())
+                        };
+                        menus::open(s, target, at);
+                    },
+                )
             })
         });
     let plus = tool(
@@ -298,6 +300,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         k,
     )
     .on_press(State::new_tab);
+    let plus = crate::tab_motion::follower(plus);
     let fade = 12.0;
     let max_tab_width = cx
         .layout_with("tabs", move |[_, _, width, _]| {

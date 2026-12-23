@@ -1291,3 +1291,42 @@ fn idle_tabs_are_filled_and_their_close_button_matches() {
         Some(hovered)
     );
 }
+
+#[test]
+fn tabs_wipe_open_and_closed_with_the_new_tab_button_on_their_edge() {
+    let mut rt = samples();
+    // The room between the last tab and the button after it.
+    let span = |rt: &Runtime<State>, key: &str| {
+        let [x, _, width, _] = rt.presented(key).expect(key).0;
+        (x, x + width)
+    };
+    let button = |rt: &Runtime<State>| span(rt, "new-tab").0;
+    command(&mut rt, 't');
+    settle(&mut rt);
+    let first = format!("t-{}", rt.state.tabs[0].key());
+    let last = format!("t-{}", rt.state.active.unwrap().key());
+    let rest = button(&rt) - span(&rt, &last).1;
+
+    let before = button(&rt);
+    rt.click("new-tab");
+    rt.frame(DT);
+    rt.frame(DT);
+    let during = button(&rt);
+    settle(&mut rt);
+    let after = button(&rt);
+    assert!(
+        before < during && during < after,
+        "{before} {during} {after}"
+    );
+
+    // Closing the first tab slides the rest left. They and the button keep their spacing.
+    rt.click(&first);
+    settle(&mut rt);
+    let last = format!("t-{}", rt.state.tabs.last().unwrap().key());
+    command(&mut rt, 'w');
+    for _ in 0..20 {
+        rt.frame(DT);
+        let room = button(&rt) - span(&rt, &last).1;
+        assert!((room - rest).abs() < 1.0, "{room} {rest}");
+    }
+}
