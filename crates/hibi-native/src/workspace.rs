@@ -1,6 +1,7 @@
 //! Wires `hibi-workspace` into the app: the open folder and its tree, saving, autosave, outside
 //! changes and recent workspaces. The filesystem work itself lives in that crate.
 
+use std::cell::OnceCell;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,7 @@ use hibi_workspace::{Changes, Entry, Recents, Watcher, scan, write_atomic_if_unc
 use rune::{Color, El, FileDialogOptions, Tx, WakeKey, col, row, text};
 use rune_kit::{Button, FileNode, FileTree, Kit, Tree, TreeItem, TreeModel, TreeStyle};
 
+use crate::links::Paths;
 use crate::menus::{self, Target};
 use crate::session::{Conflict, Note, Origin, State, Tab};
 use crate::sidebar::{Backlinks, View};
@@ -22,6 +24,10 @@ pub struct Workspace {
     pub root: PathBuf,
     pub name: String,
     entries: Vec<Entry>,
+    /// What links can lead to: the documents, and every listed file. Built when first asked
+    /// for, and dropped when `entries` change.
+    documents: OnceCell<Paths>,
+    listed: OnceCell<Paths>,
     pub tree: TreeModel<FileNode<()>>,
     watcher: Option<Watcher>,
     /// The open file the selection last followed.
@@ -103,6 +109,8 @@ impl State {
         self.workspace = Some(Workspace {
             tree: build_tree(&entries),
             entries,
+            documents: OnceCell::new(),
+            listed: OnceCell::new(),
             name,
             root,
             watcher,
@@ -202,6 +210,21 @@ impl State {
         let mut files = self.listed_files();
         files.retain(|path| hibi_workspace::is_document_name(path));
         files
+    }
+
+    /// Link targets among the workspace's notes.
+    pub(crate) fn document_paths(&self) -> Option<&Paths> {
+        let ws = self.workspace.as_ref()?;
+        Some(
+            ws.documents
+                .get_or_init(|| Paths::new(self.workspace_files())),
+        )
+    }
+
+    /// Link targets among every listed file.
+    pub(crate) fn listed_paths(&self) -> Option<&Paths> {
+        let ws = self.workspace.as_ref()?;
+        Some(ws.listed.get_or_init(|| Paths::new(self.listed_files())))
     }
 
     /// The files the sidebar would list for the folder at `root`, without opening it.
@@ -308,6 +331,8 @@ impl State {
             }
         }
         ws.entries = entries;
+        ws.documents.take();
+        ws.listed.take();
         self.backlinks.invalidate_inventory();
         self.search.invalidate();
         if picked.iter().any(|id| ws.tree.contains(id)) {

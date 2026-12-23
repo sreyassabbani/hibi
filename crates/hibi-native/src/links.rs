@@ -12,17 +12,19 @@ use unicode_normalization::UnicodeNormalization;
 #[derive(Default)]
 pub struct Paths {
     pub files: HashSet<String>,
-    basenames: HashMap<String, Vec<String>>,
+    /// Each file and its folded path, under its folded name.
+    basenames: HashMap<String, Vec<(String, String)>>,
 }
 
 impl Paths {
     pub fn new(files: Vec<String>) -> Self {
-        let mut basenames: HashMap<String, Vec<String>> = HashMap::new();
+        let mut basenames: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for file in &files {
+            let key = fold(file);
             basenames
-                .entry(fold(basename(file)))
+                .entry(basename(&key).to_owned())
                 .or_default()
-                .push(file.clone());
+                .push((file.clone(), key));
         }
         Self {
             files: files.into_iter().collect(),
@@ -84,11 +86,14 @@ impl Paths {
             .iter()
             .filter_map(|candidate| self.basenames.get(&fold(basename(candidate))))
             .flatten()
-            .map(String::as_str)
+            .map(|(path, key)| (path.as_str(), key.as_str()))
             .collect();
         for location in locations {
             let key = fold(&location);
-            let mut matches = possible.iter().copied().filter(|path| fold(path) == key);
+            let mut matches = possible
+                .iter()
+                .filter(|(_, folded)| *folded == key)
+                .map(|(path, _)| *path);
             if let Some(first) = matches.next() {
                 return matches.next().is_none().then_some(first);
             }
@@ -101,19 +106,21 @@ impl Paths {
                 .iter()
                 .map(|path| format!("/{}", fold(path)))
                 .collect();
-            return unique(possible.into_iter().filter(|path| {
-                let path = fold(path);
-                suffixes.iter().any(|suffix| path.ends_with(suffix))
-            }));
+            return unique(
+                possible
+                    .into_iter()
+                    .filter(|(_, key)| suffixes.iter().any(|suffix| key.ends_with(suffix)))
+                    .map(|(path, _)| path),
+            );
         }
         let mut exact = possible
             .iter()
-            .copied()
+            .map(|(path, _)| *path)
             .filter(|path| candidates.contains(&basename(path)));
         if let Some(first) = exact.next() {
             return exact.next().is_none().then_some(first);
         }
-        unique(possible.into_iter())
+        unique(possible.into_iter().map(|(path, _)| path))
     }
 }
 
@@ -127,6 +134,9 @@ fn basename(path: &str) -> &str {
 }
 
 fn fold(path: &str) -> String {
+    if path.is_ascii() {
+        return path.to_ascii_lowercase();
+    }
     path.nfc().collect::<String>().to_lowercase()
 }
 

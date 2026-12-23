@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::export::Chosen;
-use crate::links::Paths;
 use crate::note_index::{Reference, descendants, find, references};
 use crate::session::{Origin, State, Tab};
 use crate::workspace::relative;
@@ -206,7 +205,9 @@ impl State {
 
     fn links_in(&self, from: &str, source: &str) -> Vec<String> {
         let nodes = self.parser.parse(source).unwrap_or_default();
-        let paths = Paths::new(self.listed_files());
+        let Some(paths) = self.listed_paths() else {
+            return Vec::new();
+        };
         // A picture shown in the note is part of it, not somewhere it links to.
         let pictures: Vec<&str> = nodes
             .iter()

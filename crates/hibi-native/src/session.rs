@@ -567,9 +567,12 @@ impl State {
     pub fn open_link(&mut self, target: &str, tx: &mut Tx) {
         let target = target.split('|').next().unwrap_or("").trim();
         let from = self.active_relative().unwrap_or_default();
-        let paths = crate::links::Paths::new(self.workspace_files());
-        if let Some(rel) = paths.wiki(&from, target).filter(|rel| *rel != from) {
-            let rel = rel.to_owned();
+        let found = self
+            .document_paths()
+            .and_then(|paths| paths.wiki(&from, target))
+            .filter(|rel| *rel != from)
+            .map(str::to_owned);
+        if let Some(rel) = found {
             self.open_workspace_file(&rel, tx);
             return;
         }
