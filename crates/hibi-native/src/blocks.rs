@@ -417,10 +417,24 @@ impl Blocks<'_> {
                 node.from < at && at <= node.to
             }
         };
+        // Nodes come parents first and in order, so whatever holds `at` also holds, or is, the
+        // last node that starts before it.
         let deepest = |after| {
-            (0..self.nodes.partition_point(|node| node.from <= at))
-                .filter(|&i| self.kind(i) != "Document" && is_block(self.kind(i)))
-                .rfind(|&i| within(&self.nodes[i], after))
+            let started = self.nodes.partition_point(|node| {
+                if after {
+                    node.from <= at
+                } else {
+                    node.from < at
+                }
+            });
+            let last = started.checked_sub(1)?;
+            std::iter::once(last)
+                .chain(self.ancestors(last))
+                .find(|&i| {
+                    self.kind(i) != "Document"
+                        && is_block(self.kind(i))
+                        && within(&self.nodes[i], after)
+                })
         };
         let size = |i: usize| self.nodes[i].to - self.nodes[i].from;
         match (deepest(true), deepest(false)) {

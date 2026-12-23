@@ -147,3 +147,78 @@ fn every_move_in_a_real_note_keeps_the_rest_of_it() {
     }
     assert!(count > 0, "the fixture must contain movable blocks");
 }
+
+/// What `at` found by looking at every node, which walking up from the last one has to match.
+fn at_by_scan(blocks: &Blocks<'_>, nodes: &[hibi_lezer_md::Span], at: usize) -> Option<usize> {
+    let deepest = |after: bool| {
+        (0..nodes.len()).rfind(|&i| {
+            let (from, to) = (nodes[i].from, nodes[i].to);
+            blocks.kind(i) != "Document"
+                && is_block(blocks.kind(i))
+                && if after {
+                    from <= at && at < to
+                } else {
+                    from < at && at <= to
+                }
+        })
+    };
+    let size = |i: usize| nodes[i].to - nodes[i].from;
+    match (deepest(true), deepest(false)) {
+        (Some(a), Some(b)) => Some(if size(b) < size(a) { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
+#[test]
+fn the_block_at_a_place_is_the_innermost_at_every_byte() {
+    let sources = [
+        "",
+        "\n\n\n",
+        "one",
+        "- a\n  - b\n    - c\n\n      d\n- e\n\n\n\n",
+        "> a\n> > b\n> - c\n\n> d\nlazy\n",
+        "---\ntitle: x\n---\n\n# Head\ntext\n***\nmore\nSetext\n===\n",
+        "```\ncode\n```\n```\nunclosed\n",
+        "| a | b |\n|---|---|\n| 1 | 2 |\n\n    indented\n\n<div>\nx\n</div>\n",
+        "Note[^1] 🧪 é\n\n[^1]: foot\n    more\n\n[ref]: /url \"t\"\n",
+        "1. one\r\n\r\n2. two\r\n\r\n\r\n$$\nx\n$$\r\n",
+        "- [ ] task **bold *em*** `code`\n-\n> \n* \n",
+    ];
+    let parser = Parser::new().unwrap();
+    for source in sources {
+        let nodes = parser.parse(source).unwrap();
+        let tree = BlockTree::new(&nodes);
+        let blocks = tree.blocks(source, &nodes);
+        for at in 0..=source.len() + 1 {
+            assert_eq!(
+                blocks.at(at),
+                at_by_scan(&blocks, &nodes, at),
+                "{source:?} at {at}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "timing probe"]
+fn probe_block_at() {
+    for n in [1000, 10000, 50000] {
+        let text = "- item\n".repeat(n / 2) + "\ntail\n\n" + &"> quoted para\n\n".repeat(n / 2);
+        let text = text + "\n\n\n\n";
+        let nodes = Parser::default().parse(&text).unwrap();
+        let tree = BlockTree::new(&nodes);
+        let blocks = tree.blocks(&text, &nodes);
+        for (name, at) in [
+            ("start", 3),
+            ("end", text.len() - 7),
+            ("blank gap at end", text.len() - 2),
+        ] {
+            let start = std::time::Instant::now();
+            for _ in 0..200 {
+                std::hint::black_box(blocks.target(std::hint::black_box(at)));
+            }
+            let took = start.elapsed() / 200;
+            println!("target in {} nodes, {name}: {took:?}", nodes.len());
+        }
+    }
+}
