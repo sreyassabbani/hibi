@@ -15,6 +15,10 @@ result-*
 .kilo/
 
 *.log
+
+# full-size takes from tools/demo
+/docs/media/*.mp4
+__pycache__/
 .DS_Store
 .env
 .env.*

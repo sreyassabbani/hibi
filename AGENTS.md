@@ -42,6 +42,8 @@ cargo fmt --all
 - Pipe-filtered output hides failures. Check Cargo's exit status or the
   `test result:` line, not just the absence of errors.
 - Machine-specific build settings go in `.cargo/config.toml`, which Git ignores.
+- The README's recordings are scripted in `tools/demo/clips.py`. After a change they
+  show, record them again with `tools/demo/record.py`, which explains how.
 
 ## Editors and panes
 

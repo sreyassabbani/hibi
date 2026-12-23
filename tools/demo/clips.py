@@ -1,0 +1,115 @@
+"""The README's clips. Each function is one take, in the order things happen."""
+
+# Backdrops: colour, centre (0 to 1 across and down) and spread. From the icon's wings and paper.
+WING = [(0x5F82D6, 0.1, 0.1, 0.4), (0xA79FE0, 0.85, 0.05, 0.4), (0xF3DFC1, 0.95, 0.95, 0.38), (0x86A8EA, 0.2, 0.95, 0.4)]
+DUSK = [(0x3F4E94, 0.05, 0.15, 0.4), (0x8E7CC9, 0.8, 0.1, 0.4), (0xE7A98B, 1.0, 0.95, 0.36), (0x5A6CC0, 0.25, 1.0, 0.4)]
+PAPER = [(0xF6E9D3, 0.1, 0.1, 0.42), (0xC9D3F3, 0.9, 0.05, 0.4), (0xB4AEE4, 0.95, 0.95, 0.38), (0xF2D9B8, 0.1, 0.95, 0.4)]
+
+
+def also(name):
+    """Setup: open another note in a second tab."""
+
+    def step(c):
+        c.press("cmd", "p", show=False)
+        c.wait(0.2)
+        c.event(type="type", text=name, every=0.01)
+        c.wait(0.4)
+        c.press("Enter", show=False)
+        c.wait(0.1)
+
+    return step
+
+
+def writing(c):
+    c.wait(0.7)
+    c.zoom(1.36, (650, 440))
+    c.click((334, 549))
+    c.wait(0.5)
+    c.click((600, 390))
+    c.wait(0.3)
+    c.type("\nPainted lady, *just one*, by the **old willow**")
+    c.wait(0.7)
+    c.press("Down", show=False)
+    c.wait(1.0)
+    c.wide()
+    c.wait(1.0)
+    c.press("cmd", "p")
+    c.wait(0.6)
+    c.type("common", pace=0.09)
+    c.wait(0.5)
+    c.press("Enter", show=False)
+    c.wait(2.4)
+
+
+def math(c):
+    c.wait(0.6)
+    c.press("cmd", "shift", "\\")
+    c.wait(1.1)
+    c.zoom(1.36, (650, 330))
+    c.click((400, 422))
+    c.wait(0.3)
+    c.type("\nIts solution is $N(t) = \\frac{K}{1 + Ae^{-rt}}$.", pace=0.07)
+    c.wait(1.4)
+    c.wide()
+    c.wait(2.0)
+
+
+def blocks(c):
+    c.wait(0.6)
+    c.zoom(1.36, (650, 330))
+    c.click((640, 199))
+    c.wait(0.2)
+    c.type("\n\n/")
+    c.wait(0.6)
+    c.type("quo", pace=0.14)
+    c.wait(0.4)
+    c.press("Enter", show=False)
+    c.wait(0.2)
+    c.type("Bring the good binoculars.")
+    c.wait(0.5)
+    c.move((420, 262))
+    c.move((269.5, 255))
+    c.wait(0.25)
+    c.drag((300, 474), seconds=1.0)
+    c.wait(1.0)
+    c.wide()
+    c.wait(1.9)
+
+
+def split(c):
+    c.wait(0.6)
+    c.move("t-note-1")
+    c.wait(0.15)
+    c.drag((880, 330), seconds=1.2)
+    c.wait(0.8)
+    c.click((732, 244))
+    c.wait(2.2)
+
+
+def themes(c):
+    c.wait(0.6)
+    c.click("open-settings")
+    c.wait(0.3)
+    c.zoom(1.36, (800, 430), lead=0)
+    c.wait(0.4)
+    c.click("mode-light")
+    c.wait(0.8)
+    c.click("dark-scheme-trigger")
+    c.wait(0.4)
+    c.click("dark-scheme-option-catppuccin-mocha")
+    c.wait(0.5)
+    c.click("mode-dark")
+    c.wait(0.7)
+    c.wide()
+    c.click("settings-back")
+    c.wait(2.2)
+
+
+CLIPS = {
+    "writing": (writing, WING, {"theme": "catppuccin-frappe"}),
+    "math": (math, DUSK, {"open_note": "Population model.md", "theme": "hibi-dark"}),
+    "blocks": (blocks, PAPER, {"theme": "hibi-light"}),
+    "split": (split, WING, {"open_note": "Population model.md", "theme": "catppuccin-mocha",
+                            "setup": [also("reading"), also("population")]}),
+    "themes": (themes, DUSK, {"open_note": "Common blue.md"}),
+}

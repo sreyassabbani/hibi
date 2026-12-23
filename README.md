@@ -4,7 +4,25 @@
 
 hibi is a desktop editor for local notes and documents. this branch is hibi rebuilt from scratch as a mac app in rust. no electron, no browser, no web view around your notes. write in markdown, latex or typst, edit the source, or keep both views side by side.
 
-<img alt="a note open in hibi, with the workspace in the sidebar" src="docs/screenshot.png" />
+<img alt="ticking a checkbox, adding a line to a list in markdown, then opening another note by name" src="docs/media/writing.webp" />
+
+## a quick look
+
+**source and result, side by side.** type latex on the left and it's typeset on the right as you go.
+
+<img alt="typing an equation in the source while the formatted note beside it updates" src="docs/media/math.webp" />
+
+**blocks.** `/` inserts one, and the grip beside it moves it.
+
+<img alt="inserting a quote from the slash menu, then dragging it below a list" src="docs/media/blocks.webp" />
+
+**two notes at once.** drag a tab onto the right half of the page.
+
+<img alt="dragging a tab to the right to show two notes side by side" src="docs/media/split.webp" />
+
+**colorschemes.** hibi, catppuccin, nord and vscode, for light and dark.
+
+<img alt="switching to a light colorscheme, then to catppuccin mocha" src="docs/media/themes.webp" />
 
 ## why this branch exists
 
