@@ -6,8 +6,13 @@
 
 use std::cmp::Ordering;
 use std::ops::Range;
+use std::sync::LazyLock;
 
-use icu_collator::Collator;
+use icu_collator::{Collator, CollatorBorrowed};
+
+static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+    Collator::try_new(Default::default(), Default::default()).expect("compiled collation data")
+});
 
 /// A half-open range of UTF-16 code units.
 pub type Span = (usize, usize);
@@ -122,40 +127,51 @@ fn is_boundary(unit: u16) -> bool {
     matches!(unit, 0x2F | 0x2D | 0x5F | 0x20 | 0x2E)
 }
 
-fn char_scores(target: &Target) -> Vec<i64> {
+fn char_scores(target: &Target, out: &mut Vec<i64>) {
     let folded = &target.folded_path;
     let upper = |unit: Option<&u16>| unit.is_some_and(|&u| (0x41..=0x5A).contains(&u));
     let lower = |unit: Option<&u16>| unit.is_some_and(|&u| (0x61..=0x7A).contains(&u));
-    (0..folded.len())
-        .map(|j| {
-            let mut score = if j >= target.name_start { 25 } else { 5 };
-            if j == target.name_start {
-                score += 120;
-            } else if j == 0 {
+    out.clear();
+    out.extend((0..folded.len()).map(|j| {
+        let mut score = if j >= target.name_start { 25 } else { 5 };
+        if j == target.name_start {
+            score += 120;
+        } else if j == 0 {
+            score += 90;
+        } else {
+            let prev = folded[j - 1];
+            if prev == 0x2F {
                 score += 90;
-            } else {
-                let prev = folded[j - 1];
-                if prev == 0x2F {
-                    score += 90;
-                } else if is_boundary(prev) {
-                    score += 80;
-                } else if upper(target.path16.get(j)) && lower(target.path16.get(j - 1)) {
-                    score += 60;
-                }
+            } else if is_boundary(prev) {
+                score += 80;
+            } else if upper(target.path16.get(j)) && lower(target.path16.get(j - 1)) {
+                score += 60;
             }
-            score
-        })
-        .collect()
+        }
+        score
+    }));
 }
 
-fn greedy(token: &[u16], target: &Target, scores: &[i64]) -> Option<(i64, Vec<usize>)> {
-    let mut indices: Vec<usize> = Vec::with_capacity(token.len());
+/// Buffers reused from one target to the next.
+#[derive(Default)]
+struct Scratch {
+    scores: Vec<i64>,
+    prev_row: Vec<i64>,
+    curr_row: Vec<i64>,
+    back: Vec<i32>,
+    /// Matched positions of every token so far.
+    indices: Vec<usize>,
+}
+
+/// Appends the leftmost match of `token` to `indices` and returns its score.
+fn greedy(token: &[u16], target: &Target, scores: &[i64], indices: &mut Vec<usize>) -> Option<i64> {
+    let base = indices.len();
     let mut pos = 0;
     let mut score = 0;
     for (i, ch) in token.iter().enumerate() {
         let found = pos + target.folded_path[pos..].iter().position(|u| u == ch)?;
         if i > 0 {
-            let prev = indices[i - 1];
+            let prev = indices[base + i - 1];
             if found == prev + 1 {
                 score += CONSECUTIVE_BONUS;
             } else {
@@ -166,25 +182,31 @@ fn greedy(token: &[u16], target: &Target, scores: &[i64]) -> Option<(i64, Vec<us
         indices.push(found);
         pos = found + 1;
     }
-    Some((score, indices))
+    Some(score)
 }
 
-fn match_token(token: &[u16], target: &Target, scores: &[i64]) -> Option<(i64, Vec<usize>)> {
+/// Appends the best match of a non-empty `token` to `scratch.indices` and returns its score.
+/// The token must be a subsequence of the path, and `scratch.scores` the path's scores.
+fn match_token(token: &[u16], target: &Target, scratch: &mut Scratch) -> Option<i64> {
+    let Scratch {
+        scores,
+        prev_row,
+        curr_row,
+        back,
+        indices,
+    } = scratch;
     let path = &target.folded_path;
     let (m, n) = (token.len(), path.len());
-    if m == 0 {
-        return Some((0, Vec::new()));
-    }
-    if m > n || !is_subsequence(token, path) {
-        return None;
-    }
     if m > MAX_DP_QUERY || n > MAX_DP_PATH {
-        return greedy(token, target, scores);
+        return greedy(token, target, scores, indices);
     }
 
-    let mut prev_row = vec![NEG_INF; n];
-    let mut curr_row = vec![NEG_INF; n];
-    let mut back = vec![-1i32; m * n];
+    prev_row.clear();
+    prev_row.resize(n, NEG_INF);
+    curr_row.clear();
+    curr_row.resize(n, NEG_INF);
+    back.clear();
+    back.resize(m * n, -1);
     for j in 0..n {
         if path[j] == token[0] {
             prev_row[j] = scores[j];
@@ -226,7 +248,7 @@ fn match_token(token: &[u16], target: &Target, scores: &[i64]) -> Option<(i64, V
                 }
             }
         }
-        std::mem::swap(&mut prev_row, &mut curr_row);
+        std::mem::swap(prev_row, curr_row);
     }
 
     let mut best_end = None;
@@ -238,18 +260,18 @@ fn match_token(token: &[u16], target: &Target, scores: &[i64]) -> Option<(i64, V
         }
     }
     let mut cur = best_end? as i32;
-    let mut indices = vec![0; m];
+    let base = indices.len();
+    indices.resize(base + m, 0);
     for i in (0..m).rev() {
-        indices[i] = cur.max(0) as usize;
+        indices[base + i] = cur.max(0) as usize;
         if i > 0 {
             cur = back[i * n + cur.max(0) as usize];
         }
     }
-    Some((best_score, indices))
+    Some(best_score)
 }
 
-fn indices_to_spans(indices: &[usize]) -> Vec<Span> {
-    let mut sorted = indices.to_vec();
+fn indices_to_spans(sorted: &mut [usize]) -> Vec<Span> {
     sorted.sort_unstable();
     let Some(&first) = sorted.first() else {
         return Vec::new();
@@ -272,39 +294,65 @@ fn indices_to_spans(indices: &[usize]) -> Vec<Span> {
     spans
 }
 
+/// A query folded, split and encoded once for every target it is tried against.
+struct Query {
+    /// The whole trimmed query. Empty when there is nothing to match.
+    whole: Vec<u16>,
+    tokens: Vec<Vec<u16>>,
+}
+
+impl Query {
+    fn new(query: &str) -> Self {
+        let folded = fold(query);
+        let trimmed = folded.trim_matches(js_space);
+        Self {
+            whole: trimmed.encode_utf16().collect(),
+            tokens: trimmed
+                .split(js_space)
+                .filter(|token| !token.is_empty())
+                .map(|token| token.encode_utf16().collect())
+                .collect(),
+        }
+    }
+}
+
 /// Scores `query` against `target`, or returns `None` when it does not match.
 pub fn fuzzy_match(query: &str, target: &Target) -> Option<Match> {
-    let folded = fold(query);
-    let folded_query = folded.trim_matches(js_space);
+    fuzzy_match_prepared(&Query::new(query), target, &mut Scratch::default())
+}
+
+fn fuzzy_match_prepared(query: &Query, target: &Target, scratch: &mut Scratch) -> Option<Match> {
     let (path, name) = (&target.folded_path, &target.folded_name);
-    if folded_query.is_empty() {
+    let whole = &query.whole;
+    if whole.is_empty() {
         return Some(Match {
             score: target.prior_boost() - path.len() as f64 * 0.1 - name.len() as f64 * 0.2,
             spans: Vec::new(),
             name_spans: Vec::new(),
         });
     }
-
-    let scores = char_scores(target);
-    let mut indices = Vec::new();
-    let mut score = 0i64;
-    for token in folded_query.split(js_space).filter(|t| !t.is_empty()) {
-        let token: Vec<u16> = token.encode_utf16().collect();
-        let (token_score, token_indices) = match_token(&token, target, &scores)?;
-        score += token_score;
-        indices.extend(token_indices);
+    // Reject most targets before scoring any of their characters.
+    if !query.tokens.iter().all(|token| is_subsequence(token, path)) {
+        return None;
     }
 
-    let whole: Vec<u16> = folded_query.encode_utf16().collect();
-    if *path == whole {
+    char_scores(target, &mut scratch.scores);
+    scratch.indices.clear();
+    let mut score = 0i64;
+    for token in &query.tokens {
+        score += match_token(token, target, scratch)?;
+    }
+
+    if path == whole {
         score += 12000;
-    } else if *name == whole {
+    } else if name == whole {
         score += 10000;
-    } else if name.starts_with(&whole) {
+    } else if name.starts_with(whole) {
         score += 5000;
-    } else if path.starts_with(&whole) {
+    } else if path.starts_with(whole) {
         score += 3500;
     }
+    let indices = &mut scratch.indices;
     if !indices.is_empty() && indices.iter().all(|&i| i >= target.name_start) {
         score += 2000;
     }
@@ -313,7 +361,7 @@ pub fn fuzzy_match(query: &str, target: &Target) -> Option<Match> {
     score += target.prior_boost();
     score -= path.len() as f64 * 0.1 + name.len() as f64 * 0.2;
 
-    let spans = indices_to_spans(&indices);
+    let spans = indices_to_spans(indices);
     let name_spans = spans
         .iter()
         .filter(|&&(_, end)| end > target.name_start)
@@ -335,32 +383,49 @@ pub fn fuzzy_match(query: &str, target: &Target) -> Option<Match> {
 /// `targets` with their matches. Ties break on the folded file name and then the path, in
 /// the order `String.prototype.localeCompare` gives.
 pub fn rank_targets(query: &str, targets: &[Target], limit: usize) -> Vec<(usize, Match)> {
-    let empty = fold(query).trim_matches(js_space).is_empty();
+    let query = Query::new(query);
+    let mut scratch = Scratch::default();
     let mut results: Vec<(usize, Match)> = targets
         .iter()
         .enumerate()
-        .filter_map(|(i, target)| fuzzy_match(query, target).map(|m| (i, m)))
+        .filter_map(|(i, target)| {
+            fuzzy_match_prepared(&query, target, &mut scratch).map(|m| (i, m))
+        })
         .collect();
-    let collator =
-        Collator::try_new(Default::default(), Default::default()).expect("compiled collation data");
-    results.sort_by(|(i, left), (j, right)| {
+    // A total order: the last tie-break keeps equal targets in the order they were given.
+    let order = |(i, left): &(usize, Match), (j, right): &(usize, Match)| {
         let (a, b) = (&targets[*i], &targets[*j]);
         right
             .score
             .partial_cmp(&left.score)
             .unwrap_or(Ordering::Equal)
-            .then_with(|| collator.compare_utf16(&a.folded_name, &b.folded_name))
-            .then_with(|| collator.compare(&a.path, &b.path))
-    });
-    if !(empty && results.len() <= limit) {
+            .then_with(|| COLLATOR.compare_utf16(&a.folded_name, &b.folded_name))
+            .then_with(|| COLLATOR.compare(&a.path, &b.path))
+            .then_with(|| i.cmp(j))
+    };
+    if limit == 0 {
+        results.clear();
+    } else if results.len() > limit {
+        results.select_nth_unstable_by(limit, order);
         results.truncate(limit);
     }
+    results.sort_unstable_by(order);
     results
 }
 
 /// Converts UTF-16 spans to byte ranges of `text`, clamped to its length and snapped to
 /// character boundaries.
 pub fn utf16_to_byte_ranges(text: &str, spans: &[Span]) -> Vec<Range<usize>> {
+    // In ASCII a UTF-16 unit is a byte, so there is nothing to look up.
+    if text.is_ascii() {
+        return spans
+            .iter()
+            .filter_map(|&(start, end)| {
+                let range = start.min(text.len())..end.min(text.len());
+                (range.start < range.end).then_some(range)
+            })
+            .collect();
+    }
     let mut offsets = Vec::with_capacity(text.len() + 1);
     let mut units = 0;
     for (byte, ch) in text.char_indices() {
