@@ -151,16 +151,35 @@ fn literal_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
             .collect();
     }
 
-    // Folded bytes can expand (ligatures and accents). Record whole grapheme
-    // boundaries so selecting and replacing can only touch complete source text.
-    let mut folded = String::new();
-    let mut offsets = Vec::new();
-    for (start, cluster) in rune::text::segmenter::grapheme_indices(text) {
-        offsets.push((folded.len(), start));
-        folded.extend(fold(cluster));
-    }
-    offsets.push((folded.len(), text.len()));
-    let boundary = |at| offsets.binary_search_by_key(&at, |&(key, _)| key);
+    let (folded, pieces) = fold_in_pieces(text);
+    let after = |at: usize| {
+        let i = pieces.partition_point(|piece| piece.folded as usize <= at);
+        pieces
+            .get(i)
+            .map_or(folded.len(), |piece| piece.folded as usize)
+    };
+    // The source byte at folded byte `at`, if a whole cluster starts or ends there;
+    // otherwise the next folded byte where one does.
+    let boundary = |at: usize| {
+        if at == folded.len() {
+            return Ok(text.len());
+        }
+        let piece = &pieces[pieces.partition_point(|piece| piece.folded as usize <= at) - 1];
+        let within = at - piece.folded as usize;
+        if !piece.plain {
+            return if within == 0 {
+                Ok(piece.source as usize)
+            } else {
+                Err(after(at))
+            };
+        }
+        // CR and LF are one cluster.
+        if folded.as_bytes()[at] == b'\n' && at > 0 && folded.as_bytes()[at - 1] == b'\r' {
+            Err(at + 1)
+        } else {
+            Ok(piece.source as usize + within)
+        }
+    };
     let mut ranges = Vec::new();
     let mut cursor = 0;
     while let Some(relative) = folded[cursor..].find(&needle) {
@@ -169,16 +188,90 @@ fn literal_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
         match boundary(start) {
             Ok(from) => {
                 if let Ok(to) = boundary(end) {
-                    ranges.push(offsets[from].1..offsets[to].1);
+                    ranges.push(from..to);
                     cursor = end;
                 } else {
-                    cursor = offsets[from + 1].0;
+                    cursor = match boundary(start + 1) {
+                        Ok(_) => start + 1,
+                        Err(next) => next,
+                    };
                 }
             }
-            Err(next) => cursor = offsets[next].0,
+            Err(next) => cursor = next,
         }
     }
     ranges
+}
+
+/// Where a stretch of folded text came from: either one grapheme cluster, or plain ASCII,
+/// which folds byte for byte.
+struct Piece {
+    folded: u32,
+    source: u32,
+    plain: bool,
+}
+
+/// Folds `text`, segmenting clusters only around the bytes that aren't ASCII, so one curly
+/// quote doesn't cost a table entry for every byte of a long note.
+fn fold_in_pieces(text: &str) -> (String, Vec<Piece>) {
+    let bytes = text.as_bytes();
+    // Two ASCII bytes are always separate clusters, except CR LF.
+    let splits = |at: usize| {
+        bytes[at - 1].is_ascii() && bytes[at].is_ascii() && &bytes[at - 1..=at] != b"\r\n"
+    };
+    let mut folded = String::with_capacity(text.len());
+    let mut pieces = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        let other = from + ascii_prefix(&bytes[from..]);
+        let mut start = other;
+        if other < text.len() && start > from {
+            // The ASCII byte before may take a combining mark.
+            start -= 1;
+            if start > from && &bytes[start - 1..=start] == b"\r\n" {
+                start -= 1;
+            }
+        }
+        if start > from {
+            pieces.push(Piece {
+                folded: folded.len() as u32,
+                source: from as u32,
+                plain: true,
+            });
+            let at = folded.len();
+            folded.push_str(&text[from..start]);
+            folded[at..].make_ascii_lowercase();
+        }
+        if other == text.len() {
+            break;
+        }
+        let mut end = other + 1;
+        while end < text.len() && !splits(end) {
+            end += 1;
+        }
+        for (at, cluster) in rune::text::segmenter::grapheme_indices(&text[start..end]) {
+            pieces.push(Piece {
+                folded: folded.len() as u32,
+                source: (start + at) as u32,
+                plain: false,
+            });
+            folded.extend(fold(cluster));
+        }
+        from = end;
+    }
+    (folded, pieces)
+}
+
+/// How many bytes at the start of `bytes` are ASCII.
+fn ascii_prefix(bytes: &[u8]) -> usize {
+    let mut at = 0;
+    for chunk in bytes.chunks(64) {
+        if !chunk.is_ascii() {
+            return at + chunk.iter().take_while(|b| b.is_ascii()).count();
+        }
+        at += chunk.len();
+    }
+    at
 }
 
 pub fn open(s: &mut State, tx: &mut Tx) {

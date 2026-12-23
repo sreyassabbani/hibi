@@ -195,6 +195,54 @@ fn folded_matches_are_whole_non_overlapping_byte_ranges() {
     assert_eq!(literal_ranges("fﬀ", "ff"), vec![1..4]);
 }
 
+/// Search as it was before it collected hidden ranges itself and folded in pieces, to hold
+/// the new one to the same positions.
+mod before {
+    use std::ops::Range;
+
+    use super::super::fold;
+
+    pub fn literal_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+        let needle: String = fold(query).collect();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        if text.is_ascii() {
+            return text
+                .to_ascii_lowercase()
+                .match_indices(&needle)
+                .map(|(start, found)| start..start + found.len())
+                .collect();
+        }
+        let mut folded = String::new();
+        let mut offsets = Vec::new();
+        for (start, cluster) in rune::text::segmenter::grapheme_indices(text) {
+            offsets.push((folded.len(), start));
+            folded.extend(fold(cluster));
+        }
+        offsets.push((folded.len(), text.len()));
+        let boundary = |at| offsets.binary_search_by_key(&at, |&(key, _)| key);
+        let mut ranges = Vec::new();
+        let mut cursor = 0;
+        while let Some(relative) = folded[cursor..].find(&needle) {
+            let start = cursor + relative;
+            let end = start + needle.len();
+            match boundary(start) {
+                Ok(from) => {
+                    if let Ok(to) = boundary(end) {
+                        ranges.push(offsets[from].1..offsets[to].1);
+                        cursor = end;
+                    } else {
+                        cursor = offsets[from + 1].0;
+                    }
+                }
+                Err(next) => cursor = offsets[next].0,
+            }
+        }
+        ranges
+    }
+}
+
 /// Pieces that make Markdown structure and awkward Unicode when strung together at random.
 const PIECES: &[&str] = &[
     "a",
@@ -316,8 +364,70 @@ fn mixed(seed: &mut u64, pieces: usize) -> String {
         .collect()
 }
 
+/// Queries cut from the text, as typed or folded by hand, and ones that stress boundaries.
+fn queries(seed: &mut u64, text: &str) -> Vec<String> {
+    let chars: Vec<_> = text.chars().collect();
+    let mut queries: Vec<String> = [
+        "a", "e", "é", "i", "f", "ff", "fi", "σ", "ς", "1", ".", " ", "\n", "\r", "\r\n", "a\r",
+        "\nb", "*", "> ", "[ ]", "1.", "i̇", "\u{301}", "👩", "",
+    ]
+    .map(str::to_owned)
+    .into();
+    for _ in 0..12 {
+        if !chars.is_empty() {
+            let from = random(seed) % chars.len();
+            let to = (from + 1 + random(seed) % 5).min(chars.len());
+            let cut: String = chars[from..to].iter().collect();
+            queries.push(cut.to_uppercase());
+            queries.push(cut);
+        }
+    }
+    queries
+}
+
 fn rounds() -> usize {
     std::env::var("HIBI_FUZZ").map_or(3_000, |n| n.parse().unwrap())
+}
+
+#[test]
+fn folded_positions_match_the_old_search() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15;
+    let mut found = 0;
+    for round in 0..rounds() {
+        let pieces = if round % 500 == 0 {
+            2_000
+        } else {
+            1 + round % 90
+        };
+        let text = mixed(&mut seed, pieces);
+        for query in queries(&mut seed, &text) {
+            let expected = before::literal_ranges(&text, &query);
+            found += expected.len();
+            assert_eq!(
+                literal_ranges(&text, &query),
+                expected,
+                "{query:?} in {text:?}"
+            );
+        }
+    }
+    assert!(found > 100_000, "{found}");
+    // Edges of the plain stretches: long ones, and others around each 64 byte chunk.
+    for at in [0, 1, 2, 62, 63, 64, 65, 127, 128, 5_000] {
+        for other in ["é", "\u{301}", "\u{600}", "’", "\u{200d}", "🇺🇸"] {
+            let text = format!(
+                "{}{other}{}",
+                "ab\r\n".repeat(2_000).split_at(at).0,
+                "cab\r\n"
+            );
+            for query in ["a", "b", "\n", "\r", "c", "ab\r\nc", other] {
+                assert_eq!(
+                    literal_ranges(&text, query),
+                    before::literal_ranges(&text, query),
+                    "{query:?} at {at} by {other:?}"
+                );
+            }
+        }
+    }
 }
 
 /// The union of `ranges`.
@@ -355,6 +465,15 @@ fn hidden_ranges_match_the_preview() {
     for round in 0..rounds() * 4 {
         check(&mixed(&mut seed, 1 + round % 120));
     }
+}
+
+#[test]
+fn one_accent_at_the_end_of_eight_megabytes() {
+    let mut text = "Plain Line.\r\n".repeat(8_000_000 / 13);
+    let at = text.len();
+    text.push('é');
+    assert_eq!(literal_ranges(&text, "é"), vec![at..at + 2]);
+    assert_eq!(literal_ranges(&text, "line").len(), 8_000_000 / 13);
 }
 
 /// `HIBI_NOTE=… HIBI_QUERY=the cargo test --release -p hibi-native find_probe -- --ignored --nocapture`
