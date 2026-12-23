@@ -8,8 +8,8 @@
     uv run tools/demo/record.py target/release/hibi-native [clip ...]
 
 Rune plays each clip's script against the real app and captures the bare window at 3x. This
-file then adds what a screen recorder would: a backdrop, the traffic lights, a pointer, key
-caps and a camera. It needs ffmpeg. The clips themselves are in clips.py.
+file then adds what a screen recorder would: a backdrop, the traffic lights, a pointer, a
+display of the keys pressed and a camera. It needs ffmpeg. The clips themselves are in clips.py.
 
 Names ending in -still become one picture. Each other clip becomes a WebP for the README and a sharper 60 fps MP4, which Git ignores.
 """
@@ -42,7 +42,7 @@ SETUP = 5.0  # seconds that open the workspace, before the recording starts
 FADE = 0.45  # the end dissolves into the first frame, so the loop has no cut
 ORIGIN = ((CANVAS[0] - WINDOW[0]) / 2, (CANVAS[1] - WINDOW[1]) / 2 - 4)
 
-KEYCAPS = {"cmd": "⌘", "shift": "⇧", "alt": "⌥", "ctrl": "⌃", "Enter": "↩", "Escape": "esc"}
+KEYCAPS = {"cmd": "⌘", "shift": "⇧", "alt": "⌥", "ctrl": "⌃", "Enter": "↩", "Escape": "esc", "Down": "↓", "Up": "↑"}
 
 
 def minimum_jerk(u):
@@ -58,7 +58,7 @@ class Clip:
         self.notes = work / "Field notebook"
         self.blank = self.notes / open_note if blank else None
         self.random = random.Random(7)
-        self.events, self.path, self.clicks, self.caps, self.shots = [], [], [], [], []
+        self.events, self.path, self.clicks, self.keys, self.shots = [], [], [], [], []
         self.typing = []
         self.at = (620.0, 470.0)
         self.t = 0.2
@@ -161,6 +161,7 @@ class Clip:
         if target is not None:
             self.move(target, dx, dy)
             self.wait(0.12)
+        self.keys.append((self.t, "mouse", "click"))
         self.event(type="down", x=self.at[0], y=self.at[1])
         self.event(self.t + 0.09, type="up", x=self.at[0], y=self.at[1])
         self.clicks.append((self.t, self.t + 0.09))
@@ -168,6 +169,7 @@ class Clip:
 
     def drag(self, target, dx=None, dy=None, seconds=1.0):
         start = self.t
+        self.keys.append((self.t, "mouse", "drag"))
         self.event(type="down", x=self.at[0], y=self.at[1])
         self.wait(0.15)
         self.move(target, dx, dy, seconds)
@@ -179,6 +181,7 @@ class Clip:
     def type(self, text, pace=0.062):
         start = self.t
         for c in text:
+            self.keys.append((self.t, "text", KEYCAPS["Enter"] if c == "\n" else c))
             if c == "\n":
                 self._key("Enter")
             else:
@@ -187,11 +190,11 @@ class Clip:
             self.t += pace * slow * self.random.uniform(0.7, 1.3)
         self.typing.append((start, self.t))
 
-    def press(self, *keys, show=True):
-        """`press("cmd", "p")`. Shown as key caps unless `show` is off."""
+    def press(self, *keys):
+        """`press("cmd", "p")`."""
         *mods, name = keys
-        if show:
-            self.caps.append((self.t - 0.1, [KEYCAPS.get(k, k.upper()) for k in keys]))
+        labels = tuple(KEYCAPS.get(k, k.upper()) for k in keys)
+        self.keys.append((self.t, "chord", labels) if mods else (self.t, "text", labels[0]))
         self._key(name, **{m: True for m in mods})
         self.typing.append((self.t - 0.05, self.t + 0.05))
         self.wait(0.1)
@@ -328,30 +331,70 @@ def paint(frame, layer, matrix, opacity=1.0):
     spot[:] = spot * (1 - alpha) + 255 * got[..., 1:] * alpha
 
 
+def pressed(clip, t):
+    """What the key display holds at `t`: the last shortcut, click, or run of typing."""
+    shown, last = ("idle", ""), -math.inf
+    for at, kind, what in clip.keys:
+        if at > t:
+            break
+        if at < SETUP:
+            continue
+        typing = kind == "text" and shown[0] == "text" and at - last < 1.2
+        shown, last = (kind, shown[1] + what if typing else what), at
+    return shown
+
+
 @functools.cache
-def keycaps(labels):
+def key_display(kind, what):
+    """A panel of one size, so it stays put while what it holds changes."""
     k = SUPER * OUT[0] / CANVAS[0]
-    size, gap, pad = round(44 * k), round(8 * k), round(20 * k)
-    words = ImageFont.truetype(str(ROOT / "assets/fonts/Geist-Variable.ttf"), round(20 * k))
-    words.set_variation_by_axes([550])
-    symbols = ImageFont.truetype("/System/Library/Fonts/SFNS.ttf", round(21 * k))
-    fonts = [words if label.isascii() else symbols for label in labels]
-    widths = [max(size, round(f.getlength(s) + 24 * k)) for f, s in zip(fonts, labels)]
-    whole = (sum(widths) + gap * (len(labels) - 1) + pad * 2, size + pad * 2)
+    pad, w, h = round(20 * k), round(300 * k), round(44 * k)
+    whole = (w + pad * 2, h + pad * 2)
     alpha, white, shade = (Image.new("L", whole) for _ in range(3))
-    x = pad
-    for font, label, w in zip(fonts, labels, widths):
-        box = (x, pad, x + w, pad + size)
-        for layer, value in ((shade, 110), (alpha, 224), (white, 34)):
-            ImageDraw.Draw(layer).rounded_rectangle(box, round(11 * k), fill=value)
-        ImageDraw.Draw(white).rounded_rectangle(
-            box, round(11 * k), outline=78, width=max(1, round(k))
-        )
-        middle = (x + w / 2, pad + size / 2)
-        ImageDraw.Draw(white).text(middle, label, 245, font, anchor="mm")
-        ImageDraw.Draw(alpha).text(middle, label, 255, font, anchor="mm")
-        x += w + gap
-    alpha, white, shade = (np.asarray(m, np.float32) / 255 for m in (alpha, white, shade))
+    box = (pad, pad, pad + w, pad + h)
+    for layer, value in ((shade, 110), (alpha, 236), (white, 30)):
+        ImageDraw.Draw(layer).rounded_rectangle(box, round(13 * k), fill=value)
+    ImageDraw.Draw(white).rounded_rectangle(box, round(13 * k), outline=72, width=round(k))
+
+    face = ImageFont.truetype(str(ROOT / "assets/fonts/GeistMono-Variable.ttf"), round(19 * k))
+    face.set_variation_by_axes([500])
+    symbols = ImageFont.truetype("/System/Library/Fonts/SFNS.ttf", round(19 * k))
+    font = lambda label: symbols if label in "⌘⇧⌥⌃" else face  # noqa: E731
+    ink = Image.new("L", whole)
+    draw, middle, center = ImageDraw.Draw(ink), pad + h / 2, pad + w / 2
+    if kind == "chord":
+        size, gap = round(28 * k), round(6 * k)
+        widths = [max(size, round(font(s).getlength(s) + 16 * k)) for s in what]
+        x = center - (sum(widths) + gap * (len(widths) - 1)) / 2
+        for label, wide in zip(what, widths):
+            key = (x, middle - size / 2, x + wide, middle + size / 2)
+            draw.rounded_rectangle(key, round(7 * k), outline=120, width=round(1.2 * k))
+            draw.text((x + wide / 2, middle), label, 245, font(label), anchor="mm")
+            x += wide + gap
+    elif kind == "text":
+        # Monospace cells, so the letters already there don't move until the panel is full.
+        cell, room = face.getlength("0"), w - 2 * round(16 * k)
+        left = pad + round(16 * k) + min(0, room - cell * len(what))
+        for i, c in enumerate(what):
+            draw.text((left + cell * (i + 0.5), middle), c, 245, font(c), anchor="mm")
+        ramp = np.clip((np.arange(whole[0]) - pad - 8 * k) / (30 * k), 0, 1)
+        if room >= cell * len(what):
+            ramp[:] = 1
+        ink = Image.fromarray((np.asarray(ink) * ramp).astype(np.uint8))
+    elif kind == "mouse":
+        draw.text((center, middle), what, 200, face, anchor="mm")
+    else:  # a keyboard, before anything is pressed
+        u, line = 1.1 * k, dict(fill=130, width=round(1.6 * k))
+        draw.rounded_rectangle((center - 10 * u, middle - 8 * u, center + 10 * u, middle + 8 * u),
+                               2 * u, outline=130, width=round(1.6 * k))  # fmt: skip
+        for x, y in ((-6, -4), (-2, -4), (2, -4), (6, -4), (-4, 0), (0, 0), (4, 0)):
+            dot = 0.9 * u
+            draw.ellipse((center + x * u - dot, middle + y * u - dot,
+                          center + x * u + dot, middle + y * u + dot), fill=130)  # fmt: skip
+        draw.line((center - 5 * u, middle + 4 * u, center + 5 * u, middle + 4 * u), **line)
+
+    alpha, white, shade, ink = (np.asarray(m, np.float32) / 255 for m in (alpha, white, shade, ink))
+    white = np.maximum(white, ink)
     shade = cv2.GaussianBlur(np.roll(shade, round(4 * k), 0), (0, 0), 6 * k)
     both = alpha + shade * (1 - alpha)
     return np.dstack([both, white * alpha / np.maximum(both, 1e-6)])
@@ -462,14 +505,11 @@ def render(clip, colors, out):
             s = 1.35 * scale * math.sqrt(k * SUPER * OUT[0] / CANVAS[0]) / per
             tip = ((x + ORIGIN[0]) * k + shift[0], (y + ORIGIN[1]) * k + shift[1])
             paint(view, layer, np.array([[s, 0, tip[0] - 3 * per * s], [0, s, tip[1] - 3 * per * s]]), shown)
-        for start, labels in clip.caps:
-            age = t - start
-            if 0 <= age < 1.5:
-                shown = smooth(age / 0.16) * smooth((1.5 - age) / 0.25)
-                layer = keycaps(tuple(labels))
-                left = (view.shape[1] - layer.shape[1]) / 2
-                top = view.shape[0] - layer.shape[0] - 18 * SUPER + (1 - smooth(age / 0.22)) * 14 * SUPER
-                paint(view, layer, np.array([[1.0, 0, left], [0, 1.0, top]]), shown)
+        # In the wide shot this sits in the gap under the window.
+        layer = key_display(*pressed(clip, t))
+        gap = (ORIGIN[1] + WINDOW[1] + CANVAS[1]) / 2 * SUPER * OUT[0] / CANVAS[0]
+        left = (view.shape[1] - layer.shape[1]) / 2
+        paint(view, layer, np.array([[1.0, 0, left], [0, 1.0, gap - layer.shape[0] / 2]]))
 
         view = cv2.resize(view, OUT, interpolation=cv2.INTER_AREA)
         first = view if first is None else first

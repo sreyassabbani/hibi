@@ -10,11 +10,11 @@ def also(name):
     """Setup: open another note in a second tab."""
 
     def step(c):
-        c.press("cmd", "p", show=False)
+        c.press("cmd", "p")
         c.wait(0.2)
         c.event(type="type", text=name, every=0.01)
         c.wait(0.4)
-        c.press("Enter", show=False)
+        c.press("Enter")
         c.wait(0.1)
 
     return step
@@ -27,11 +27,11 @@ def story(c):
     c.type("Sun by ten. Counted **31 common blues** before lunch.\n\n", pace=0.043)
     c.type("/math", pace=0.08)
     c.wait(0.45)
-    c.press("Enter", show=False)
+    c.press("Enter")
     c.wait(0.2)
     c.type("N(t) = \\frac{K}{1 + Ae^{-rt}}", pace=0.055)
     c.wait(0.4)
-    c.press("Down", show=False)
+    c.press("Down")
     c.type("\n\n- [ ] Label the photos\nCheck the count", pace=0.05)
     c.wait(0.4)
     c.click((313, 307))
@@ -59,7 +59,7 @@ def writing(c):
     c.wait(0.3)
     c.type("\nPainted lady, *just one*, by the **old willow**")
     c.wait(0.7)
-    c.press("Down", show=False)
+    c.press("Down")
     c.wait(1.0)
     c.wide()
     c.wait(1.0)
@@ -67,7 +67,7 @@ def writing(c):
     c.wait(0.6)
     c.type("common", pace=0.09)
     c.wait(0.5)
-    c.press("Enter", show=False)
+    c.press("Enter")
     c.wait(2.4)
 
 
@@ -93,7 +93,7 @@ def blocks(c):
     c.wait(0.6)
     c.type("quo", pace=0.14)
     c.wait(0.4)
-    c.press("Enter", show=False)
+    c.press("Enter")
     c.wait(0.2)
     c.type("Bring the good binoculars.")
     c.wait(0.5)
