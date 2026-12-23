@@ -660,7 +660,7 @@ impl State {
                 continue;
             };
             // A changed folder above a note (renamed, deleted) may not report the note itself.
-            if changes.paths.iter().any(|p| path.starts_with(p)) {
+            if path.ancestors().any(|p| changes.paths.contains(p)) {
                 visible |= self.sync_from_disk(i);
             }
         }
