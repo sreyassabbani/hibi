@@ -475,3 +475,37 @@ fn renaming_a_note_keeps_its_undo_history_and_turning_history_off_removes_it() {
     click(&mut rt, "Renamed.md");
     assert_eq!(rt.state.notes[0].edit.history_len(), (0, 0));
 }
+
+#[test]
+fn quitting_keeps_every_version_and_the_undo_steps_of_the_last_save() {
+    let dir = fixture();
+    let mut rt = notes(&dir);
+    let mut saved = vec![dir.read("workspace/Alpha.md")];
+    for round in 0..4 {
+        pause(&mut rt, 200);
+        type_text(&mut rt, &format!("Line {round}. "));
+        command(&mut rt, 's');
+        saved.push(dir.read("workspace/Alpha.md"));
+    }
+    assert_eq!(saved.last().unwrap(), &text(&rt));
+    assert!(saved.windows(2).all(|pair| pair[0] != pair[1]));
+    rt.state.flush_writes();
+    let path = dir.0.join("workspace/Alpha.md").canonicalize().unwrap();
+    let kept = crate::undo_history::directory(&dir.support().join("history"), &path);
+    // Every text the file has held is a version, in the order it was saved.
+    let mut versions: Vec<(String, String)> = std::fs::read_dir(&kept)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".txt"))
+        .map(|name| {
+            let body = std::fs::read_to_string(kept.join(&name)).unwrap();
+            (name, body)
+        })
+        .collect();
+    versions.sort();
+    let bodies: Vec<String> = versions.into_iter().map(|(_, body)| body).collect();
+    assert_eq!(bodies, saved);
+    let tree = std::fs::read_to_string(kept.join("tree.json")).unwrap();
+    assert!(tree.contains("Line 3."), "{tree}");
+}
