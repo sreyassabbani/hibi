@@ -111,6 +111,28 @@
 
 ---
 
+## Before Wave 2
+
+1. **Fix checkbox styles first.** `preview/task.rs` pushes a font-family style into `out.spacing` for every
+   task in the note, and `drop_paint_outside_window` doesn't filter `spacing`. Rune scans every span style for
+   each paragraph, so the cost is paragraphs × tasks. A 256 KiB mixed note went from about 48 ms to 137 ms
+   (p50 per edit) with 67bf7f9d. Keep line heights, wrapping and scroll position the same, including when
+   scrolling fast and toggling tasks. `spacing` also carries heading letter spacing.
+2. **Benchmark mixed notes end to end.** Run `typing_cpu_sample` with `HIBI_NOTE` set to each of
+   `~/workflow/hibi-perf/corpus/long-notes/{m32,m64,m256,n64,n1024}.md`, at 286b044e and after each wave.
+   Report p50 and p95, and name the notes that miss 8.3 ms per edit. The one-paragraph benchmarks can't see
+   item 1. Figures from review at 286b044e: m64 6.6 ms (p95 about 24), m256 137, n64 2.48, n1024 about 43.
+3. **Whole-note concealed ranges** need their own design, shown to Sreyas before any implementation.
+   Dropping off-screen ranges took a typed letter from 47 to 12 ms in a trial, but it changes wrapping,
+   jumps the scroll, can flash raw Markdown and hides off-screen text from accessibility. Don't patch Rune
+   (see anomalyco/rune#11697).
+4. **One build folder per worktree.** Run `sh ~/workflow/hibi-perf/targets/setup.sh NAME` from the worktree
+   root and leave `CARGO_TARGET_DIR` unset. Remove the folders afterwards. Rerun the 1A and 1D tests and
+   timings from separate folders, and take final timings on an idle Mac.
+
+The final report keeps function speedups apart from what a person notices: typing, opening, scrolling
+and searching.
+
 ## Wave 2 — Preview, Find, Workspace Indexes & Persistence (4 Parallel Delegates)
 
 ### Worker E — Preview & Render Loops (#5 + #4 Hibi-side mitigation)
