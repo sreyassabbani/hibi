@@ -5,13 +5,21 @@ use std::path::{Path, PathBuf};
 
 use crate::export::Chosen;
 use crate::links::Paths;
-use crate::note_index::{Reference, references};
+use crate::note_index::{Reference, descendants, find, references};
 use crate::session::{Origin, State, Tab};
 use crate::workspace::relative;
 
 /// The most notes one note opens, so an index of everything doesn't open everything.
 const OPEN_LIMIT: usize = 50;
 const SET_NAME: &str = "Tab set.md";
+
+fn unlinked(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("Left out 1 tab with no file in this workspace.".into()),
+        n => Some(format!("Left out {n} tabs with no file in this workspace.")),
+    }
+}
 
 fn without_md(name: &str) -> &str {
     let lower = name.to_ascii_lowercase();
@@ -20,6 +28,19 @@ fn without_md(name: &str) -> &str {
     } else {
         name
     }
+}
+
+fn markdown_link(rel: &str) -> String {
+    let name = without_md(file_name(rel))
+        .replace('[', "\\[")
+        .replace(']', "\\]");
+    let path = rel
+        .replace('%', "%25")
+        .replace('#', "%23")
+        .replace('?', "%3F")
+        .replace('<', "%3C")
+        .replace('>', "%3E");
+    format!("[{name}](</{path}>)")
 }
 
 fn file_name(rel: &str) -> &str {
@@ -37,8 +58,12 @@ impl State {
         }
     }
 
-    /// `[[name]]` for a file of the workspace, with its folders when the name alone is shared.
+    /// `[[name]]` for a file of the workspace, with its folders when the name alone is shared. A
+    /// name that a wikilink would cut short is written as a Markdown link.
     fn wikilink(&self, rel: &str, files: &[String]) -> String {
+        if rel.contains(['#', '|', '[', ']']) {
+            return markdown_link(rel);
+        }
         let name = without_md(file_name(rel));
         let shared = files
             .iter()
@@ -48,25 +73,35 @@ impl State {
         format!("[[{}]]", if shared { without_md(rel) } else { name })
     }
 
-    /// The links to `tabs`, one a line. A file outside the workspace has none, and a note that
-    /// has no file is linked by its title.
-    fn links_to(&self, tabs: &[Tab]) -> Vec<String> {
+    /// The links to `tabs`, and how many of them can't be linked: a file outside the workspace,
+    /// or a note never saved. Without a workspace, notes are linked by their titles.
+    fn links_to(&self, tabs: &[Tab]) -> (Vec<String>, usize) {
         let files = self.listed_files();
         let root = self.workspace.as_ref().map(|ws| ws.root.as_path());
-        tabs.iter()
-            .filter_map(|&tab| match self.tab_path(tab) {
-                Some(path) => Some(self.wikilink(&relative(root?, &path)?, &files)),
-                None => match tab {
-                    Tab::Note(i) => Some(format!("[[{}]]", without_md(&self.notes[i].title))),
-                    Tab::Blank(_) | Tab::Other(_) => None,
-                },
+        let mut left_out = 0;
+        let links = tabs
+            .iter()
+            .filter(|tab| !matches!(tab, Tab::Blank(_)))
+            .filter_map(|&tab| {
+                let link = match (self.tab_path(tab), root, tab) {
+                    (Some(path), Some(root), _) => {
+                        relative(root, &path).map(|rel| self.wikilink(&rel, &files))
+                    }
+                    (None, None, Tab::Note(i)) => {
+                        Some(format!("[[{}]]", without_md(&self.notes[i].title)))
+                    }
+                    _ => None,
+                };
+                left_out += usize::from(link.is_none());
+                link
             })
-            .collect()
+            .collect();
+        (links, left_out)
     }
 
     /// What Copy as wikilinks puts on the clipboard: one link bare, several as a list.
     pub fn wikilinks(&self, tabs: &[Tab]) -> Option<String> {
-        match self.links_to(tabs).as_slice() {
+        match self.links_to(tabs).0.as_slice() {
             [] => None,
             [link] => Some(link.clone()),
             links => Some(links.iter().map(|link| format!("- {link}\n")).collect()),
@@ -93,7 +128,10 @@ impl State {
             tabs.extend(self.active);
         }
         match self.wikilinks(&tabs) {
-            Some(text) => tx.copy(text),
+            Some(text) => {
+                tx.copy(text);
+                self.error = unlinked(self.links_to(&tabs).1);
+            }
             None => self.error = Some("There is nothing to link to.".into()),
         }
     }
@@ -104,7 +142,7 @@ impl State {
             self.error = Some("Open a workspace to save tabs as a note.".into());
             return;
         };
-        let links = self.links_to(&self.tabs_to_link());
+        let (links, left_out) = self.links_to(&self.tabs_to_link());
         if links.is_empty() {
             self.error = Some("There are no tabs to save.".into());
             return;
@@ -119,6 +157,9 @@ impl State {
                 self.rescan();
                 self.open_workspace_file(&rel, tx);
                 self.begin_rename(&rel, tx);
+                if self.error.is_none() {
+                    self.error = unlinked(left_out);
+                }
             }
             Err(err) => self.error = Some(format!("Couldn’t save the tabs. {err}")),
         }
@@ -166,6 +207,17 @@ impl State {
     fn links_in(&self, from: &str, source: &str) -> Vec<String> {
         let nodes = self.parser.parse(source).unwrap_or_default();
         let paths = Paths::new(self.listed_files());
+        // A picture shown in the note is part of it, not somewhere it links to.
+        let pictures: Vec<&str> = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.kind == "WikiEmbed")
+            .filter_map(|(i, _)| {
+                let target = find(descendants(&nodes, i), "WikiTarget")?;
+                paths.wiki(from, &source[target.from..target.to])
+            })
+            .filter(|rel| !hibi_workspace::is_document_name(rel))
+            .collect::<Vec<_>>();
         let mut found: Vec<String> = Vec::new();
         for reference in references(source, &nodes) {
             let rel = match &reference {
@@ -173,15 +225,55 @@ impl State {
                 Reference::Local(href) => paths.local(from, href),
                 Reference::Day(_) => None,
             };
-            if let Some(rel) = rel.filter(|&rel| rel != from && !found.iter().any(|f| f == rel)) {
+            let new = |rel: &&str| {
+                *rel != from && !pictures.contains(rel) && !found.iter().any(|f| f == rel)
+            };
+            if let Some(rel) = rel.filter(new) {
                 found.push(rel.to_owned());
             }
         }
         found
     }
 
-    /// Opens the set of files a note links to. With `instead`, the other tabs make way: pinned ones and
-    /// unsaved text stay, and Reopen Closed Tab brings the rest back.
+    /// Opens `paths` as tabs, together and in their order, after the tabs already there. Returns
+    /// them, and what couldn't be opened.
+    pub fn open_together(&mut self, paths: &[PathBuf]) -> (Vec<Tab>, Vec<String>) {
+        let before = self.active;
+        let (mut opened, mut failed) = (Vec::new(), Vec::new());
+        for path in paths {
+            // Nothing on screen, so a new tab isn't taken over.
+            self.active = None;
+            match self.open_file(path) {
+                Ok(()) => opened.extend(self.active.filter(|tab| !opened.contains(tab))),
+                Err(err) => failed.push(format!("Couldn’t open {}. {err}", path.display())),
+            }
+        }
+        self.active = before;
+        self.tabs.retain(|tab| !opened.contains(tab));
+        self.tabs.extend(&opened);
+        self.order_pinned();
+        (opened, failed)
+    }
+
+    /// The tabs that make way for `wanted`. Pinned tabs and unsaved text stay.
+    pub fn others_than(&self, wanted: &[Tab]) -> Vec<Tab> {
+        self.unpinned(&self.tabs)
+            .into_iter()
+            .filter(|tab| !wanted.contains(tab))
+            .filter(|&tab| !matches!(tab, Tab::Note(i) if self.notes[i].changed()))
+            .collect()
+    }
+
+    /// The most files one request opens: no more than the tab limit would keep.
+    pub fn open_limit(&self) -> usize {
+        match self.ui.prefs.editor.tab_limit as usize {
+            0 => OPEN_LIMIT,
+            limit => limit.min(OPEN_LIMIT),
+        }
+    }
+
+    /// Opens the set of files a note links to. With `instead`, the other tabs make way, and
+    /// Reopen Closed Tab brings them back.
     pub fn open_linked(&mut self, mut files: Vec<String>, instead: bool, tx: &mut rune::Tx) {
         let Some(root) = self.workspace.as_ref().map(|ws| ws.root.clone()) else {
             self.error = Some("Open a workspace to open a note’s links.".into());
@@ -191,38 +283,24 @@ impl State {
             self.error = Some("No notes are linked here.".into());
             return;
         }
-        let more = files.len().saturating_sub(OPEN_LIMIT);
-        files.truncate(OPEN_LIMIT);
+        let limit = self.open_limit();
+        let more = files.len().saturating_sub(limit);
+        files.truncate(limit);
         let paths: Vec<PathBuf> = files.iter().map(|rel| root.join(rel)).collect();
-        if instead {
-            let wanted = |path: &Path| paths.iter().any(|other| other == path);
-            let others: Vec<Tab> = self
-                .unpinned(&self.tabs)
-                .into_iter()
-                .filter(|&tab| !matches!(tab, Tab::Note(i) if self.notes[i].changed()))
-                .filter(|&tab| !self.tab_path(tab).is_some_and(|path| wanted(&path)))
-                .collect();
-            self.close_tabs(&others, tx);
-        }
-        let mut opened = Vec::new();
-        for path in &paths {
-            self.active = None;
-            if let Err(err) = self.open_file(path) {
-                self.error = Some(format!("Couldn’t open {}. {err}", path.display()));
-            } else if let Some(tab) = self.active {
-                opened.push(tab);
+        let (opened, mut failed) = self.open_together(&paths);
+        // With nothing to show for it, the tabs that are there stay.
+        if let Some(&first) = opened.first() {
+            self.active = Some(first);
+            if instead {
+                self.close_tabs(&self.others_than(&opened), tx);
             }
+            self.focus_active(tx);
         }
-        // Together and in the note's order, after what stayed.
-        self.tabs.retain(|tab| !opened.contains(tab));
-        self.tabs.extend(&opened);
-        self.order_pinned();
-        self.active = opened.first().or(self.tabs.first()).copied();
-        self.focus_active(tx);
         if more > 0 {
-            self.error = Some(format!(
-                "Opened the first {OPEN_LIMIT}. {more} more are linked."
-            ));
+            failed.push(format!("Opened the first {limit}. {more} more are linked."));
+        }
+        if !failed.is_empty() {
+            self.error = Some(failed.join(" "));
         }
     }
 

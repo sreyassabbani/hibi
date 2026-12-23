@@ -62,6 +62,24 @@ note can hold several sets. At most 50 open at once.
 name. "Export as one PDF…" puts the selected files in one document, each on a new
 page. Typst, LaTeX and pictures are left out, and Hibi says which.
 
+## Command line
+
+`hibi-native open` starts with the tabs you name, for scripts and agents:
+
+```sh
+open -n -a "Hibi Native" --args open -w ~/notes "Reading list" 2026/12/22 --show 2026/12/22
+```
+
+A name is a path or a note's name as its tab shows it. `--check` prints the files
+the names stand for without opening anything, and a name that fits several notes,
+or none, is an error that lists the choices. Only the named tabs are shown,
+except pinned and unsaved ones, and ⌘⇧T brings the others back. `--add` keeps
+them. Use `--check` through the binary itself, since `open` hides its output:
+`~/Applications/"Hibi Native.app"/Contents/MacOS/hibi-native open --check …`.
+
+This starts a new copy of the app. It can't yet send tabs to one that is already
+running, so quit that one first: two copies share settings and saved tabs.
+
 ## Page title
 
 The title above a note is its file name. Press Enter or click anywhere else to

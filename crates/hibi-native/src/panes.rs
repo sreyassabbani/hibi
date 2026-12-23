@@ -623,7 +623,8 @@ impl State {
                 if place.shown.replace(shown) == shown {
                     continue;
                 }
-                if let Some(i) = shown.filter(|_| !self.panes.jumping) {
+                let sent = shown.is_some_and(|i| std::mem::take(&mut self.notes[i].to_caret));
+                if let Some(i) = shown.filter(|_| !sent && !self.panes.jumping) {
                     let at = self.notes[i].scroll[part as usize];
                     tx.scroll_to_instant(pane.scroller(), 0.0, at);
                 }

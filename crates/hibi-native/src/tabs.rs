@@ -106,6 +106,26 @@ impl State {
         self.multi.used.push(tab);
     }
 
+    /// Tabs in the order they were last used, the latest last.
+    pub fn use_order(&self) -> &[Tab] {
+        &self.multi.used
+    }
+
+    /// Puts an earlier run's use order back.
+    pub fn restore_use_order(&mut self, order: &[Tab]) {
+        for &tab in order {
+            self.touch_tab(tab);
+        }
+    }
+
+    /// Forgets that `tabs` were closed, so they aren't offered back.
+    pub fn forget_closed_tabs(&mut self, tabs: &[Tab]) {
+        for batch in &mut self.multi.closed {
+            batch.retain(|closed| !tabs.contains(&closed.tab));
+        }
+        self.multi.closed.retain(|batch| !batch.is_empty());
+    }
+
     pub fn was_used(&self, tab: Tab) -> bool {
         self.multi.used.contains(&tab)
     }
@@ -162,7 +182,7 @@ impl State {
     }
 
     /// Removes `tabs` from the strip as one close. The caller decides what shows next.
-    fn take_tabs(&mut self, tabs: &[Tab]) {
+    pub fn take_tabs(&mut self, tabs: &[Tab]) {
         let closed: Vec<Closed> = (self.tabs.iter().copied().enumerate())
             .filter(|(_, tab)| tabs.contains(tab))
             .map(|(at, tab)| Closed {

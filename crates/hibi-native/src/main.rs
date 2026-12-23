@@ -20,6 +20,7 @@ mod history_points;
 mod icons;
 mod incremental;
 mod justfile;
+mod launch;
 mod link_updates;
 mod linked;
 mod links;
@@ -174,7 +175,15 @@ fn main() -> ExitCode {
         .run();
         return ExitCode::SUCCESS;
     }
-    let path = std::env::var_os("HIBI_NOTE");
+    let request = match launch::parse(std::env::args_os().skip(1)) {
+        Ok(request) => request,
+        Err(err) => {
+            eprintln!("Hibi: {err}\n{}", launch::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    // Named notes say what to open, so the variable for one note has no say.
+    let path = std::env::var_os("HIBI_NOTE").filter(|_| request.is_none());
     let mut state = match State::load(path.as_deref().map(Path::new)) {
         Ok(state) => state,
         Err(err) => {
@@ -200,16 +209,43 @@ fn main() -> ExitCode {
             recovery_folder = Some(dir.join("recovery"));
         }
     }
-    if path.is_none() && !capture {
+    if path.is_none() && (!capture || request.is_some()) {
         // HIBI_WORKSPACE opens a folder for this run. Otherwise reopen the last one.
-        match std::env::var_os("HIBI_WORKSPACE") {
+        let asked = request.as_ref().and_then(|r| r.workspace.clone());
+        match asked
+            .map(Into::into)
+            .or_else(|| std::env::var_os("HIBI_WORKSPACE"))
+        {
             Some(dir) => {
                 if let Err(err) = state.open_workspace(Path::new(&dir)) {
                     eprintln!("Hibi: Couldn’t open workspace {dir:?}. {err}");
+                    if request.is_some() {
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
             None if state.ui.prefs.reopen_workspace => state.restore_workspace(),
             None => {}
+        }
+    }
+    if let Some(request) = request {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let opened = launch::resolve(&state, &request, &cwd).and_then(|resolved| {
+            if request.check {
+                for path in &resolved.paths {
+                    println!("{}", path.display());
+                }
+                Ok(())
+            } else {
+                state.open_request(&resolved, request.add)
+            }
+        });
+        if let Err(err) = opened {
+            eprintln!("Hibi: {err}");
+            return ExitCode::FAILURE;
+        }
+        if request.check {
+            return ExitCode::SUCCESS;
         }
     }
     // After the workspace, so recovered notes are the ones in front.

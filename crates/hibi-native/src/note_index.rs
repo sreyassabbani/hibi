@@ -36,7 +36,7 @@ pub fn headings(source: &str, nodes: &[Span]) -> Vec<Heading> {
         .collect()
 }
 
-fn descendants(nodes: &[Span], index: usize) -> &[Span] {
+pub(crate) fn descendants(nodes: &[Span], index: usize) -> &[Span] {
     let node = &nodes[index];
     let tail = &nodes[index + 1..];
     &tail[..tail.partition_point(|child| child.from < node.to)]
@@ -87,7 +87,7 @@ fn visible_text(source: &str, node: &Span, nodes: &[Span], label: &mut String) {
     label.push_str(&source[from..node.to]);
 }
 
-fn find<'a>(nodes: &'a [Span], kind: &str) -> Option<&'a Span> {
+pub(crate) fn find<'a>(nodes: &'a [Span], kind: &str) -> Option<&'a Span> {
     children(nodes)
         .map(|(node, _)| node)
         .find(|node| node.kind == kind)

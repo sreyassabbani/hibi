@@ -358,12 +358,27 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
 
 /// A pinned tab's mark: the first character of its title.
 fn initial(title: &str, k: &Kit) -> El {
-    let first: String = title.chars().take(1).flat_map(char::to_uppercase).collect();
+    let first = initials(title);
     el().size(16.0, 16.0).center().child(
         text(first)
             .font(TextStyle::new(hibi_theme::type_scale::UI, 600.0).family(SANS))
             .color(k.c.text_base),
     )
+}
+
+/// What stands for a pinned tab: its first letter, or enough of a number or a date to tell one
+/// day's note from the next.
+fn initials(title: &str) -> String {
+    let stem = title.rsplit_once('.').map_or(title, |(stem, _)| stem);
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<&str> = stem.split(['-', '.', '_']).collect();
+    match parts.as_slice() {
+        [number] if digits(number) && number.len() <= 2 => (*number).to_owned(),
+        [year, month, day] if year.len() == 4 && [year, month, day].iter().all(|p| digits(p)) => {
+            (*day).to_owned()
+        }
+        _ => title.chars().take(1).flat_map(char::to_uppercase).collect(),
+    }
 }
 
 /// Gives a tab's hover wash and the ground under its close button the tab's own colour, which
@@ -590,4 +605,23 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             }))
             .children(error),
     )
+}
+
+#[cfg(test)]
+mod initials_tests {
+    use super::initials;
+
+    #[test]
+    fn pinned_days_are_told_apart() {
+        for (title, want) in [
+            ("21.md", "21"),
+            ("22.md", "22"),
+            ("2026-12-07.md", "07"),
+            ("2026.md", "2"),
+            ("reading list.md", "R"),
+            ("d.md", "D"),
+        ] {
+            assert_eq!(initials(title), want, "{title}");
+        }
+    }
 }

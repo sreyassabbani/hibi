@@ -30,6 +30,8 @@ struct Layout {
     tabs: Vec<PathBuf>,
     active: Option<usize>,
     pinned: Vec<usize>,
+    /// Positions in `tabs` in the order they were last used, the latest last.
+    used: Vec<usize>,
     /// Pairs shown side by side, as positions in `tabs`, and the side in use.
     splits: Vec<([usize; 2], Side)>,
     views: [View; 2],
@@ -109,6 +111,11 @@ impl State {
                 Some(([position(left)?, position(right)?], split.side))
             })
             .collect();
+        let used = self
+            .use_order()
+            .iter()
+            .filter_map(|&tab| shown.iter().position(|(other, _)| *other == tab))
+            .collect();
         let pinned = shown
             .iter()
             .enumerate()
@@ -118,6 +125,7 @@ impl State {
             pinned,
             active: self.active.and_then(position),
             tabs: shown.into_iter().map(|(_, path)| path).collect(),
+            used,
             splits,
             views: self.panes.views(),
             root,
@@ -194,6 +202,7 @@ impl State {
             "tabs": layout.tabs.iter().map(relative).collect::<Vec<_>>(),
             "active": layout.active,
             "pinned": layout.pinned,
+            "used": layout.used,
             "places": self.places(),
             "splits": splits,
             "views": layout.views.map(View::id),
@@ -309,6 +318,8 @@ impl State {
         }
         let pinned: Vec<Tab> = list("pinned").iter().filter_map(at).collect();
         self.set_pinned(&pinned, true);
+        let used: Vec<Tab> = list("used").iter().filter_map(at).collect();
+        self.restore_use_order(&used);
         let views = [0, 1].map(|i| saved["views"][i].as_str().and_then(View::from_id));
         self.panes.restore(views, splits);
         self.active = at(&saved["active"])

@@ -41,6 +41,8 @@ pub struct Note {
     pub edit: crate::buffer::Buffer,
     /// How far the formatted and source columns were last scrolled down it.
     pub scroll: [f32; 2],
+    /// Set when the caret was sent somewhere while the note was off screen.
+    pub to_caret: bool,
     /// Separate single-line buffer for the editable page title above the note.
     pub title_edit: TextEdit,
     /// Every undo step of `edit`, with the branches its own history drops.
@@ -83,6 +85,7 @@ impl Note {
             original,
             edit: edit.into(),
             scroll: [0.0; 2],
+            to_caret: false,
             title_edit,
             vim: Default::default(),
             helix: Default::default(),

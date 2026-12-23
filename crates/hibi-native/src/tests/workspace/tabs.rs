@@ -585,3 +585,202 @@ fn a_file_in_the_tree_opens_what_it_links_to() {
     assert_eq!(strip(&rt), ["Alpha", "Bravo"]);
     assert_eq!(shown(&rt), "Alpha");
 }
+
+fn request(line: &[&str]) -> crate::launch::Request {
+    let args = line.iter().map(std::ffi::OsString::from);
+    crate::launch::parse(args).unwrap().unwrap()
+}
+
+#[test]
+fn a_command_line_opens_the_notes_it_names() {
+    let dir = fixture();
+    for (path, text) in [
+        ("2026/12/22.md", "today"),
+        ("2026/11/22.md", "then"),
+        ("Reading list.md", "r"),
+        ("Bravo.md", "b"),
+    ] {
+        dir.file(&format!("workspace/{path}"), text);
+    }
+    let workspace = dir.0.join("workspace");
+    let mut state = State::load(None).unwrap();
+    state.use_recents(Recents::new(&dir.support()));
+    state.open_workspace(&workspace).unwrap();
+    let resolve =
+        |state: &State, line: &[&str]| crate::launch::resolve(state, &request(line), &dir.0);
+
+    // A name that fits two notes, and one that fits none, are both said before anything opens.
+    let wrong = resolve(&state, &["open", "22", "Nothing", "Bravo"]).unwrap_err();
+    assert!(
+        wrong.contains("22: could be any of 2026/11/22.md, 2026/12/22.md"),
+        "{wrong}"
+    );
+    assert!(wrong.contains("Nothing: no such note"), "{wrong}");
+
+    let line = [
+        "open",
+        "reading list",
+        "2026/12/22",
+        "Alpha.md",
+        "Beta",
+        "--show",
+        "2026/12/22",
+    ];
+    let found = resolve(&state, &line).unwrap();
+    state.open_file(&workspace.join("Bravo.md")).unwrap();
+    state.open_request(&found, false).unwrap();
+    let mut rt = runtime(state);
+    settle(&mut rt);
+    assert_eq!(strip(&rt), ["Reading list", "22", "Alpha", "Beta"]);
+    assert_eq!(shown(&rt), "22");
+    // It has the keyboard, and what was there before can come back.
+    type_text(&mut rt, "typed ");
+    assert!(
+        rt.state.notes[rt.state.active_note().unwrap()]
+            .edit
+            .text
+            .contains("typed ")
+    );
+    reopen(&mut rt);
+    assert!(strip(&rt).contains(&"Bravo".to_owned()));
+}
+
+#[test]
+fn a_command_line_is_checked_as_it_is_read() {
+    let parse = |line: &[&str]| crate::launch::parse(line.iter().map(std::ffi::OsString::from));
+    assert_eq!(parse(&[]), Ok(None));
+    assert_eq!(parse(&["--snap", "x.png"]), Ok(None));
+    assert!(parse(&["open"]).is_err());
+    assert!(parse(&["open", "-w"]).is_err());
+    assert!(parse(&["open", "--sohw", "a"]).is_err());
+    let read = parse(&["open", "-w", "/n", "--add", "a", "b c", "--", "--snap", "x"]);
+    let read = read.unwrap().unwrap();
+    assert_eq!(read.names, ["a", "b c"]);
+    assert!(read.add);
+}
+
+#[test]
+fn links_survive_awkward_names_and_skip_pictures_and_drafts() {
+    let dir = fixture();
+    dir.file("workspace/C# notes [old].md", "sharp");
+    dir.file("workspace/Plan.md", "![[image.png]] [[Alpha]]");
+    let mut rt = open(&dir, false);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    assert_eq!(
+        rt.state.entry_links("Plan.md"),
+        ["Alpha.md"],
+        "the picture is shown, not linked"
+    );
+
+    rt.click("C# notes [old].md");
+    settle(&mut rt);
+    command(&mut rt, 't');
+    command(&mut rt, 'n');
+    settle(&mut rt);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    rt.update(|s: &mut State, tx| s.save_tabs_as_note(tx));
+    settle(&mut rt);
+    let set = dir.read("workspace/Tab set.md");
+    assert_eq!(
+        set,
+        "- [C# notes \\[old\\]](</C%23 notes [old].md>)\n- [[Alpha]]\n"
+    );
+    assert_eq!(
+        rt.state.entry_links("Tab set.md"),
+        ["C# notes [old].md", "Alpha.md"]
+    );
+}
+
+#[test]
+fn a_set_keeps_to_the_tab_limit_and_says_what_it_could_not_open() {
+    let dir = fixture();
+    dir.file("workspace/Bravo.md", "b");
+    dir.file("workspace/Charlie.md", "c");
+    let mut rt = open(&dir, false);
+    rt.state.ui.prefs.editor.tab_limit = 2;
+    let files = ["Alpha.md", "Bravo.md", "Charlie.md"].map(str::to_owned);
+    rt.update(move |s: &mut State, tx| s.open_linked(files.to_vec(), false, tx));
+    settle(&mut rt);
+    assert_eq!(strip(&rt), ["Alpha", "Bravo"]);
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("1 more are linked")
+    );
+
+    // Nothing opens, so nothing closes.
+    let gone = vec!["Gone.md".to_owned()];
+    rt.update(move |s: &mut State, tx| s.open_linked(gone, true, tx));
+    settle(&mut rt);
+    assert_eq!(strip(&rt), ["Alpha", "Bravo"]);
+    assert!(rt.state.error.as_deref().unwrap().contains("Gone.md"));
+}
+
+#[test]
+fn use_order_is_remembered_across_launches() {
+    let dir = fixture();
+    dir.file("workspace/Bravo.md", "bravo");
+    dir.file("workspace/Charlie.md", "charlie");
+    let mut rt = launch(&dir);
+    for name in ["Alpha.md", "Bravo.md", "Charlie.md"] {
+        rt.click(name);
+        settle(&mut rt);
+    }
+    plain(&mut rt, "note-0");
+    quit(rt);
+    let mut rt = launch(&dir);
+    rt.state.ui.prefs.editor.tab_limit = 2;
+    // Bravo was used longest ago, though it sits in the middle.
+    command(&mut rt, 't');
+    settle(&mut rt);
+    let first = rt.state.tabs[0].key();
+    plain(&mut rt, &first);
+    assert!(
+        !strip(&rt).contains(&"Bravo".to_owned()),
+        "{:?}",
+        strip(&rt)
+    );
+}
+
+#[test]
+fn a_trashed_note_is_not_reopened_from_memory() {
+    let dir = fixture();
+    dir.file("workspace/Bravo.md", "bravo");
+    let mut rt = open(&dir, false);
+    // Out of the workspace, never into the real Trash.
+    rt.state.trash = |path| std::fs::rename(path, path.with_extension("trashed"));
+    for name in ["Alpha.md", "Bravo.md"] {
+        rt.click(name);
+        settle(&mut rt);
+    }
+    rt.update(|s: &mut State, tx| s.trash_entries(&["Bravo.md".to_owned()], tx));
+    settle(&mut rt);
+    assert!(!rt.state.can_reopen());
+}
+
+#[test]
+fn a_hit_opened_behind_is_on_screen_when_its_tab_is_chosen() {
+    let dir = fixture();
+    let lines: String = (0..200).map(|i| format!("line {i}\n\n")).collect();
+    dir.file("workspace/Long.md", &format!("{lines}needle"));
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    type_text(&mut rt, "needle");
+    wait_for(&mut rt, "the hit", |rt| {
+        rt.find("workspace-hit:Long.md:401").is_some()
+    });
+    click_with(&mut rt, "workspace-hit:Long.md:401", Mods::CMD);
+    assert_eq!(shown(&rt), "Alpha");
+    plain(&mut rt, "note-1");
+    assert!(
+        rt.state.scrolled_to() > 1000.0,
+        "{}",
+        rt.state.scrolled_to()
+    );
+}

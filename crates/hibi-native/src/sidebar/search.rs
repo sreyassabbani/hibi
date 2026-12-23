@@ -518,8 +518,7 @@ fn activate(s: &mut State, path: &str, line: usize, tx: &mut Tx) {
     }
     // ⌘-click lines the file up without leaving the one on screen.
     if tx.mods().cmd {
-        s.open_behind(path);
-        s.search.selected = Some((path.into(), line));
+        open_behind(s, path, line);
         return;
     }
     s.jump(|s| s.open_workspace_file(path, tx));
@@ -528,21 +527,43 @@ fn activate(s: &mut State, path: &str, line: usize, tx: &mut Tx) {
         return;
     }
     if let Some(i) = s.active_note() {
-        let edit = &mut s.notes[i].edit;
-        let offset = if line == 1 {
-            0
-        } else {
-            edit.text
-                .match_indices('\n')
-                .take(line - 1)
-                .last()
-                .map_or(0, |(at, _)| at + 1)
-        };
-        edit.set_caret(offset);
+        caret_to(s, i, line);
     }
     s.search.selected = Some((path.into(), line));
     s.focus_active(tx);
     tx.focus_when_shown(s.editor(), false);
+}
+
+fn caret_to(s: &mut State, i: usize, line: usize) {
+    let edit = &mut s.notes[i].edit;
+    let offset = if line == 1 {
+        0
+    } else {
+        edit.text
+            .match_indices('\n')
+            .take(line - 1)
+            .last()
+            .map_or(0, |(at, _)| at + 1)
+    };
+    edit.set_caret(offset);
+}
+
+/// Opens the hit's file behind the one on screen, to show the hit when its tab is chosen.
+fn open_behind(s: &mut State, path: &str, line: usize) {
+    s.search.selected = Some((path.into(), line));
+    s.open_behind(path);
+    let Some(file) = s.workspace.as_ref().map(|ws| ws.root.join(path)) else {
+        return;
+    };
+    let found = s
+        .notes
+        .iter()
+        .position(|note| matches!(&note.origin, crate::session::Origin::File(p) if *p == file));
+    // The note on screen stays where it is.
+    if let Some(i) = found.filter(|&i| s.active_note() != Some(i)) {
+        caret_to(s, i, line);
+        s.notes[i].to_caret = true;
+    }
 }
 
 fn row_key(path: &str, line: usize) -> String {
@@ -679,7 +700,7 @@ fn file_rows(search: &Search, file: &FileHits, hide_md: bool, theme: &Colors, k:
                 .build(k)
                 .on_middle_press({
                     let path = path.clone();
-                    move |s: &mut State, _: &mut Tx| s.open_behind(&path)
+                    move |s: &mut State, _: &mut Tx| open_behind(s, &path, line)
                 })
                 .key(row_key(path, line))
                 .radius(0.0)

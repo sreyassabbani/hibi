@@ -38,6 +38,7 @@ enum Done {
     Pdf {
         path: PathBuf,
         html: String,
+        left_out: Option<String>,
     },
     /// A website from the export dialog, with what to say if its options weren't kept.
     Site {
@@ -52,7 +53,7 @@ pub struct Export {
     /// The Application Support folder, where Electron keeps the options the two apps share.
     /// Unset in tests unless they give a temporary one, so nothing is read or written there.
     pub support: Option<PathBuf>,
-    /// Said once a PDF of several notes is written.
+    /// Said once the PDF being printed is written.
     left_out: Option<String>,
     worker: Option<Receiver<Result<Done, String>>>,
     #[cfg(target_os = "macos")]
@@ -152,7 +153,12 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             s.focus_active(tx);
             s.error = unsaved;
         }
-        Ok(Done::Pdf { path, html }) => {
+        Ok(Done::Pdf {
+            path,
+            html,
+            left_out,
+        }) => {
+            s.export.left_out = left_out;
             #[cfg(target_os = "macos")]
             match pdf::Print::start(path, &html, now) {
                 Ok(print) => {
@@ -225,6 +231,7 @@ pub fn note_pdf(s: &mut State, tx: &mut Tx) {
         Ok(Done::Pdf {
             path,
             html: document(&title, &format!("<main>{body}</main>")),
+            left_out: None,
         })
     });
 }
@@ -336,14 +343,18 @@ pub fn notes_pdf(s: &mut State, chosen: Vec<Chosen>, tx: &mut Tx) {
         s.error = left_out;
         return;
     }
-    let title = format!("{first} and others");
-    s.export.left_out = left_out;
+    let title = if bodies.len() == 1 {
+        first
+    } else {
+        format!("{first} and others")
+    };
     save(s, tx, "PDF", "pdf", title.clone(), move |path| {
         let renderer = MarkdownHtml::new().map_err(|err| err.to_string())?;
         let body = join(&renderer, bodies)?;
         Ok(Done::Pdf {
             path,
             html: document(&title, &format!("<main>{body}</main>")),
+            left_out,
         })
     });
 }

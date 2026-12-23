@@ -297,9 +297,11 @@ impl State {
             .filter(gone)
             .map(Tab::Other)
             .collect();
-        for tab in closing.into_iter().chain(others) {
+        let gone: Vec<Tab> = closing.into_iter().chain(others).collect();
+        for tab in &gone {
             self.close_tab(&tab.key(), tx);
         }
+        self.forget_closed_tabs(&gone);
         self.rescan();
         self.focus_active(tx);
         Ok(())
