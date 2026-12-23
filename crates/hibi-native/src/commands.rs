@@ -423,6 +423,15 @@ static COMMANDS: &[Command] = &{
             }),
         ),
         command(
+            "close-split",
+            "View",
+            "Close Split",
+            "view",
+            "Close split",
+            "",
+            guarded!(State::close_split),
+        ),
+        command(
             "frontmatter.add",
             "Format",
             "Add Frontmatter",

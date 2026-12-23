@@ -252,16 +252,96 @@ fn inline_title_renames_note_and_hides_md_chrome_by_default() {
 }
 
 #[test]
-fn closing_the_split_keeps_the_left_note() {
+fn close_split_in_a_tabs_menu_keeps_the_side_in_use_and_both_tabs() {
     let mut rt = runtime(&[("a.md", "# A"), ("b.md", "# B")], View::Normal);
     rt.click("t-note-0");
     rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    rt.update(|s: &mut State, tx| s.show_view(View::Source, tx));
     rt.frame(DT);
-    rt.click("close-split");
-    rt.frame(DT);
+    let (x, y) = rt.find("t-note-1").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    rt.click("menu-close-split");
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
     assert!(rt.state.panes.split.is_none());
-    assert_eq!(rt.state.active, Some(Tab::Note(0)));
+    assert_eq!(rt.state.active, Some(Tab::Note(1)));
+    assert_eq!(rt.state.view_mode(), View::Source);
+    assert_eq!(rt.state.tabs, [Tab::Note(0), Tab::Note(1)]);
     assert!(rt.find("note-editor-right").is_none());
+}
+
+/// Three tabs with the first two side by side, at rest.
+fn paired() -> Runtime<State> {
+    let mut rt = three();
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn gap(rt: &mut Runtime<State>, left: &str, right: &str) -> f32 {
+    let left = boxes(rt, left)[0];
+    boxes(rt, right)[0][0] - left[0] - left[2]
+}
+
+#[test]
+fn the_tabs_of_a_split_stand_closer_than_other_tabs() {
+    let mut rt = paired();
+    assert_eq!(gap(&mut rt, "t-note-0", "t-note-1"), 2.0);
+    assert_eq!(gap(&mut rt, "t-note-1", "t-note-2"), 4.0);
+    // They stay joined while another tab is on screen, and part when the split ends.
+    rt.click("t-note-2");
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert!(rt.state.panes.split.is_none());
+    assert_eq!(gap(&mut rt, "t-note-0", "t-note-1"), 2.0);
+    rt.update(|s: &mut State, tx| s.end_split(Tab::Note(0), tx));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    assert_eq!(gap(&mut rt, "t-note-0", "t-note-1"), 4.0);
+    assert_eq!(rt.state.active, Some(Tab::Note(2)));
+}
+
+#[test]
+fn a_dragged_half_brings_the_other_and_past_it_the_pages_trade_sides() {
+    let mut rt = paired();
+    let (x, y) = rt.find("t-note-2").unwrap();
+    drag_tab(&mut rt, "t-note-0", (x + 30.0, y));
+    release(&mut rt, (x + 30.0, y));
+    assert_eq!(rt.state.tabs, [Tab::Note(2), Tab::Note(0), Tab::Note(1)]);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(0), Tab::Note(1)]));
+
+    let mut rt = paired();
+    rt.update(|s: &mut State, tx| s.show_view(View::Source, tx));
+    let (x, y) = rt.find("t-note-1").unwrap();
+    drag_tab(&mut rt, "t-note-0", (x + 10.0, y));
+    release(&mut rt, (x + 10.0, y));
+    assert_eq!(rt.state.tabs, [Tab::Note(1), Tab::Note(0), Tab::Note(2)]);
+    assert_eq!(tabs_of(&rt), Some([Tab::Note(1), Tab::Note(0)]));
+    // The side in use keeps its note, its view and the keyboard.
+    assert_eq!(rt.state.side(), Side::Left);
+    assert_eq!(rt.state.active, Some(Tab::Note(1)));
+    assert_eq!(rt.state.view_mode(), View::Source);
+    rt.ime(Ime::Commit("typed ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[1].edit.text.contains("typed "));
+}
+
+#[test]
+fn a_tab_dropped_between_the_halves_goes_after_them() {
+    let mut rt = paired();
+    let (x, y) = rt.find("t-note-1").unwrap();
+    drag_tab(&mut rt, "t-note-2", (x - 10.0, y));
+    release(&mut rt, (x - 10.0, y));
+    assert_eq!(rt.state.tabs, [Tab::Note(0), Tab::Note(1), Tab::Note(2)]);
 }
 
 #[test]
@@ -639,7 +719,7 @@ fn boxes(rt: &mut Runtime<State>, key: &str) -> Vec<[f32; 4]> {
 }
 
 #[test]
-fn a_press_on_a_sides_heading_or_margin_gives_it_the_keyboard() {
+fn a_press_on_a_sides_margin_gives_it_the_keyboard() {
     let notes = [("a.md", "# A"), ("b.md", "# B")];
     let mut rt = runtime(&notes, View::Normal);
     rt.click("t-note-0");
@@ -647,15 +727,15 @@ fn a_press_on_a_sides_heading_or_margin_gives_it_the_keyboard() {
     for _ in 0..30 {
         rt.frame(DT);
     }
-    let headings = boxes(&mut rt, "split-heading");
-    let left = boxes(&mut rt, "document")[0];
-    let margin = (left[0] + 20.0, left[1] + left[3] - 30.0);
-    let heading = |i: usize| (headings[i][0] + headings[i][2] / 2.0, headings[i][1] + 16.0);
+    let margin = |rt: &mut Runtime<State>, column: &str| {
+        let [x, y, _, h] = boxes(rt, column)[0];
+        (x + 20.0, y + h - 60.0)
+    };
+    let (left, right) = (margin(&mut rt, "left"), margin(&mut rt, "right"));
     for (at, side, note) in [
-        (margin, Side::Left, 0),
-        (heading(1), Side::Right, 1),
-        (heading(1), Side::Right, 1),
-        (heading(0), Side::Left, 0),
+        (left, Side::Left, 0),
+        (right, Side::Right, 1),
+        (left, Side::Left, 0),
     ] {
         rt.pointer_down(at.0, at.1);
         rt.frame(DT);
@@ -688,7 +768,6 @@ fn a_narrow_window_shows_only_the_side_in_use() {
         rt.frame(DT);
     }
     assert!(rt.find("note-editor-right").is_some() && rt.find("note-editor").is_none());
-    assert!(rt.find("close-split").is_some());
     rt.click("t-note-0");
     rt.frame(DT);
     assert!(rt.find("note-editor").is_some() && rt.find("note-editor-right").is_none());

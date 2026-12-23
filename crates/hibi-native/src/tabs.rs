@@ -355,7 +355,7 @@ impl State {
     }
 
     /// A tab dragged along the strip brings the rest of its selection with it.
-    pub fn reorder(&mut self, change: TabReorder, _: &mut Tx) {
+    pub fn reorder(&mut self, change: TabReorder, tx: &mut Tx) {
         if self
             .tabs
             .get(change.from)
@@ -369,6 +369,10 @@ impl State {
         let dragged = self.tabs.remove(change.from);
         self.tabs.insert(change.to, dragged);
         if !group.contains(&dragged) {
+            let past = self.tabs[change.from];
+            let swapped = change.from.abs_diff(change.to) == 1
+                && (self.split_of(dragged)).is_some_and(|(split, _)| split.tabs.contains(&past));
+            self.rejoin_splits(dragged, swapped, tx);
             return;
         }
         let before = self.tabs[..change.to]
@@ -378,6 +382,7 @@ impl State {
         self.tabs.retain(|tab| !group.contains(tab));
         self.tabs.splice(before..before, group);
         self.order_pinned();
+        self.rejoin_splits(dragged, false, tx);
     }
 
     /// A click on a session note: plain opens it, Cmd and Shift select.

@@ -408,11 +408,17 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
             close(|i, at| i >= at),
         )
         .disabled(index == 0),
-        item("split-right", "Split right", move |s, tx| {
-            s.split_right(tab, tx)
-        })
-        .separated()
-        .disabled(!s.can_split()),
+        if s.split_of(tab).is_some() {
+            item("close-split", "Close split", move |s, tx| {
+                s.end_split(tab, tx)
+            })
+        } else {
+            item("split-right", "Split right", move |s, tx| {
+                s.split_right(tab, tx)
+            })
+            .disabled(!s.can_split())
+        }
+        .separated(),
         item(
             "pin",
             if s.is_pinned(tab) {

@@ -129,7 +129,10 @@ shows where the caret is. Changing views slides the panes and blinks their
 content as Electron does, keeps your place, and is instant under reduced
 motion. **Open to the right**, **Split right**, ⌘↵ in Quick Open, and dragging
 a tab onto the right half of the page show a second tab beside the first, and
-each side keeps its own view. A narrow window shows only the side in use. As in
+each side keeps its own view. The two tabs of a split stand joined in the strip,
+in the order of their pages. Dragging one brings the other along, and dragging
+it past the other swaps the pages. **Close split** in a tab's menu or the View
+menu leaves the side in use. A narrow window shows only the side in use. As in
 Electron, the divider stays in the middle, no command moves between the sides,
 and a file dragged from the sidebar doesn't open on the page. Compared with
 Electron, a dragged tab leaves the strip while it is off it, and a note shown

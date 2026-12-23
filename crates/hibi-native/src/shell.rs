@@ -4,15 +4,13 @@ use hibi_theme::{Colors, metrics, motion, type_scale};
 use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, Dialog, Kit,
-    shell::{
-        TabDensity, TabGroup, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip,
-        TabWords,
-    },
+    shell::{TabDensity, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TabWords},
 };
 
 use crate::{
     SANS, State, TITLEBAR_HEIGHT, UI, color, commands, icons,
     menus::{self, Target},
+    panes::Side,
     session::Tab,
     sidebar, status,
     ui::{self, tool},
@@ -220,101 +218,78 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let hide_ext = s.ui.prefs.hide_md_extensions;
     let hide_icons = s.ui.prefs.hide_md_icons;
     let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
-    let mut groups = Vec::new();
-    let mut idx = 0;
-    while idx < titles.len() {
-        let tab = titles[idx].0;
-        if let Some((split, is_active)) = s.split_of(tab)
-            && split.tabs[0] != split.tabs[1]
-            && idx + 1 < titles.len()
-            && split.tabs.contains(&titles[idx + 1].0)
-        {
-            let accent = if is_active {
-                k.c.bg_accent
-            } else {
-                k.c.border_base
-            };
-            let header = row()
-                .size(20.0, metrics::CONTROL_HEIGHT)
-                .center()
-                .help("Split view")
-                .child(icon(&icons::COLUMNS, 13.0).color(if is_active {
-                    k.c.icon_accent
-                } else {
-                    k.c.icon_muted
-                }));
-            groups.push(
-                TabGroup::new(
-                    format!("split-{}-{}", split.tabs[0].key(), split.tabs[1].key()),
-                    idx..idx + 2,
-                    header,
-                    20.0,
-                )
-                .color(accent),
-            );
-            idx += 2;
-            continue;
-        }
-        idx += 1;
-    }
     let (idle, idle_hover) = ui::idle_tab(&s.ui.scheme(cx.system_dark()).colors);
     let together = ui::picked_tab(&s.ui.scheme(cx.system_dark()).colors);
     // Rune paints the close and status slot as the strip's colour under the hover wash, so both
     // are opaque and match the tab.
     let mut strip_kit = k.clone();
     strip_kit.c.hover = idle_hover;
-    let items = titles.iter().map(|(tab, (raw_title, changed))| {
-        let tab = *tab;
-        let is_note = matches!(tab, Tab::Note(_));
-        let title = ui::display_name(raw_title, is_note && hide_ext).to_owned();
-        let self_split = s
-            .split_of(tab)
-            .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
-        let mut item = TabItem::new(tab.key(), title.clone())
-            .status(changed.then_some(TabItemStatus::Unread))
-            .close_label(format!("Close {title}"));
-        let pinned = s.is_pinned(tab);
-        let bare = !pinned && !self_split && is_note && hide_icons && ui::is_md(raw_title);
-        if pinned {
-            // Icons alone would make every pinned note look the same.
-            item = item.pinned(true).avatar(initial(&title, k));
-        } else if self_split {
-            item = item.icon(&icons::COLUMNS);
-        } else if bare {
-            // Rune draws a placeholder without one. `flush_left` takes its space back.
-            item = item.avatar(el().size(0.0, 0.0));
-        } else {
-            item = item.icon(icons::for_file(raw_title));
-        }
-        let is_selected = s.active == Some(tab);
-        let picked = s.is_tab_picked(tab);
-        let group = if picked { s.picked_tabs() } else { Vec::new() };
-        item.decorate(move |el, density| {
-            let el = if bare && density != TabDensity::IconOnly {
-                flush_left(el)
+    let items = titles
+        .iter()
+        .enumerate()
+        .map(|(i, (tab, (raw_title, changed)))| {
+            let tab = *tab;
+            // A pair comes apart while one of its tabs is dragged.
+            let half = s.split_half(i).filter(|&(side, _)| {
+                let other = if side == Side::Left { i + 1 } else { i - 1 };
+                s.drag
+                    .dragging()
+                    .is_none_or(|dragged| dragged != i && dragged != other)
+            });
+            let is_note = matches!(tab, Tab::Note(_));
+            let title = ui::display_name(raw_title, is_note && hide_ext).to_owned();
+            let self_split = s
+                .split_of(tab)
+                .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
+            let mut item = TabItem::new(tab.key(), title.clone())
+                .status(changed.then_some(TabItemStatus::Unread))
+                .close_label(format!("Close {title}"));
+            let pinned = s.is_pinned(tab);
+            let bare = !pinned && !self_split && is_note && hide_icons && ui::is_md(raw_title);
+            if pinned {
+                // Icons alone would make every pinned note look the same.
+                item = item.pinned(true).avatar(initial(&title, k));
+            } else if self_split {
+                item = item.icon(&icons::COLUMNS);
+            } else if bare {
+                // Rune draws a placeholder without one. `flush_left` takes its space back.
+                item = item.avatar(el().size(0.0, 0.0));
             } else {
-                el
-            };
-            let el = if is_selected {
-                el
-            } else if picked {
-                let el = el.fill(together).hover(together).press_fill(together);
-                repaint(el, together).radius(metrics::RADIUS_CONTROL)
-            } else {
-                el.fill(idle).radius(metrics::RADIUS_CONTROL)
-            };
-            el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-                // Outside the selection, the menu is that tab's alone.
-                let target = if group.is_empty() {
-                    s.clear_picked();
-                    Target::Tab(tab)
+                item = item.icon(icons::for_file(raw_title));
+            }
+            let is_selected = s.active == Some(tab);
+            let picked = s.is_tab_picked(tab);
+            let group = if picked { s.picked_tabs() } else { Vec::new() };
+            item.decorate(move |el, density| {
+                let el = if bare && density != TabDensity::IconOnly {
+                    flush_left(el)
                 } else {
-                    Target::Tabs(group.clone())
+                    el
                 };
-                menus::open(s, target, at);
+                let el = if is_selected {
+                    el
+                } else if picked {
+                    let el = el.fill(together).hover(together).press_fill(together);
+                    repaint(el, together).radius(metrics::RADIUS_CONTROL)
+                } else {
+                    el.fill(idle).radius(metrics::RADIUS_CONTROL)
+                };
+                let el = match half {
+                    Some((side, _)) => join(el, side),
+                    None => el,
+                };
+                el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                    // Outside the selection, the menu is that tab's alone.
+                    let target = if group.is_empty() {
+                        s.clear_picked();
+                        Target::Tab(tab)
+                    } else {
+                        Target::Tabs(group.clone())
+                    };
+                    menus::open(s, target, at);
+                })
             })
-        })
-    });
+        });
     let plus = tool(
         "new-tab",
         &commands::with_shortcut(s, "New tab", "new-tab"),
@@ -331,7 +306,6 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .unwrap_or(200.0);
     let strip = TabStrip::new("tabs", TabOrientation::Horizontal)
         .tabs(items)
-        .groups(groups)
         .active(active.as_deref())
         .label("Documents")
         // A status slot shows at rest, in the colour the strip says is under it.
@@ -393,6 +367,29 @@ fn repaint(mut el: El, fill: rune::Color) -> El {
         };
     }
     el
+}
+
+/// The space between the two tabs of a split, and the radius of the corners that meet there.
+const JOIN_GAP: f32 = 2.0;
+const JOIN_RADIUS: f32 = 2.0;
+
+/// Draws a tab as one half of a split: the halves stand closer than other tabs do, and the
+/// corners between them are tighter than the ones outside.
+fn join(mut tab: El, side: Side) -> El {
+    let (outer, inner) = (metrics::RADIUS_CONTROL, JOIN_RADIUS);
+    let corners = match side {
+        Side::Left => [outer, inner, inner, outer],
+        Side::Right => [inner, outer, outer, inner],
+    };
+    if side == Side::Right {
+        tab = tab.ml(JOIN_GAP - metrics::SPACE_1);
+    }
+    for child in &mut tab.children {
+        if child.key.as_deref() == Some("pill") {
+            *child = std::mem::replace(child, el()).corners(corners);
+        }
+    }
+    tab.corners(corners)
 }
 
 /// Takes the empty icon's space out of a tab, so its title starts at the left.

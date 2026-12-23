@@ -5,10 +5,10 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use hibi_theme::{Colors, metrics, type_scale};
+use hibi_theme::{Colors, metrics};
 use rune::{
     CaretStyle, Cx, El, Key, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
-    TextHighlight, TextStyle, Tx, col, el, row, text, text_input,
+    TextHighlight, TextStyle, Tx, col, el, row, text_input,
 };
 use rune_kit::Kit;
 
@@ -473,11 +473,91 @@ impl State {
         self.open_right(|s, tx| s.open_workspace_file(path, tx), tx);
     }
 
+    /// Ends the split on screen and leaves the side in use, in its own view.
     pub fn close_split(&mut self, tx: &mut Tx) {
-        if let Some(split) = self.panes.split.take() {
-            self.active = Some(split.tabs[0]);
+        if self.panes.split.is_some() {
+            let view = self.view_mode();
+            let part = self.pane().part;
+            self.panes.split = None;
+            self.panes.views[0] = view;
+            self.panes.parts[0] = part;
+            self.panes.leads[0] = part;
             self.focus_active(tx);
         }
+    }
+
+    /// Ends the split `tab` is half of, on screen or not.
+    pub fn end_split(&mut self, tab: Tab, tx: &mut Tx) {
+        match self.split_of(tab) {
+            Some((_, true)) => self.close_split(tx),
+            Some(_) => self.panes.parked.retain(|split| !split.tabs.contains(&tab)),
+            None => {}
+        }
+    }
+
+    /// The side the tab at `index` of the strip has in a split whose tabs stand together there,
+    /// and whether that split is on screen.
+    pub fn split_half(&self, index: usize) -> Option<(Side, bool)> {
+        let tab = *self.tabs.get(index)?;
+        let (split, shown) = self.split_of(tab)?;
+        let [left, right] = split.tabs;
+        if left == right {
+            return None;
+        }
+        if tab == left {
+            (self.tabs.get(index + 1) == Some(&right)).then_some((Side::Left, shown))
+        } else {
+            (index > 0 && self.tabs[index - 1] == left).then_some((Side::Right, shown))
+        }
+    }
+
+    /// After the strip moved a tab, puts the halves of every split back together. The dragged one
+    /// brings its other half, unless `swapped` says it only traded places with it: then the pages
+    /// trade sides too.
+    pub fn rejoin_splits(&mut self, dragged: Tab, swapped: bool, tx: &mut Tx) {
+        if swapped && let Some((split, shown)) = self.split_of(dragged) {
+            if shown {
+                self.swap_sides(tx);
+            } else if let Some(parked) =
+                (self.panes.parked.iter_mut()).find(|parked| parked.tabs == split.tabs)
+            {
+                parked.tabs.swap(0, 1);
+            }
+        }
+        let splits: Vec<Split> = self.panes.splits().collect();
+        for Split {
+            tabs: [left, right],
+            ..
+        } in splits
+        {
+            // Pinned tabs come first, so a pair with one pinned can't stand together.
+            if left == right || self.is_pinned(left) != self.is_pinned(right) {
+                continue;
+            }
+            if dragged == right {
+                self.tabs.retain(|&tab| tab != left);
+                if let Some(at) = self.tabs.iter().position(|&tab| tab == right) {
+                    self.tabs.insert(at, left);
+                }
+            } else {
+                self.place_together(left, right);
+            }
+        }
+    }
+
+    fn swap_sides(&mut self, tx: &mut Tx) {
+        let Some(split) = &mut self.panes.split else {
+            return;
+        };
+        split.tabs.swap(0, 1);
+        split.side = match split.side {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+        };
+        self.panes.views.swap(0, 1);
+        self.panes.parts.swap(0, 1);
+        self.panes.leads.swap(0, 1);
+        self.focus_side(tx);
     }
 
     fn scrolled(&mut self, pane: Pane, linked: bool, pos: ScrollPos, tx: &mut Tx) {
@@ -698,16 +778,14 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
             if side == Side::Right && sides.len() > 1 {
                 shown = shown.child(line(s, theme).key("split-divider"));
             }
-            column = column
-                .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
-                    if inside(&point) && s.side() != side && !s.modal() {
-                        let part = s.panes.parts[side as usize];
-                        s.activate(Pane { side, part }, tx);
-                        // A press on text gives it the keyboard itself. This one missed.
-                        s.focus_side(tx);
-                    }
-                })
-                .child(heading(s, side, theme, kit));
+            column = column.on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
+                if inside(&point) && s.side() != side && !s.modal() {
+                    let part = s.panes.parts[side as usize];
+                    s.activate(Pane { side, part }, tx);
+                    // A press on text gives it the keyboard itself. This one missed.
+                    s.focus_side(tx);
+                }
+            });
         }
         shown = shown.child(column.child(page));
     }
@@ -734,44 +812,6 @@ const NARROW: f32 = 700.0;
 
 fn inside(point: &PointerEvent) -> bool {
     (0.0..=point.w).contains(&point.x) && (0.0..=point.h).contains(&point.y)
-}
-
-/// The name of one side of a split, and the button that ends it.
-fn heading(s: &State, side: Side, theme: &Colors, kit: &Kit) -> El {
-    let (name, changed) = s
-        .tab_of(side)
-        .map_or_else(Default::default, |tab| s.tab_title(tab));
-    let name = ui::display_name(&name, s.ui.prefs.hide_md_extensions).to_owned();
-    let ink = if s.side() == side {
-        theme.ink
-    } else {
-        theme.muted
-    };
-    row()
-        .key("split-heading")
-        .on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
-            if inside(&point) && s.side() == side && !s.modal() {
-                s.focus_side(tx);
-            }
-        })
-        .w_full()
-        .min_h(32.0)
-        .px(metrics::SPACE_3)
-        .gap(metrics::SPACE_2)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], color(theme.border))
-        .child(
-            text(if changed { format!("{name} •") } else { name })
-                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS))
-                .color(color(ink))
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children((side == Side::Right).then(|| {
-            ui::tool("close-split", "Close split", kit.glyph.close, false, kit)
-                .on_press(|s: &mut State, tx: &mut Tx| s.close_split(tx))
-        }))
 }
 
 fn note(
