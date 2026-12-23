@@ -529,7 +529,7 @@ fn result_row(s: &State, position: usize, theme: &Colors, k: &Kit) -> El {
         name.to_owned()
     };
     let glyph = match &entry.action {
-        Action::Open(_) | Action::Day { .. } => &icons::FILE_TEXT,
+        Action::Open(_) | Action::Day { .. } => icons::for_file(name),
         Action::Run(i) => category_icon(commands::all()[*i].category),
     };
 

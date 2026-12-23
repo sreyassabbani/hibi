@@ -215,7 +215,8 @@ pub fn kit(scheme: &Colorscheme) -> Kit {
 }
 
 /// A copy of `k` for floating menus so their outer frame is concentric with their padded rows:
-/// `RADIUS_POPOVER (11) = RADIUS_CONTROL (6) + MENU_PADDING (4) + border (1)`.
+/// `RADIUS_POPOVER (10) = RADIUS_CONTROL (6) + MENU_PADDING (4)`. A border takes no room of its
+/// own, so it is inside the padding.
 pub fn menu_kit(k: &Kit) -> Kit {
     let mut menu = k.clone();
     menu.radius.md = metrics::RADIUS_POPOVER;

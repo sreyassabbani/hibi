@@ -64,4 +64,42 @@ lucide! {
     SETTINGS = "settings" r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#
     SLIDERS = "settings-2" r#"<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>"#
     SUN = "sun" r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>"#
+    // Not from Lucide, which has neither: its page with a mark for the language.
+    TYPST = "file-typst" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M11 10.5v6.25a1.75 1.75 0 0 0 2.9 1.3"/><path d="M8.75 12.75h5.5"/>"#
+    LATEX = "file-latex" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M15.25 12v-1h-6.5l3.75 4-3.75 4h6.5v-1"/>"#
+}
+
+/// The icon a text file has in the file tree, tabs and lists.
+pub fn for_file(name: &str) -> &'static Icon {
+    let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if ext.eq_ignore_ascii_case("typ") {
+        &TYPST
+    } else if ["tex", "sty", "cls"]
+        .iter()
+        .any(|e| ext.eq_ignore_ascii_case(e))
+    {
+        &LATEX
+    } else {
+        &FILE_TEXT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typst_and_latex_files_have_their_own_icons() {
+        for (name, icon) in [
+            ("a.typ", &TYPST),
+            ("a/B.TYP", &TYPST),
+            ("a.tex", &LATEX),
+            ("a.sty", &LATEX),
+            ("a.cls", &LATEX),
+            ("a.md", &FILE_TEXT),
+            ("typ", &FILE_TEXT),
+        ] {
+            assert!(std::ptr::eq(for_file(name), icon), "{name}");
+        }
+    }
 }

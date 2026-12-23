@@ -463,6 +463,19 @@ fn app(state: State) -> App<State> {
             }),
             ("preview-math", preview::math),
             ("daily", daily::scene),
+            ("file-icons", |s| {
+                s.workspace_scene(false);
+                let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
+                    return;
+                };
+                for (name, text) in [("Lab.typ", "= Lab\n"), ("Paper.tex", "\\section{Paper}\n")] {
+                    let _ = std::fs::write(root.join(name), text);
+                }
+                s.rescan();
+                for name in ["Lab.typ", "Paper.tex"] {
+                    let _ = s.open_file(&root.join(name));
+                }
+            }),
             ("typst", preview::typst_scene),
             ("helix", |s| helix::scene(s, helix::Mode::Normal, "")),
             ("helix-select", |s| helix::scene(s, helix::Mode::Select, "")),

@@ -284,7 +284,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             // Rune draws a placeholder without one. `flush_left` takes its space back.
             item = item.avatar(el().size(0.0, 0.0));
         } else {
-            item = item.icon(&icons::FILE_TEXT);
+            item = item.icon(icons::for_file(raw_title));
         }
         let is_selected = s.active == Some(tab);
         let picked = s.is_tab_picked(tab);

@@ -726,7 +726,15 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
         if is_md && hide_icons {
             item
         } else {
-            item.icon(node.icon(row.expanded == Some(true)))
+            let ours = crate::icons::for_file(&node.name);
+            // Rune Kit's icons for folders and other files, and Hibi's for Typst and LaTeX.
+            item.icon(
+                if node.dir || std::ptr::eq(ours, &crate::icons::FILE_TEXT) {
+                    node.icon(row.expanded == Some(true))
+                } else {
+                    ours
+                },
+            )
         }
     })
     .row_el(move |s: &State, _, row, mut el| {

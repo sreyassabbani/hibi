@@ -286,7 +286,7 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
                 }
             });
         if !(hide_icons && crate::ui::is_md(&path)) {
-            item = item.icon(&icons::FILE_TEXT);
+            item = item.icon(icons::for_file(&path));
         }
         list = list.child(
             item.build(k)

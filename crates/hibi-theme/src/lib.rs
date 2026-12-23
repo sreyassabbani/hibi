@@ -229,8 +229,9 @@ pub mod metrics {
     pub const RADIUS_CONTROL: f32 = 6.0;
     pub const RADIUS_ROUND: f32 = 999.0;
     pub const MENU_PADDING: f32 = SPACE_1;
-    /// `calc(var(--radius-control) + var(--menu-padding) + 1px)`: concentric with menu items.
-    pub const RADIUS_POPOVER: f32 = RADIUS_CONTROL + MENU_PADDING + 1.0;
+    /// Concentric with menu items, `MENU_PADDING` inside the surface's outer edge. The border is
+    /// drawn within that padding.
+    pub const RADIUS_POPOVER: f32 = RADIUS_CONTROL + MENU_PADDING;
     pub const CONTROL_HEIGHT: f32 = 28.0;
     pub const CONTROL_PADDING_X: f32 = SPACE_2;
     pub const CONTROL_PADDING_Y: f32 = SPACE_1;

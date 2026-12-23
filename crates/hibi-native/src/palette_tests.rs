@@ -298,7 +298,8 @@ fn lowercase_ui_transforms_chrome_and_menu_radii_are_concentric() {
     let row_m = kit.metrics.popup_row.unwrap();
     assert_eq!(
         menu_k.radius.md,
-        row_m.radius + menu_m.padding + menu_m.border_width
+        // A border is drawn inside the padding, so it adds nothing to the inset.
+        row_m.radius + menu_m.padding
     );
     assert_eq!(
         kit.metrics.dialog.unwrap().radius,

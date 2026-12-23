@@ -485,7 +485,7 @@ fn session(s: &State, samples: bool, theme: &Colors, k: &Kit) -> El {
             .selected(selected || picked)
             .on_select(move |s: &mut State, tx| s.select_note(i, tx));
         if !(hide_icons && ui::is_md(&note.title)) {
-            item = item.icon(&icons::FILE_TEXT);
+            item = item.icon(icons::for_file(&note.title));
         }
         if note.changed() {
             item = item.trailing(
