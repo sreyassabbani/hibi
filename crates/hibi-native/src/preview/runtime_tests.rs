@@ -150,6 +150,10 @@ fn command_clicking_a_wikilink_opens_the_matching_note() {
     press(&mut rt, link, link + 12, Mods::NONE);
     assert_eq!(rt.state.active_note(), Some(0));
     press(&mut rt, link, link + 12, Mods::CMD);
+    // The link opens on the next frame, so that its tab can animate in.
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
     assert_eq!(rt.state.active_note(), Some(1));
     assert_eq!(rt.state.notes[1].title, "Reading list.md");
 }

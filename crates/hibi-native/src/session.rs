@@ -247,6 +247,7 @@ pub struct State {
     pub tabs: Vec<Tab>,
     pub active: Option<Tab>,
     pub drag: TabDragState,
+    pub motion: crate::tab_motion::Motion,
     /// The tabs shown before this one, oldest first, and the one shown now.
     visited: Vec<Tab>,
     /// Where [`Self::travel`] is in `visited`.
@@ -308,6 +309,7 @@ impl State {
             active: None,
             next_blank: 0,
             drag: TabDragState::new(),
+            motion: Default::default(),
             visited: Vec::new(),
             here: 0,
             sidebar: true,
@@ -587,6 +589,14 @@ impl State {
             self.open_note(i);
             self.focus_active(tx);
         }
+    }
+
+    /// Runs `open` without leaving the current tab or adding to the Back history.
+    pub fn quietly(&mut self, tx: &mut Tx, open: impl FnOnce(&mut Self, &mut Tx)) {
+        let (active, visited, here) = (self.active, self.visited.clone(), self.here);
+        open(self, tx);
+        (self.active, self.visited, self.here) = (active, visited, here);
+        self.focus_active(tx);
     }
 
     /// Adds the shown tab to the Back history, dropping what was ahead of it, as a browser does.

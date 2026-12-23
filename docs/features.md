@@ -23,6 +23,9 @@ edits in closed tabs.
 
 ## Tabs
 
+⌘-click a link to open its note in a tab next to the one you are reading, or
+⌘⇧-click it to open it there without leaving.
+
 ⌘-click a tab to add it to a selection and ⇧-click to select a range. ⌘⇧-click
 adds a range, and ⌘⌥⇧← and ⌘⌥⇧→ grow or shrink one from the keyboard. The tab
 on screen is always part of the selection, and selecting shows nothing else.

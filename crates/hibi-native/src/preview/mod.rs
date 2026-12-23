@@ -645,6 +645,7 @@ pub fn press(
     }
     let command = tx.mods().cmd;
     let tag_click = tx.mods().shift && !command;
+    let click = command.then(|| tx.mods().shift);
     tx.text_offset_at(
         editor,
         point.window_x,
@@ -654,7 +655,9 @@ pub fn press(
                 if tag_click && let Some(tag) = tag_at(&s.notes[index], offset) {
                     crate::sidebar::show_tag(s, &tag, tx);
                 } else {
+                    s.motion.click = click;
                     activate(s, index, offset, command, tx);
+                    s.motion.click = None;
                 }
             }
         },
@@ -686,7 +689,7 @@ pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &
                 s.error = Some(format!("Couldn\u{2019}t open {url}. {err}"));
             }
         }
-        Action::Wiki(target) if command => s.open_link(&target, tx),
+        Action::Wiki(target) if command => crate::tab_motion::open_link(s, &target, tx),
         Action::Day(day) if command => crate::daily::open_day(s, day, tx),
         _ => {}
     }

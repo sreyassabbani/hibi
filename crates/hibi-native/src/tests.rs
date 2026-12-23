@@ -198,7 +198,23 @@ fn selection_survives_hover_press_and_pointer_exit() {
                     (row.rect, Some(selected)),
                     "{id} row {stage}"
                 );
-                assert_eq!(tab.effective_fill, Some(selected), "{id} tab {stage}");
+                // A current tab is its resting fill under a tint that comes to the selected colour.
+                let theme = &hibi_theme::colorscheme(id).unwrap().colors;
+                let tint = elements
+                    .iter()
+                    .find(|e| e.path.ends_with("t-note-1/tab-selection"))
+                    .unwrap();
+                assert_eq!(
+                    (tab.effective_fill, tint.effective_fill),
+                    (None, Some(ui::tab_tint(theme))),
+                    "{id} tab {stage}"
+                );
+                let (under, over) = (ui::idle_tab(theme).0, ui::tab_tint(theme));
+                let mixed = under.r + (over.r - under.r) * over.a;
+                assert!(
+                    (mixed - selected.r).abs() < 0.005,
+                    "{id} {mixed} {selected:?}"
+                );
             }
         }
     }
@@ -1329,4 +1345,100 @@ fn tabs_wipe_open_and_closed_with_the_new_tab_button_on_their_edge() {
         let room = button(&rt) - span(&rt, &last).1;
         assert!((room - rest).abs() < 1.0, "{room} {rest}");
     }
+}
+
+/// The link scene, with its tabs arrived.
+fn linking() -> Runtime<State> {
+    let mut state = State::load(None).unwrap();
+    crate::tab_motion::scene(&mut state);
+    let mut rt = runtime(state);
+    frames(&mut rt, 1.0);
+    rt
+}
+
+/// Follows `target` from the current note as a ⌘ click does, with ⇧ to open it behind.
+fn follow(rt: &mut Runtime<State>, target: &str, shift: bool) {
+    let target = target.to_owned();
+    rt.update(move |s: &mut State, tx| {
+        s.motion.click = Some(shift);
+        crate::tab_motion::open_link(s, &target, tx);
+    });
+    for _ in 0..3 {
+        rt.frame(DT);
+    }
+}
+
+fn frames(rt: &mut Runtime<State>, seconds: f64) {
+    for _ in 0..(seconds / DT) as usize {
+        rt.frame(DT);
+    }
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.presented(key).expect(key).0
+}
+
+fn titles(rt: &Runtime<State>) -> Vec<String> {
+    let s = &rt.state;
+    s.tabs.iter().map(|&tab| s.tab_title(tab).0).collect()
+}
+
+#[test]
+fn a_linked_tab_slides_out_next_to_the_tab_it_came_from() {
+    let mut rt = linking();
+    follow(&mut rt, "Garden plan", false);
+    frames(&mut rt, 1.0);
+    rt.click("t-note-0");
+    frames(&mut rt, 1.0);
+    follow(&mut rt, "Recipes", false);
+    assert_eq!(
+        titles(&rt),
+        ["Index.md", "Garden plan.md", "Recipes.md", "Journal.md"]
+    );
+    assert_eq!(rt.state.active_note(), Some(3));
+    let started = rect(&rt, "t-note-3")[0];
+    frames(&mut rt, 1.0);
+    assert!(started < rect(&rt, "t-note-3")[0]);
+}
+
+#[test]
+fn a_shift_command_link_opens_behind_with_a_line_that_leaves() {
+    let mut rt = linking();
+    follow(&mut rt, "Recipes", true);
+    assert_eq!(rt.state.active_note(), Some(0));
+    assert_eq!(titles(&rt), ["Index.md", "Recipes.md", "Journal.md"]);
+    frames(&mut rt, 0.3);
+    let line = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("sweep"))
+    };
+    // It runs along the foot of the new tab.
+    let ([x, _, width, _], tab) = (rect(&rt, "sweep"), rect(&rt, "t-note-3"));
+    assert!(x > tab[0] && width > tab[2] / 2.0, "{x} {width} {tab:?}");
+    frames(&mut rt, 1.0);
+    assert!(!line(&rt));
+    // Back has nothing new to go to, and a plain ⌘ click still goes there.
+    command(&mut rt, '[');
+    assert_eq!(rt.state.active_note(), Some(0));
+    follow(&mut rt, "Garden plan", false);
+    assert_eq!(rt.state.active_note(), Some(2));
+}
+
+#[test]
+fn the_tint_glides_between_tabs_that_have_arrived() {
+    let mut rt = linking();
+    let at = |rt: &Runtime<State>| rect(rt, "tab-selection")[0];
+    let from = at(&rt);
+    rt.click("t-note-1");
+    frames(&mut rt, 0.04);
+    let during = at(&rt);
+    frames(&mut rt, 1.0);
+    let after = at(&rt);
+    assert!(from < during && during < after, "{from} {during} {after}");
+    // A new tab brings its own, rather than having it fly in through the wipe.
+    rt.click("new-tab");
+    frames(&mut rt, 0.05);
+    let new = format!("t-{}", rt.state.active.unwrap().key());
+    assert!((at(&rt) - rect(&rt, &new)[0]).abs() < 1.0);
 }

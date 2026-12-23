@@ -348,6 +348,7 @@ fn app(state: State) -> App<State> {
             let logged = daily::poll(s, now, tx);
             let just = s.just.poll();
             let remote = s.poll_remote(now, tx);
+            let tabs = tab_motion::poll(s, now, tx);
             if just && let Some((_, Err(err))) = &s.just.last {
                 s.error = Some(err.clone());
             }
@@ -359,12 +360,14 @@ fn app(state: State) -> App<State> {
                 || images
                 || exported
                 || remote
+                || tabs
                 || recovered
                 || logged
                 || just
         }),
         scenes: &[
             ("samples", State::samples),
+            ("tab-links", tab_motion::scene),
             ("tabs-selected", tabs::scene),
             ("tabs-selected-light", |s| {
                 s.ui.forced = Some(DEFAULT_LIGHT);

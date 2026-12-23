@@ -49,6 +49,24 @@ pub fn idle_tab(theme: &Colors) -> (Color, Color) {
     (rest, blend(rest, color(theme.active), 0.5))
 }
 
+/// A see-through tint that turns a resting tab's fill into the current tab's, so it can
+/// pass over other tabs without hiding their titles.
+pub fn tab_tint(theme: &Colors) -> Color {
+    let (under, to) = (idle_tab(theme).0, color(theme.active));
+    let channels = [(under.r, to.r), (under.g, to.g), (under.b, to.b)];
+    // The faintest tint that can still reach the colour, so what it passes over stays legible.
+    let alpha = channels
+        .iter()
+        .map(|&(under, to)| {
+            let room = if to > under { 1.0 - under } else { under };
+            (to - under).abs() / room.max(f32::EPSILON)
+        })
+        .fold(0.08, f32::max)
+        .min(1.0);
+    let [r, g, b] = channels.map(|(under, to)| (under + (to - under) / alpha).clamp(0.0, 1.0));
+    Color { r, g, b, a: alpha }
+}
+
 /// A selected tab that isn't the current one: its resting fill tinted with the accent, so it
 /// reads apart from both.
 pub fn picked_tab(theme: &Colors) -> Color {

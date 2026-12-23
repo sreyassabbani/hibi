@@ -220,6 +220,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
     let (idle, idle_hover) = ui::idle_tab(&s.ui.scheme(cx.system_dark()).colors);
     let together = ui::picked_tab(&s.ui.scheme(cx.system_dark()).colors);
+    let theme = &s.ui.scheme(cx.system_dark()).colors;
     // Rune paints the close and status slot as the strip's colour under the hover wash, so both
     // are opaque and match the tab.
     let mut strip_kit = k.clone();
@@ -266,9 +267,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 } else {
                     el
                 };
-                let el = if is_selected {
-                    el
-                } else if picked {
+                let el = if picked && !is_selected {
                     let el = el.fill(together).hover(together).press_fill(together);
                     repaint(el, together).radius(metrics::RADIUS_CONTROL)
                 } else {
@@ -278,18 +277,18 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                     Some((side, _)) => join(el, side),
                     None => el,
                 };
-                crate::tab_motion::tab(el).on_secondary_press(
-                    move |s: &mut State, at, _: &mut Tx| {
-                        // Outside the selection, the menu is that tab's alone.
-                        let target = if group.is_empty() {
-                            s.clear_picked();
-                            Target::Tab(tab)
-                        } else {
-                            Target::Tabs(group.clone())
-                        };
-                        menus::open(s, target, at);
-                    },
-                )
+                let round = half.map_or([metrics::RADIUS_CONTROL; 4], |(side, _)| corners(side));
+                let el = crate::tab_motion::tab(s, tab, el, theme, round);
+                el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                    // Outside the selection, the menu is that tab's alone.
+                    let target = if group.is_empty() {
+                        s.clear_picked();
+                        Target::Tab(tab)
+                    } else {
+                        Target::Tabs(group.clone())
+                    };
+                    menus::open(s, target, at);
+                })
             })
         });
     let plus = tool(
@@ -376,14 +375,19 @@ fn repaint(mut el: El, fill: rune::Color) -> El {
 const JOIN_GAP: f32 = 2.0;
 const JOIN_RADIUS: f32 = 2.0;
 
+/// The corners of one half of a split.
+fn corners(side: Side) -> [f32; 4] {
+    let (outer, inner) = (metrics::RADIUS_CONTROL, JOIN_RADIUS);
+    match side {
+        Side::Left => [outer, inner, inner, outer],
+        Side::Right => [inner, outer, outer, inner],
+    }
+}
+
 /// Draws a tab as one half of a split: the halves stand closer than other tabs do, and the
 /// corners between them are tighter than the ones outside.
 fn join(mut tab: El, side: Side) -> El {
-    let (outer, inner) = (metrics::RADIUS_CONTROL, JOIN_RADIUS);
-    let corners = match side {
-        Side::Left => [outer, inner, inner, outer],
-        Side::Right => [inner, outer, outer, inner],
-    };
+    let corners = corners(side);
     if side == Side::Right {
         tab = tab.ml(JOIN_GAP - metrics::SPACE_1);
     }
