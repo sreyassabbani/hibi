@@ -8,7 +8,9 @@ use rune_kit::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{State, icons, preview::Preview};
+use crate::{State, icons};
+
+mod hidden;
 
 const LABEL: &str = "Find in document";
 const QUERY: &str = "editor-find-query";
@@ -81,15 +83,10 @@ fn matches(s: &State, i: usize) -> std::cell::Ref<'_, Vec<Match>> {
                 })
                 .collect()
         } else {
-            // Use the preview without an active line so moving between matches never
-            // changes which Markdown syntax participates in search.
-            let preview = Preview::new(
-                source,
-                note.nodes(),
-                usize::MAX..usize::MAX,
-                &s.ui.scheme(true).colors,
-            );
-            visible_matches(source, preview, query)
+            // No line is revealed, so moving between matches never changes which Markdown
+            // syntax participates in search.
+            let hidden = hidden::ranges(source, note.nodes(), note.tree_index());
+            visible_matches(source, hidden, query)
         };
         *s.find.cache.borrow_mut() = Matches {
             key: Some(key),
@@ -101,9 +98,7 @@ fn matches(s: &State, i: usize) -> std::cell::Ref<'_, Vec<Match>> {
 
 /// Search the native preview's visible source runs and retain their byte provenance.
 /// Replacement widgets (such as checkboxes) are presentation, without editable text.
-fn visible_matches(source: &str, preview: Preview, query: &str) -> Vec<Match> {
-    let mut hidden = preview.concealed;
-    hidden.extend(preview.replacements.into_iter().map(|(range, _)| range));
+fn visible_matches(source: &str, mut hidden: Vec<Range<usize>>, query: &str) -> Vec<Match> {
     hidden.sort_unstable_by_key(|range| range.start);
     let mut visible = String::new();
     let mut runs: Vec<(Range<usize>, usize)> = Vec::new();

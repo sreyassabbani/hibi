@@ -194,3 +194,246 @@ fn folded_matches_are_whole_non_overlapping_byte_ranges() {
     }
     assert_eq!(literal_ranges("fﬀ", "ff"), vec![1..4]);
 }
+
+/// Pieces that make Markdown structure and awkward Unicode when strung together at random.
+const PIECES: &[&str] = &[
+    "a",
+    "b",
+    "f",
+    "i",
+    "A",
+    "1",
+    "2",
+    "9",
+    " ",
+    " ",
+    " ",
+    "  ",
+    "    ",
+    "\t",
+    "\n",
+    "\n",
+    "\n",
+    "\r\n",
+    "\r",
+    "*",
+    "**",
+    "_",
+    "~~",
+    "==",
+    "`",
+    "```",
+    "~~~",
+    "rust",
+    "[",
+    "]",
+    "(",
+    ")",
+    "![",
+    "[[",
+    "]]",
+    "|",
+    "<",
+    ">",
+    "> ",
+    "#",
+    "## ",
+    "- ",
+    "+ ",
+    "* ",
+    "1. ",
+    "2) ",
+    "[ ] ",
+    "[x] ",
+    "[!note]",
+    "[!",
+    "---",
+    "===",
+    "$",
+    "$$",
+    "\\",
+    ":",
+    "@2026.01.02",
+    "%% ",
+    "http://a.io",
+    "<http://b.io>",
+    "é",
+    "e",
+    "\u{301}",
+    "\u{308}",
+    "ﬁ",
+    "ﬃ",
+    "ﬀ",
+    "ς",
+    "σ",
+    "Σ",
+    "İ",
+    "ǅ",
+    "①",
+    "Ⅻ",
+    "\u{fdfa}",
+    "’",
+    "“",
+    "☕",
+    "🪴",
+    "👩\u{200d}💻",
+    "\u{200d}",
+    "🇺",
+    "🇸",
+    "\u{600}",
+    "\u{903}",
+    "한",
+    "\u{1100}",
+    "\u{1161}",
+    "क",
+    "\u{94d}",
+    "ष",
+    "\u{a0}",
+    "\u{2028}",
+    "\u{feff}",
+    "か\u{3099}",
+];
+
+fn random(seed: &mut u64) -> usize {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed as usize
+}
+
+fn mixed(seed: &mut u64, pieces: usize) -> String {
+    // Some texts are all ASCII, some nearly so and some dense with everything.
+    let ascii: Vec<_> = PIECES.iter().filter(|p| p.is_ascii()).collect();
+    let rarity = [0, 40, 8, 1][random(seed) % 4];
+    (0..pieces)
+        .map(|_| {
+            if rarity > 0 && random(seed) % rarity == 0 {
+                PIECES[random(seed) % PIECES.len()]
+            } else {
+                ascii[random(seed) % ascii.len()]
+            }
+        })
+        .collect()
+}
+
+fn rounds() -> usize {
+    std::env::var("HIBI_FUZZ").map_or(3_000, |n| n.parse().unwrap())
+}
+
+/// The union of `ranges`.
+fn merged(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+#[test]
+fn hidden_ranges_match_the_preview() {
+    let theme = State::load(None).unwrap().ui.scheme(true).colors.clone();
+    let check = |source: &str| {
+        let nodes = hibi_lezer_md::parse(source).unwrap();
+        let tree = crate::blocks::BlockTree::new(&nodes);
+        let preview = crate::preview::Preview::new(source, &nodes, usize::MAX..usize::MAX, &theme);
+        let mut expected = preview.concealed;
+        expected.extend(preview.replacements.into_iter().map(|(range, _)| range));
+        let found = hidden::ranges(source, &nodes, &tree);
+        assert_eq!(merged(found), merged(expected), "{source:?}");
+    };
+    check(
+        "---\na: 1\n---\n# H **b** _i_ ~~s~~ ==h== `c` #\n\nSet\n===\n\n> [!tip] T\n> - [ ] a\n>   b\n\
+         > 1. c\n\n3. x\n4. y\n4. z\n   more\n- [x] d\n1) [ ] e\n\n[l](u) <http://a.io> [[w|al]] \
+         [[w]] \\* http://b.io ![i](p.png) [ref]\n\n```rust\nfn a() {}\n```\n~~~\nx\n~~~\n\n***\n\n\
+         |**a**|`b`|\n|-|-|\n|c|d|\n\n> > - q\n> >   r\n",
+    );
+    let mut seed = 0x2545_f491_4f6c_dd1d;
+    for round in 0..rounds() * 4 {
+        check(&mixed(&mut seed, 1 + round % 120));
+    }
+}
+
+/// `HIBI_NOTE=… HIBI_QUERY=the cargo test --release -p hibi-native find_probe -- --ignored --nocapture`
+#[test]
+#[ignore = "manual timing, run in release mode with --nocapture"]
+fn find_probe() {
+    use std::time::Instant;
+    fn report(name: &str, mut run: impl FnMut()) {
+        let mut times: Vec<_> = (0..15)
+            .map(|_| {
+                let started = Instant::now();
+                run();
+                started.elapsed()
+            })
+            .collect();
+        times.sort_unstable();
+        println!("{name}: p50 {:.2?}, p95 {:.2?}", times[7], times[14]);
+    }
+    let query = std::env::var("HIBI_QUERY").unwrap_or_else(|_| "the".into());
+
+    let line = "Some **bold** text with a [link](https://example.com) and `code` here.\n\n";
+    let mut big = line.repeat(8_000_000 / line.len());
+    big.push_str("It\u{2019}s the end.\n");
+    report("literal_ranges, 8 MB with one curly quote", || {
+        std::hint::black_box(literal_ranges(&big, &query));
+    });
+    let ascii = big.replace('\u{2019}', "'");
+    report("literal_ranges, 8 MB ascii", || {
+        std::hint::black_box(literal_ranges(&ascii, &query));
+    });
+
+    let path = std::env::var_os("HIBI_NOTE");
+    let mut state = State::load(path.as_deref().map(std::path::Path::new))
+        .unwrap()
+        .with_prefs(None);
+    if path.is_none() {
+        state.samples();
+    }
+    let source_view = std::env::var_os("HIBI_SOURCE").is_some();
+    if source_view {
+        state.set_views(crate::panes::View::Source);
+    }
+    let len = state.notes[0].edit.text.len();
+    let mut rt = app(state).headless_runtime((1050.0, 720.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    command(&mut rt, 'f');
+    let started = Instant::now();
+    type_text(&mut rt, &query);
+    let opened = started.elapsed();
+    println!(
+        "{len} bytes, {} matches, query to frame {opened:.2?}",
+        matches(&rt.state, 0).len()
+    );
+    report("search again", || {
+        rt.state.find.cache.borrow_mut().key = None;
+        std::hint::black_box(matches(&rt.state, 0).len());
+    });
+    report("idle frame with find open", || {
+        rt.frame(DT);
+    });
+    let at = rt.state.notes[0].edit.focus;
+    rt.state.notes[0].edit.set_caret(at);
+    rt.click(crate::EDITOR);
+    rt.frame(DT);
+    let mut times = Vec::new();
+    for _ in 0..25 {
+        let started = Instant::now();
+        rt.ime(Ime::Commit("a".into()));
+        rt.frame(DT);
+        times.push(started.elapsed());
+        let started = Instant::now();
+        rt.key(KeyEvent::from(Key::Backspace));
+        rt.frame(DT);
+        times.push(started.elapsed());
+    }
+    times.sort_unstable();
+    println!(
+        "typing with find open: p50 {:.2?}, p95 {:.2?}",
+        times[25], times[47]
+    );
+}
