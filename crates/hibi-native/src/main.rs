@@ -207,7 +207,9 @@ fn main() -> ExitCode {
             eprintln!("Hibi: A name isn’t valid UTF-8.");
             return ExitCode::from(2);
         };
-        return remote::command(&folder, &args, request.background);
+        if !remote::is_the_app(&folder) {
+            return remote::command(&folder, &args, request.background);
+        }
     }
     // Named notes say what to open, so the variable for one note has no say.
     let path = std::env::var_os("HIBI_NOTE").filter(|_| request.is_none());

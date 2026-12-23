@@ -163,6 +163,12 @@ pub(crate) fn deliver(
     ask(stream, args, cwd).map_err(|err| err.to_string())
 }
 
+/// Whether this process is the one to open the tabs itself: `open -a … --args open` started it
+/// as the app, and no other Hibi is there to hand them to.
+pub fn is_the_app(folder: &Path) -> bool {
+    std::os::unix::process::parent_id() == 1 && UnixStream::connect(folder.join(SOCKET)).is_err()
+}
+
 /// The bundle this program is part of, if it is installed as an app.
 fn bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
