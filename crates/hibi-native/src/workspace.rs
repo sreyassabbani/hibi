@@ -204,6 +204,17 @@ impl State {
         files
     }
 
+    /// The files the sidebar would list for the folder at `root`, without opening it.
+    pub fn files_in(&self, root: &Path) -> Result<Vec<String>, String> {
+        let entries = scan(root, self.ui.prefs.all_files)
+            .map_err(|err| format!("couldn’t read {}. {err}", root.display()))?;
+        Ok(entries
+            .into_iter()
+            .filter(|e| !e.dir)
+            .map(|e| e.path)
+            .collect())
+    }
+
     /// Every file the sidebar lists, for quick open.
     pub fn listed_files(&self) -> Vec<String> {
         self.workspace.as_ref().map_or_else(Vec::new, |ws| {
@@ -529,6 +540,7 @@ impl State {
     /// Refresh syntax and workspace indexes, and schedule autosave after a user edit.
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
         self.clear_picked();
+        self.remote.typed_at = Some(tx.clock());
         let now = self.history.now();
         let note = &mut self.notes[i];
         note.follow_edit(now, &self.parser);

@@ -5,6 +5,7 @@ mod files;
 mod history;
 mod links;
 mod navigation;
+mod remote;
 mod resize;
 mod settings;
 mod tabs;

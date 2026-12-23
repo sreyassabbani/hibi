@@ -196,6 +196,19 @@ impl State {
         self.remember_closed(closed);
     }
 
+    /// How many closes Reopen Closed Tab holds.
+    pub fn closes(&self) -> usize {
+        self.multi.closed.len()
+    }
+
+    pub fn forget_closes_after(&mut self, count: usize) {
+        self.multi.closed.truncate(count);
+    }
+
+    pub fn set_pins(&mut self, pinned: Vec<Tab>) {
+        self.multi.pinned = pinned;
+    }
+
     /// Takes the pins off tabs that leave some other way.
     pub fn forget_pins(&mut self, tabs: &[Tab]) {
         self.multi.pinned.retain(|tab| !tabs.contains(tab));

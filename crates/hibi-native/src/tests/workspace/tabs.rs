@@ -30,7 +30,7 @@ fn tab(rt: &mut Runtime<State>, key: &str, mods: Mods) {
     click_with(rt, &format!("t-{key}"), mods);
 }
 
-fn plain(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn plain(rt: &mut Runtime<State>, key: &str) {
     tab(rt, key, Mods::NONE);
 }
 
@@ -58,7 +58,7 @@ fn titles(rt: &Runtime<State>, tabs: &[Tab]) -> Vec<String> {
         .collect()
 }
 
-fn strip(rt: &Runtime<State>) -> Vec<String> {
+pub(super) fn strip(rt: &Runtime<State>) -> Vec<String> {
     titles(rt, &rt.state.tabs)
 }
 
@@ -66,7 +66,7 @@ fn picked(rt: &Runtime<State>) -> Vec<String> {
     titles(rt, &rt.state.picked_tabs())
 }
 
-fn shown(rt: &Runtime<State>) -> String {
+pub(super) fn shown(rt: &Runtime<State>) -> String {
     titles(rt, &[rt.state.active.unwrap()]).remove(0)
 }
 

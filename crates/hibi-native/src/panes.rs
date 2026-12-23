@@ -719,6 +719,11 @@ impl State {
         self.panes.jumping = false;
     }
 
+    /// Whether the window had the keyboard when it was last drawn.
+    pub fn window_in_front(&self) -> bool {
+        self.panes.window_focused.get()
+    }
+
     /// Where the pane in use was last drawn, in window points.
     pub fn view_rect(&self) -> [f32; 4] {
         self.panes.places[self.pane().index()].rect.get()

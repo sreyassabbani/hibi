@@ -287,6 +287,7 @@ pub struct State {
     pub menus: Menus,
     pub explorer: crate::explorer::Explorer,
     pub open_tabs: crate::open_tabs::OpenTabs,
+    pub remote: crate::remote::Remote,
     /// Selections of several tabs or notes, and the tabs closed lately.
     pub multi: crate::tabs::Tabs,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
@@ -340,6 +341,7 @@ impl State {
             explorer: Default::default(),
             multi: Default::default(),
             open_tabs: Default::default(),
+            remote: Default::default(),
             trash: hibi_workspace::ops::trash,
         };
         if let Some(path) = path {

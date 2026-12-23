@@ -36,6 +36,7 @@ mod picked;
 mod prefs;
 mod preview;
 mod recovery;
+mod remote;
 mod session;
 mod settings;
 #[cfg(test)]
@@ -163,6 +164,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         settings::offer::overlay(s, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
+        remote::overlay(s, cx, &kit, &mut overlays);
     }
     s.ui.window_height.set(cx.window_size().1);
     rune_kit::root(base, overlays)
@@ -177,6 +179,11 @@ fn main() -> ExitCode {
         .run();
         return ExitCode::SUCCESS;
     }
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "open") && args.any(|a| a == "--help" || a == "-h") {
+        println!("{}", launch::USAGE);
+        return ExitCode::SUCCESS;
+    }
     let request = match launch::parse(std::env::args_os().skip(1)) {
         Ok(request) => request,
         Err(err) => {
@@ -184,6 +191,24 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Keep scripted runs and demo scenes independent of the user's settings and workspace.
+    let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
+    // A running Hibi does the opening. Captures and checks do it here.
+    if let Some(request) = request.as_ref().filter(|r| !capture && !r.check) {
+        let Some(folder) = hibi_workspace::Recents::default_directory() else {
+            eprintln!("Hibi: There is no folder to reach the app through.");
+            return ExitCode::FAILURE;
+        };
+        let args: Option<Vec<String>> = std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.into_string().ok())
+            .collect();
+        let Some(args) = args else {
+            eprintln!("Hibi: A name isn’t valid UTF-8.");
+            return ExitCode::from(2);
+        };
+        return remote::command(&folder, &args, request.background);
+    }
     // Named notes say what to open, so the variable for one note has no say.
     let path = std::env::var_os("HIBI_NOTE").filter(|_| request.is_none());
     let mut state = match State::load(path.as_deref().map(Path::new)) {
@@ -193,8 +218,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Keep scripted runs and demo scenes independent of the user's settings and workspace.
-    let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
     let mut recovery_folder = None;
     if !capture {
         let mut prefs = prefs::Prefs::load(prefs::Prefs::default_path());
@@ -208,6 +231,7 @@ fn main() -> ExitCode {
             state.use_recents(hibi_workspace::Recents::new(&dir));
             state.use_history(dir.join("history"));
             state.use_open_tabs(dir.join("tabs"));
+            state.remote.folder = Some(dir.clone());
             recovery_folder = Some(dir.join("recovery"));
         }
     }
@@ -307,6 +331,8 @@ fn app(state: State) -> App<State> {
             s.just.attach_waker(waker.clone());
             s.daily.attach_waker(waker.clone());
             s.open_tabs.writer.waker = Some(waker.clone());
+            let wake = waker.clone();
+            s.listen_for_commands(move || wake());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
@@ -318,6 +344,7 @@ fn app(state: State) -> App<State> {
             let recovered = recovery::poll(s, now);
             let logged = daily::poll(s, now, tx);
             let just = s.just.poll();
+            let remote = s.poll_remote(now, tx);
             if just && let Some((_, Err(err))) = &s.just.last {
                 s.error = Some(err.clone());
             }
@@ -328,6 +355,7 @@ fn app(state: State) -> App<State> {
                 || synced
                 || images
                 || exported
+                || remote
                 || recovered
                 || logged
                 || just
@@ -348,6 +376,17 @@ fn app(state: State) -> App<State> {
                 tabs::scene(s);
                 let picked = menus::Target::Tabs(s.picked_tabs());
                 menus::open(s, picked, rune::PointerPress { x: 300.0, y: 30.0 });
+            }),
+            ("tabs-arrived", |s| {
+                tabs::scene(s);
+                s.clear_picked();
+                remote::scene(s);
+            }),
+            ("tabs-arrived-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                tabs::scene(s);
+                s.clear_picked();
+                remote::scene(s);
             }),
             ("zen-word-count", |s| {
                 s.samples();

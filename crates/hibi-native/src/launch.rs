@@ -8,12 +8,15 @@ use crate::links::Paths;
 use crate::session::{State, Tab};
 
 pub const USAGE: &str = "\
-usage: hibi-native open [-w FOLDER] [--add] [--show NOTE] [--check] NOTE... [-- APP FLAGS]
+usage: hibi-native open [-w FOLDER] [--add] [--show NOTE] [--background] [--check] NOTE...
+
+Opens the notes as tabs, in the Hibi that is running or in a new one.
 
   NOTE           a path, or a note's name as its tab shows it (\"Reading list\", \"2026/12/22\")
   -w, --workspace FOLDER   the workspace to open them in (default: the last one)
   --add          keep the tabs already there, instead of showing only these
   --show NOTE    which of them to show (default: the first)
+  --background   don't bring Hibi forward
   --check        print the files the names stand for, and don't open anything";
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -23,6 +26,7 @@ pub struct Request {
     pub show: Option<String>,
     pub add: bool,
     pub check: bool,
+    pub background: bool,
 }
 
 /// The files a request stands for, and which to show.
@@ -53,6 +57,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<Request>
             "--show" => request.show = Some(text(value()?)?),
             "--add" => request.add = true,
             "--check" => request.check = true,
+            "--background" => request.background = true,
             flag if flag.starts_with('-') => return Err(format!("unknown option {flag}")),
             _ => request.names.push(arg),
         }
@@ -65,13 +70,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Option<Request>
 
 /// The file `name` stands for: in the workspace by path, then from `cwd`, then by its name.
 fn find(
-    s: &State,
+    root: Option<&Path>,
     files: &Paths,
     listed: &[String],
     name: &str,
     cwd: &Path,
 ) -> Result<PathBuf, String> {
-    let root = s.workspace.as_ref().map(|ws| ws.root.as_path());
     let with_md = format!("{name}.md");
     let direct = root
         .into_iter()
@@ -103,11 +107,21 @@ fn find(
 
 /// Every file of `request`, or every name that doesn't stand for one.
 pub fn resolve(s: &State, request: &Request, cwd: &Path) -> Result<Resolved, String> {
-    let listed = s.listed_files();
-    let files = Paths::new(listed.clone());
+    let root = s.workspace.as_ref().map(|ws| ws.root.as_path());
+    resolve_in(root, &s.listed_files(), request, cwd)
+}
+
+/// The same for a folder that needn't be the one open, given the files it lists.
+pub fn resolve_in(
+    root: Option<&Path>,
+    listed: &[String],
+    request: &Request,
+    cwd: &Path,
+) -> Result<Resolved, String> {
+    let files = Paths::new(listed.to_vec());
     let (mut paths, mut wrong) = (Vec::new(), Vec::new());
     for name in &request.names {
-        match find(s, &files, &listed, name, cwd) {
+        match find(root, &files, listed, name, cwd) {
             Ok(path) if !paths.contains(&path) => paths.push(path),
             Ok(_) => {}
             Err(err) => wrong.push(err),
@@ -115,7 +129,7 @@ pub fn resolve(s: &State, request: &Request, cwd: &Path) -> Result<Resolved, Str
     }
     let mut show = 0;
     if let Some(name) = &request.show {
-        match find(s, &files, &listed, name, cwd) {
+        match find(root, &files, listed, name, cwd) {
             Ok(path) => match paths.iter().position(|other| *other == path) {
                 Some(at) => show = at,
                 None => wrong.push(format!("--show {name}: not one of the notes to open")),
@@ -133,7 +147,7 @@ pub fn resolve(s: &State, request: &Request, cwd: &Path) -> Result<Resolved, Str
 impl State {
     /// Puts the tabs of a request on screen, before the window shows. Without `add`, the other
     /// tabs make way as one close, so Reopen Closed Tab brings back what was there.
-    pub fn open_request(&mut self, resolved: &Resolved, add: bool) -> Result<(), String> {
+    pub fn check_limit(&self, resolved: &Resolved) -> Result<(), String> {
         let limit = self.ui.prefs.editor.tab_limit as usize;
         if limit > 0 && resolved.paths.len() > limit {
             return Err(format!(
@@ -141,6 +155,11 @@ impl State {
                 resolved.paths.len()
             ));
         }
+        Ok(())
+    }
+
+    pub fn open_request(&mut self, resolved: &Resolved, add: bool) -> Result<(), String> {
+        self.check_limit(resolved)?;
         let (opened, failed) = self.open_together(&resolved.paths);
         if !failed.is_empty() {
             return Err(failed.join("\n"));

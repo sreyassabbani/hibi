@@ -64,21 +64,30 @@ page. Typst, LaTeX and pictures are left out, and Hibi says which.
 
 ## Command line
 
-`hibi-native open` starts with the tabs you name, for scripts and agents:
+`hibi-native open` shows the tabs you name, for scripts and agents. It uses the
+Hibi that is running, or starts one:
 
 ```sh
-open -n -a "Hibi Native" --args open -w ~/notes "Reading list" 2026/12/22 --show 2026/12/22
+hibi=~/Applications/"Hibi Native.app"/Contents/MacOS/hibi-native
+"$hibi" open -w ~/notes "Reading list" 2026/12/22 --show 2026/12/22
 ```
 
-A name is a path or a note's name as its tab shows it. `--check` prints the files
-the names stand for without opening anything, and a name that fits several notes,
-or none, is an error that lists the choices. Only the named tabs are shown,
-except pinned and unsaved ones, and ⌘⇧T brings the others back. `--add` keeps
-them. Use `--check` through the binary itself, since `open` hides its output:
-`~/Applications/"Hibi Native.app"/Contents/MacOS/hibi-native open --check …`.
+A name is a path or a note's name as its tab shows it. A name that fits several
+notes, or none, is an error that lists the choices, and nothing on screen
+changes. Only the named tabs are shown, except pinned and unsaved ones; `--add`
+keeps them all. `--check` prints the files the names stand for without opening
+anything. The command prints what it did and exits non-zero if it couldn't.
 
-This starts a new copy of the app. It can't yet send tabs to one that is already
-running, so quit that one first: two copies share settings and saved tabs.
+The tabs appear at once, with a bar along the bottom to undo them, which also
+goes back to the workspace you were in. The bar takes no keyboard, waits while
+the window is in the background, and leaves when its time runs out or you change
+tabs. ⌘⇧T brings back the tabs that were closed. If you are typing, the tabs
+wait for a second's pause, and behind a dialog they wait until it closes.
+`--background` doesn't bring Hibi forward.
+
+The command reaches the app through a socket in its data folder that only your
+account can open, and the socket accepts nothing but `open`. A Hibi from before
+this can't be reached: quit it first.
 
 ## Page title
 
