@@ -1,12 +1,16 @@
 //! The workspace search sidebar. Searches run off the UI thread over the current file list and
 //! snapshots of unsaved text. A cancelled job finishes before a replacement starts.
+//!
+//! A tag search gathers every note's tags into a [`TagIndex`], which the query then filters on
+//! the UI thread. A file is parsed again only when its [`Stamp`] changes.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::ops::Range;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering::Relaxed},
     mpsc::{self, Receiver, TryRecvError},
 };
@@ -41,13 +45,21 @@ pub struct Search {
     due: Option<f64>,
     job: Option<Job>,
     results: Results,
+    /// The tags of the workspace as it is now, so a tag query needs no job.
+    index: Option<TagIndex>,
+    cache: Arc<Mutex<TagCache>>,
     collapsed: HashSet<String>,
     selected: Option<(String, usize)>,
 }
 
 struct Job {
     cancelled: Arc<AtomicBool>,
-    result: Receiver<Results>,
+    result: Receiver<Found>,
+}
+
+enum Found {
+    Text(Results),
+    Tags(TagIndex),
 }
 
 impl Drop for Job {
@@ -65,7 +77,7 @@ impl Job {
 #[derive(Default)]
 struct Results {
     files: Vec<FileHits>,
-    tags: BTreeMap<String, usize>,
+    tags: Arc<BTreeMap<String, usize>>,
     count: usize,
     incomplete: bool,
 }
@@ -75,6 +87,7 @@ struct FileHits {
     lines: Vec<Hit>,
 }
 
+#[derive(Clone)]
 struct Hit {
     line: usize,
     snippet: String,
@@ -89,6 +102,7 @@ impl Search {
             job.cancel();
         }
         self.selected = None;
+        self.index = None;
         // Nothing runs until the view shows: `poll` waits for that.
         self.due = (self.tags || !self.edit.text.trim().is_empty()).then_some(0.0);
     }
@@ -113,7 +127,16 @@ impl Search {
 
 fn changed(s: &mut State, tx: &mut Tx) {
     let search = &mut s.search;
-    search.edited(tx.clock());
+    if search.tags {
+        search.selected = None;
+        if let Some(index) = &search.index {
+            search.results = index.matching(&tag_key(search.edit.text.trim()));
+        } else if search.job.is_none() {
+            search.edited(tx.clock());
+        }
+    } else {
+        search.edited(tx.clock());
+    }
     if s.workspace.is_some() && (search.tags || !search.edit.text.trim().is_empty()) {
         tx.scroll_to_instant(RESULTS, 0.0, 0.0);
     } else {
@@ -156,17 +179,24 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             search.due = Some(0.0);
         }
         let result = match job.result.try_recv() {
-            Ok(results) => results,
+            Ok(found) => found,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Results {
+            Err(TryRecvError::Disconnected) => Found::Text(Results {
                 incomplete: true,
                 ..Results::default()
-            },
+            }),
         };
         let cancelled = job.cancelled.load(Relaxed);
         search.job = None;
         if !cancelled {
-            search.results = result;
+            search.results = match result {
+                Found::Text(results) => results,
+                Found::Tags(index) => {
+                    let results = index.matching(&tag_key(search.edit.text.trim()));
+                    search.index = Some(index);
+                    results
+                }
+            };
             return true;
         }
     }
@@ -183,11 +213,8 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if let Some(ws) = &s.workspace
             && (search.tags || !needle.is_empty())
         {
-            let query = if search.tags {
-                Query::Tag(tag_key(needle))
-            } else {
-                Query::Text(fold(needle))
-            };
+            let needle = (!search.tags).then(|| fold(needle));
+            let cache = Arc::clone(&search.cache);
             let root = ws.root.clone();
             let files = s.workspace_files();
             let drafts = drafts(s, &root);
@@ -196,8 +223,11 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             let cancelled = Arc::new(AtomicBool::new(false));
             let stop = Arc::clone(&cancelled);
             std::thread::spawn(move || {
-                let results = find(&root, files, drafts, &query, &stop);
-                if send.send(results).is_ok()
+                let found = match needle {
+                    Some(needle) => Found::Text(find(&root, files, drafts, &needle, &stop)),
+                    None => Found::Tags(index_tags(&root, files, drafts, &cache, &stop)),
+                };
+                if send.send(found).is_ok()
                     && let Some(wake) = wake
                 {
                     wake();
@@ -222,17 +252,41 @@ fn drafts(s: &State, root: &Path) -> HashMap<PathBuf, String> {
         .collect()
 }
 
+/// What tells one version of a file from the next without reading it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+    inode: u64,
+    len: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
 /// Revalidate entries at use time in case a file or parent has since been replaced.
-fn checked_file(root: &Path, path: &str) -> io::Result<PathBuf> {
+pub(super) fn checked_file(root: &Path, path: &str) -> io::Result<(PathBuf, Stamp)> {
     let expected = root.join(path);
     let actual = expected.canonicalize()?;
-    if actual != expected || !actual.starts_with(root) || !actual.is_file() {
+    let meta = actual.symlink_metadata()?;
+    if actual != expected || !actual.starts_with(root) || !meta.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "The workspace file is no longer available.",
         ));
     }
-    Ok(actual)
+    let stamp = Stamp {
+        inode: meta.ino(),
+        len: meta.len(),
+        modified: (meta.mtime(), meta.mtime_nsec()),
+        changed: (meta.ctime(), meta.ctime_nsec()),
+    };
+    Ok((actual, stamp))
+}
+
+/// Opens a checked file, refusing a link put in its place since.
+pub(super) fn open_checked(path: &Path) -> io::Result<File> {
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
 }
 
 fn fold_char(c: char) -> char {
@@ -249,12 +303,18 @@ fn fold(text: &str) -> String {
         .collect()
 }
 
-fn match_range(line: &str, needle: &str) -> Option<Range<usize>> {
+/// Where `needle`, already folded, is in `line`. `lower` is room to fold an ASCII line in, so
+/// that most lines cost no allocation.
+fn match_range(line: &str, needle: &str, lower: &mut String) -> Option<Range<usize>> {
+    if line.is_ascii() {
+        lower.clear();
+        lower.push_str(line);
+        lower.make_ascii_lowercase();
+        let start = lower.find(needle)?;
+        return Some(start..start + needle.len());
+    }
     let start = fold(line).find(needle)?;
     let end = start + needle.len();
-    if line.is_ascii() {
-        return Some(start..end);
-    }
     // A lowercase character can take a different number of bytes, or become two characters.
     let mut folded = 0;
     let mut raw_start = None;
@@ -300,11 +360,6 @@ fn snippet(line: &str, found: Range<usize>, number: usize) -> Hit {
     }
 }
 
-enum Query {
-    Text(String),
-    Tag(String),
-}
-
 fn tag_key(tag: &str) -> String {
     fold(&tag.trim_start_matches('#').nfc().collect::<String>())
 }
@@ -313,63 +368,23 @@ fn find(
     root: &Path,
     files: Vec<String>,
     mut drafts: HashMap<PathBuf, String>,
-    query: &Query,
+    needle: &str,
     cancelled: &AtomicBool,
 ) -> Results {
     let mut results = Results::default();
-    let parser = if matches!(query, Query::Tag(_)) {
-        match Parser::new() {
-            Ok(parser) => Some(parser),
-            Err(_) => {
-                return Results {
-                    incomplete: true,
-                    ..results
-                };
-            }
-        }
-    } else {
-        None
-    };
     for path in files {
         if cancelled.load(Relaxed) {
             break;
         }
-        if matches!(query, Query::Tag(_))
-            && !Path::new(&path)
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
-        {
-            continue;
-        }
         let limit = MAX_HITS - results.count;
-        let matches = checked_file(root, &path).and_then(|full| {
-            let draft = drafts.remove(&full);
-            if let (Query::Tag(tag), Some(parser)) = (query, &parser) {
-                let text = match draft {
-                    Some(draft) => draft,
-                    None => {
-                        let mut text = String::new();
-                        File::open(full)?
-                            .take(MAX_LINE_BYTES + 1)
-                            .read_to_string(&mut text)?;
-                        text
-                    }
-                };
-                if text.len() as u64 > MAX_LINE_BYTES {
-                    return Err(io::Error::other(
-                        "The note is too large to search for tags.",
-                    ));
-                }
-                return tag_lines(parser, &text, tag, limit, &mut results.tags);
-            }
-            let Query::Text(needle) = query else {
-                unreachable!("tag searches have a parser")
-            };
-            match draft {
-                Some(draft) => find_lines(Cursor::new(draft), needle, limit, cancelled),
-                None => find_lines(BufReader::new(File::open(full)?), needle, limit, cancelled),
-            }
+        let matches = checked_file(root, &path).and_then(|(full, _)| match drafts.remove(&full) {
+            Some(draft) => find_lines(Cursor::new(draft), needle, limit, cancelled),
+            None => find_lines(
+                BufReader::new(open_checked(&full)?),
+                needle,
+                limit,
+                cancelled,
+            ),
         });
         match matches {
             Ok((lines, more)) => {
@@ -379,32 +394,148 @@ fn find(
                 }
                 if more {
                     results.incomplete = true;
-                    if matches!(query, Query::Text(_)) {
-                        break;
-                    }
+                    break;
                 }
             }
-            Err(err) => {
-                results.incomplete |= !matches!(
-                    err.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                )
-            }
+            Err(err) => results.incomplete |= unexpected(&err),
         }
     }
     results
 }
 
-fn tag_lines(
-    parser: &Parser,
-    text: &str,
-    tag: &str,
-    limit: usize,
-    inventory: &mut BTreeMap<String, usize>,
-) -> io::Result<(Vec<Hit>, bool)> {
-    let mut hits = Vec::new();
+/// Whether a file's failure leaves results short. One that is gone or isn't text doesn't.
+fn unexpected(err: &io::Error) -> bool {
+    !matches!(
+        err.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+    )
+}
+
+/// The tags on each line of one note, in the order they come.
+type Tags = Vec<(String, Hit)>;
+
+/// Each note's tags as of the file's stamp, for one workspace.
+#[derive(Default)]
+struct TagCache {
+    root: PathBuf,
+    notes: HashMap<String, (Stamp, Arc<Tags>)>,
+}
+
+#[derive(Default)]
+struct TagIndex {
+    notes: Vec<(String, Arc<Tags>)>,
+    /// How many notes use each tag.
+    inventory: Arc<BTreeMap<String, usize>>,
+    incomplete: bool,
+}
+
+impl TagIndex {
+    fn matching(&self, tag: &str) -> Results {
+        let mut results = Results {
+            tags: Arc::clone(&self.inventory),
+            incomplete: self.incomplete,
+            ..Results::default()
+        };
+        for (path, tags) in &self.notes {
+            let limit = MAX_HITS - results.count;
+            let mut found = tags
+                .iter()
+                .filter(|(key, _)| key == tag)
+                .map(|(_, hit)| hit);
+            let lines: Vec<Hit> = found.by_ref().take(limit).cloned().collect();
+            results.incomplete |= found.next().is_some();
+            if !lines.is_empty() {
+                results.count += lines.len();
+                results.files.push(FileHits {
+                    path: path.clone(),
+                    lines,
+                });
+            }
+        }
+        results
+    }
+}
+
+fn index_tags(
+    root: &Path,
+    mut files: Vec<String>,
+    mut drafts: HashMap<PathBuf, String>,
+    cache: &Mutex<TagCache>,
+    cancelled: &AtomicBool,
+) -> TagIndex {
+    let mut index = TagIndex::default();
+    let Ok(parser) = Parser::new() else {
+        index.incomplete = true;
+        return index;
+    };
+    // Only one job runs at a time, so nothing else waits on this.
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.root != root {
+        cache.root = root.to_owned();
+        cache.notes.clear();
+    }
+    files.retain(|path| {
+        Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+    });
+    let listed: HashSet<&str> = files.iter().map(String::as_str).collect();
+    cache.notes.retain(|path, _| listed.contains(path.as_str()));
+    let mut inventory = BTreeMap::new();
+    for path in files.iter().cloned() {
+        if cancelled.load(Relaxed) {
+            break;
+        }
+        let tags = checked_file(root, &path).and_then(|(full, stamp)| {
+            if let Some(draft) = drafts.remove(&full) {
+                return note_tags(&parser, &draft).map(Arc::new);
+            }
+            if let Some((cached, tags)) = cache.notes.get(&path)
+                && *cached == stamp
+            {
+                return Ok(Arc::clone(tags));
+            }
+            let mut text = String::new();
+            open_checked(&full)?
+                .take(MAX_LINE_BYTES + 1)
+                .read_to_string(&mut text)?;
+            let tags = Arc::new(note_tags(&parser, &text)?);
+            cache.notes.insert(path.clone(), (stamp, Arc::clone(&tags)));
+            Ok(tags)
+        });
+        match tags {
+            Ok(tags) => {
+                if tags.is_empty() {
+                    continue;
+                }
+                let keys: HashSet<&str> = tags.iter().map(|(key, _)| key.as_str()).collect();
+                for key in keys {
+                    if let Some(count) = inventory.get_mut(key) {
+                        *count += 1;
+                    } else if inventory.len() < 10_000 {
+                        inventory.insert(key.to_owned(), 1);
+                    } else {
+                        index.incomplete = true;
+                    }
+                }
+                index.notes.push((path, tags));
+            }
+            Err(err) => index.incomplete |= unexpected(&err),
+        }
+    }
+    index.inventory = Arc::new(inventory);
+    index
+}
+
+fn note_tags(parser: &Parser, text: &str) -> io::Result<Tags> {
+    if text.len() as u64 > MAX_LINE_BYTES {
+        return Err(io::Error::other(
+            "The note is too large to search for tags.",
+        ));
+    }
     if !text.contains('#') && !text.starts_with("---") && !text.starts_with("\u{feff}---") {
-        return Ok((hits, false));
+        return Ok(Vec::new());
     }
     let nodes = parser.parse(text).map_err(io::Error::other)?;
     let end = crate::frontmatter::end(&nodes);
@@ -438,36 +569,23 @@ fn tag_lines(
     let mut starts = text.match_indices('\n').map(|(at, _)| at + 1).peekable();
     let (mut line, mut start) = (1, 0);
     let mut seen = HashSet::new();
-    let mut more = false;
+    let mut found = Vec::new();
     for (key, range) in tags {
-        if seen.insert(key.clone()) {
-            if let Some(count) = inventory.get_mut(&key) {
-                *count += 1;
-            } else if inventory.len() < 10_000 {
-                inventory.insert(key.clone(), 1);
-            } else {
-                more = true;
-            }
-        }
-        if key != tag {
-            continue;
-        }
         while starts.peek().is_some_and(|&next| next <= range.start) {
             start = starts.next().unwrap();
             line += 1;
         }
-        if hits.last().is_some_and(|hit: &Hit| hit.line == line) {
-            continue;
-        }
-        if hits.len() == limit {
-            more = true;
+        if !seen.insert((key.clone(), line)) {
             continue;
         }
         let end = starts.peek().map_or(text.len(), |&next| next - 1);
         let raw = text[start..end].trim_end_matches('\r');
-        hits.push(snippet(raw, range.start - start..range.end - start, line));
+        found.push((
+            key,
+            snippet(raw, range.start - start..range.end - start, line),
+        ));
     }
-    Ok((hits, more))
+    Ok(found)
 }
 
 fn find_lines(
@@ -479,6 +597,7 @@ fn find_lines(
     let mut hits = Vec::new();
     let mut buffer = String::new();
     let mut number = 0;
+    let mut lower = String::new();
     while !cancelled.load(Relaxed)
         && source
             .by_ref()
@@ -495,7 +614,7 @@ fn find_lines(
         let line = buffer.strip_suffix('\n').map_or(buffer.as_str(), |line| {
             line.strip_suffix('\r').unwrap_or(line)
         });
-        if let Some(found) = match_range(line, needle) {
+        if let Some(found) = match_range(line, needle, &mut lower) {
             if hits.len() == limit {
                 return Ok((hits, true));
             }
@@ -878,7 +997,7 @@ pub fn scene(s: &mut State) {
         &ws.root,
         s.workspace_files(),
         HashMap::new(),
-        &Query::Text("the".into()),
+        "the",
         &AtomicBool::new(false),
     );
 }
@@ -894,11 +1013,68 @@ pub fn tags_scene(s: &mut State) {
     s.view = View::Tags;
     s.search.tags = true;
     s.search.edit.replace_text("#ideas/native");
-    s.search.results = find(
+    s.search.results = index_tags(
         &ws.root,
         s.workspace_files(),
         drafts(s, &ws.root),
-        &Query::Tag("ideas/native".into()),
+        &s.search.cache,
         &AtomicBool::new(false),
-    );
+    )
+    .matching("ideas/native");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Links that appear after a folder was listed, to a file and to a folder outside it.
+    #[test]
+    fn links_out_of_the_workspace_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("workspace");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(base.join("outside")).unwrap();
+        std::fs::write(base.join("outside/secret.md"), "needle #needle\n").unwrap();
+        std::fs::write(root.join("own.md"), "needle #needle\n").unwrap();
+        std::os::unix::fs::symlink(base.join("outside/secret.md"), root.join("file.md")).unwrap();
+        std::os::unix::fs::symlink(base.join("outside"), root.join("folder")).unwrap();
+        let files: Vec<String> = [
+            "file.md",
+            "folder/secret.md",
+            "../outside/secret.md",
+            "own.md",
+        ]
+        .map(String::from)
+        .into();
+        for path in &files[..3] {
+            assert!(checked_file(&root, path).is_err(), "{path}");
+        }
+        assert!(open_checked(&root.join("file.md")).is_err());
+        let go = AtomicBool::new(false);
+        let paths = |found: &Results| -> Vec<String> {
+            found.files.iter().map(|file| file.path.clone()).collect()
+        };
+        let text = find(&root, files.clone(), HashMap::new(), "needle", &go);
+        assert_eq!(paths(&text), ["own.md"]);
+        let cache = Mutex::default();
+        let tags = index_tags(&root, files, HashMap::new(), &cache, &go);
+        assert_eq!(paths(&tags.matching("needle")), ["own.md"]);
+        assert_eq!(tags.inventory.get("needle"), Some(&1));
+    }
+
+    #[test]
+    fn ascii_lines_and_others_match_alike() {
+        let mut lower = String::new();
+        for (line, needle, found) in [
+            ("A Needle here", "needle", Some(2..8)),
+            ("nothing", "needle", None),
+            ("plain ascii", "\u{e9}", None),
+            ("\u{c9}t\u{e9} NEEDLE", "needle", Some(6..12)),
+            ("an \u{130}stanbul", "i\u{307}st", Some(3..7)),
+            ("", "a", None),
+        ] {
+            assert_eq!(match_range(line, needle, &mut lower), found, "{line}");
+        }
+    }
 }
