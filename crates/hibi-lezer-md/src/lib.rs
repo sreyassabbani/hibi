@@ -62,10 +62,13 @@ impl Parser {
         let end = self.frontmatter.end(source);
         let mut spans = Vec::new();
         if end == 0 {
-            flatten(&grammar::parse(source), 0, &mut 0, &mut spans);
+            flatten(&grammar::parse(source), 0, 0, &mut 0, &mut spans);
+        } else if frontmatter::splits(source, end) {
+            let body = grammar::parse(&source[end..]);
+            flatten(&body, end, end, &mut 0, &mut spans);
         } else {
             let body = frontmatter::hide(source, end);
-            flatten(&grammar::parse(&body), end, &mut 0, &mut spans);
+            flatten(&grammar::parse(&body), end, 0, &mut 0, &mut spans);
         }
         Ok(spans)
     }
@@ -80,8 +83,15 @@ impl Parser {
     }
 }
 
-/// Lists a tree's nodes. A `#tag` in a heading or link is part of it, not a tag.
-fn flatten(node: &grammar::Node, frontmatter: usize, opaque: &mut usize, spans: &mut Vec<Span>) {
+/// Lists a tree's nodes, whose text starts at `offset`. A `#tag` in a heading or link is part
+/// of it, not a tag.
+fn flatten(
+    node: &grammar::Node,
+    frontmatter: usize,
+    offset: usize,
+    opaque: &mut usize,
+    spans: &mut Vec<Span>,
+) {
     use grammar::Kind;
 
     let kind = node.kind.name();
@@ -96,8 +106,13 @@ fn flatten(node: &grammar::Node, frontmatter: usize, opaque: &mut usize, spans: 
     }
     spans.push(Span {
         kind,
-        from: node.from,
-        to: node.to,
+        // The document starts where the note does.
+        from: if node.kind == Kind::Document {
+            node.from
+        } else {
+            node.from + offset
+        },
+        to: node.to + offset,
     });
     if spans.len() == 1 && frontmatter > 0 {
         spans.push(Span {
@@ -107,7 +122,7 @@ fn flatten(node: &grammar::Node, frontmatter: usize, opaque: &mut usize, spans: 
         });
     }
     for child in &node.children {
-        flatten(child, frontmatter, opaque, spans);
+        flatten(child, frontmatter, offset, opaque, spans);
     }
 }
 

@@ -417,13 +417,15 @@ impl<'a> Context<'a> {
                 if reference.stage.is_none() {
                     return false;
                 }
-                let mut content = leaf.content.clone();
-                content.push('\n');
-                self.line.scrub(&mut content);
-                let Some(end) = reference
-                    .advance(&content)
-                    .filter(|end| *end < content.len())
-                else {
+                // The line is added for a look, and taken off again for the paragraph to add.
+                let len = leaf.content.len();
+                leaf.content.push('\n');
+                self.line.scrub(&mut leaf.content);
+                let end = reference
+                    .advance(&leaf.content)
+                    .filter(|end| *end < leaf.content.len());
+                leaf.content.truncate(len);
+                let Some(end) = end else {
                     return false;
                 };
                 let node = reference.node(end);
@@ -976,6 +978,8 @@ struct Reference {
     nodes: Vec<Node>,
     pos: usize,
     start: usize,
+    /// How much of the content has nothing that ends the title.
+    untitled: usize,
 }
 
 impl Reference {
@@ -985,6 +989,7 @@ impl Reference {
             nodes: Vec::new(),
             pos: 0,
             start: leaf.start,
+            untitled: 0,
         };
         reference.advance(&leaf.content);
         reference
@@ -1011,6 +1016,20 @@ impl Reference {
         }
     }
 
+    /// Whether the title at `start` could end, looking only at what hasn't been looked at.
+    fn title_may_end(&mut self, content: &str, start: usize) -> bool {
+        let Some(end) = inline::title_end(byte(content, start)) else {
+            return false;
+        };
+        // Each look ends where a line does, so no escape carries over.
+        let from = self.untitled.max(start + 1);
+        let found = inline::unescaped(content, from, end).is_some();
+        if !found {
+            self.untitled = content.len();
+        }
+        found
+    }
+
     /// Reads as far as `content` goes. Returns where the reference ends, if that is known.
     fn advance(&mut self, content: &str) -> Option<usize> {
         loop {
@@ -1032,16 +1051,26 @@ impl Reference {
                 2 => {
                     let skip = skip_space(content, self.pos);
                     let mut end = 0;
+                    let mut closed = false;
                     if skip > self.pos
+                        && self.title_may_end(content, skip)
                         && let Some(title) = inline::title(content, skip, self.start)
-                        && let Some(title_end) = line_end(content, title.to - self.start)
-                        && title_end > 0
                     {
-                        self.take(Found::Yes(title));
-                        end = title_end;
+                        closed = true;
+                        if let Some(title_end) = line_end(content, title.to - self.start)
+                            && title_end > 0
+                        {
+                            self.take(Found::Yes(title));
+                            end = title_end;
+                        }
                     }
                     if end == 0 {
                         end = line_end(content, self.pos).unwrap_or(0);
+                        // A title that closed with more after it, on the address's own line,
+                        // stays that way.
+                        if end == 0 && closed {
+                            self.stage = None;
+                        }
                     }
                     return (end > 0 && end < content.len()).then_some(end);
                 }

@@ -328,3 +328,157 @@ fn real_notes_parse_alike() {
     }
     println!("{notes} notes");
 }
+
+/// The corners that long notes go wrong in: what is remembered between openers has to give the
+/// same answer as reading ahead each time.
+const HOSTILE: &[&str] = &[
+    "a",
+    " ",
+    " ",
+    "\n",
+    "é",
+    "🌿",
+    "e\u{301}",
+    "\u{a0}",
+    "\u{feff}",
+    "\\",
+    "`",
+    "``",
+    "*",
+    "**",
+    "_",
+    "~~",
+    "[",
+    "]",
+    "![",
+    "(",
+    ")",
+    "](",
+    "[a](",
+    "](<",
+    "<",
+    ">",
+    "<aa:",
+    "<a@",
+    "<!A",
+    "<!--",
+    "-->",
+    "<?",
+    "?>",
+    "<![CDATA[",
+    "]]>",
+    "\"",
+    "'",
+    " \"",
+    " (",
+    "$",
+    "$$",
+    "www.",
+    "http://",
+    "x.y",
+    "a_b",
+    ".",
+    "/",
+    ":",
+    "1",
+    "&",
+    "&a;",
+    "&#1;",
+    "&#x1f;",
+    ";",
+    "==",
+    "[a]: /x ",
+    "- ",
+    "> ",
+    "|",
+    "#t",
+];
+
+#[test]
+fn hostile_notes_parse_alike() {
+    let (oracle, parser) = (Oracle::new(), Parser::new().unwrap());
+    let rounds = std::env::var("HIBI_FUZZ").map_or(5000, |n| n.parse().unwrap());
+    let seed = std::env::var("HIBI_SEED").map_or(11, |n| n.parse().unwrap());
+    let mut random = Random(seed);
+    for round in 0..rounds {
+        let mut source = String::from("\n");
+        let palette: Vec<&str> = (0..2 + random.below(8))
+            .map(|_| HOSTILE[random.below(HOSTILE.len())])
+            .collect();
+        for _ in 0..1 + random.below(60) {
+            source.push_str(palette[random.below(palette.len())]);
+        }
+        oracle.check(&parser, &source, &format!("hostile round {round}"));
+    }
+}
+
+#[test]
+fn repeated_openers_parse_alike() {
+    let (oracle, parser) = (Oracle::new(), Parser::new().unwrap());
+    // Not `check`, whose shrinking takes too long at this size.
+    let check = |source: String| {
+        let name: String = source.chars().take(40).collect();
+        assert_eq!(oracle.differs(&parser, &source), None, "{name:?}");
+    };
+    for unit in [
+        "`a",
+        "`a``b```c ",
+        "*a ",
+        "a* ",
+        "**a* ",
+        "*a _b ~~c ",
+        "c~~ b_ a* ",
+        "***a** b* ",
+        "[",
+        "]",
+        "[a](",
+        "[a](b) ",
+        "![a](( ",
+        "[a](x (",
+        "[a](x \"",
+        "[[a](b)]",
+        "<!A",
+        "<!--",
+        "<?",
+        "<![CDATA[",
+        "<aa:",
+        "<a b='",
+        "$a ",
+        "*a $b$ ",
+        "[$a] ",
+        "a.",
+        "a@b.c_ ",
+        "www.",
+        "[www.a.b]",
+        "[www.a.b/[c]",
+        "a    ",
+    ] {
+        for close in [
+            "", ")", "\")", ">", "-->", "]]>", "$", "a_b.c", "*", "]", "`",
+        ] {
+            check(format!("\n{}{close}", unit.repeat(300)));
+        }
+    }
+    for last in ["", " x", "\"", "\" x", "\"\nmore"] {
+        check(format!("[a]: /x \"{}{last}", "\nline \\\" (".repeat(300)));
+        check(format!("[a]: /x\n\"{}{last}", "\nline".repeat(300)));
+    }
+}
+
+/// The limits count UTF-16 units, at one to three bytes each.
+#[test]
+fn formula_limits_count_alike() {
+    let (oracle, parser) = (Oracle::new(), Parser::new().unwrap());
+    for filler in ["a", "é", "語", "🌿"] {
+        let units = filler.encode_utf16().count();
+        for limit in [10_000, 65_536] {
+            for near in [limit - 3, limit - 2, limit - 1, limit, limit + 1, limit + 2] {
+                let body = filler.repeat(near / units) + &"b".repeat(near % units);
+                for source in [format!("\n$x $a{body}$ c"), format!("\nx $${body}$$ c")] {
+                    let name = format!("{filler} at {near}");
+                    assert_eq!(oracle.differs(&parser, &source), None, "{name}");
+                }
+            }
+        }
+    }
+}

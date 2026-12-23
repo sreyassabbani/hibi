@@ -67,6 +67,13 @@ fn is_mapping(yaml: &str) -> bool {
         .is_some_and(|event| matches!(event, Event::MappingStart(..)))
 }
 
+/// Whether the lines after the front matter read the same on their own. Lines end at `\n`, so
+/// a lone `\r` leaves the closing fence on the same line as what follows.
+pub fn splits(source: &str, end: usize) -> bool {
+    let rest = &source[end..];
+    rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n")
+}
+
 /// Blanks out the front matter, so the rest keeps its place.
 pub fn hide(source: &str, end: usize) -> String {
     let mut hidden: String = source[..end]
