@@ -32,7 +32,11 @@ def story(c):
     c.type("N(t) = \\frac{K}{1 + Ae^{-rt}}", pace=0.055)
     c.wait(0.4)
     c.press("Down")
-    c.type("\n\n- [ ] Label the photos\nCheck the count", pace=0.05)
+    c.type("\n\nLabel the photos", pace=0.05)
+    c.wait(0.25)
+    c.press("cmd", "l")
+    c.wait(0.45)
+    c.type("\nCheck the count", pace=0.05)
     c.wait(0.4)
     c.click((313, 307))
     c.wait(0.5)
@@ -112,7 +116,7 @@ def split(c):
     c.wait(0.15)
     c.drag((880, 330), seconds=1.2)
     c.wait(0.8)
-    c.click((732, 244))
+    c.click((711.5, 203))
     c.wait(2.2)
 
 
