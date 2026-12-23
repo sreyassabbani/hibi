@@ -8,9 +8,9 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 # Rune is pre-release: pin an exact dev revision and bump deliberately.
-rune = { git = "https://github.com/anomalyco/rune", rev = "7ee62db4ecedbcb62578929f35c9ead219e7549e" }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "7ee62db4ecedbcb62578929f35c9ead219e7549e" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7ee62db4ecedbcb62578929f35c9ead219e7549e", default-features = false, features = ["shell-layout"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "26e8fcc087a8ddec3b5ef19ab4f7e85b092d8ef2" }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "26e8fcc087a8ddec3b5ef19ab4f7e85b092d8ef2" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "26e8fcc087a8ddec3b5ef19ab4f7e85b092d8ef2", default-features = false, features = ["shell-layout"] }
 
 # Fast iteration: dependencies (Rune included) are optimized once and cached; our crates stay
 # quick to rebuild, and debug builds still run Rune's renderer at usable speed.
