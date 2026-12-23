@@ -255,7 +255,10 @@ fn lists_draw_bullets_by_depth_and_number_items_in_order() {
 fn tasks_become_checkboxes_that_toggle() {
     let source = "- [ ] open\n- [x] done\n\nend";
     let p = preview(source, "");
-    assert_eq!(replaced(source, &p), [("[ ]", "☐"), ("[x]", "☑")]);
+    assert_eq!(
+        replaced(source, &p),
+        [("[ ]", task::OPEN), ("[x]", task::DONE)]
+    );
     // The bullet gives way to the box.
     assert_eq!(hidden(source, &p), ["- ", "- "]);
     assert_eq!(
@@ -271,10 +274,12 @@ fn tasks_become_checkboxes_that_toggle() {
             },
         ]
     );
-    assert_eq!(style_at(&p, 2).color, Some(rgb(light().accent)));
-    // The checkbox stays under the caret.
+    assert_eq!(style_at(&p, 2).color, Some(rgb(light().muted)));
+    assert_eq!(style_at(&p, 13).color, Some(rgb(light().accent)));
+    // The box stays under the caret, and the bullet stays away.
     let p = preview(source, "open");
     assert_eq!(replaced(source, &p).len(), 2);
+    assert_eq!(hidden(source, &p), ["- ", "- "]);
 }
 
 #[test]
@@ -399,4 +404,14 @@ fn nodes_without_a_preview_leave_the_text_alone() {
     let p = preview(source, "");
     assert!(p.replacements.is_empty());
     assert!(p.fills.is_empty());
+}
+
+#[test]
+fn numbered_tasks_keep_their_number_and_start_further_in() {
+    let source = "1. [ ] first\n\nend";
+    let p = preview(source, "");
+    assert_eq!(replaced(source, &p), [("[ ]", task::OPEN)]);
+    assert_eq!(hidden(source, &p), [""; 0]);
+    assert_eq!(p.indents[0].1.wrap_x, 1.5 * EM + task::width());
+    assert!(p.indents[0].1.first_line_x > 0.0);
 }

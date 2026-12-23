@@ -2,7 +2,7 @@
 
 use rune::{Color, LineFill, LineLayout, Span, TextStyle};
 
-use super::{Action, Ctx, EM, Gap, Hit, LEADING, LINE, heading_level, heading_size};
+use super::{Ctx, EM, Gap, LEADING, LINE, heading_level, heading_size, task};
 use crate::color;
 
 /// How far each level of a quote sets its text in from the bar.
@@ -23,7 +23,7 @@ impl Ctx<'_> {
     /// Hangs a list item: its text starts and wraps 1.5em in for each level, with the marker in
     /// the space before it. The text stays in place when the caret reveals the Markdown marker,
     /// so the source's own indentation never shows (`.hibi-lp-list-mark`).
-    fn hang(&mut self, i: usize, item: usize, shown: f32) {
+    fn hang(&mut self, i: usize, item: usize, shown: f32, extra: f32) {
         let inset = self.quote_depth(item) as f32 * QUOTE_INSET;
         let lead = |b: &u8| matches!(b, b' ' | b'\t') || (inset > 0.0 && *b == b'>');
         let mut depth = 1.0;
@@ -32,7 +32,7 @@ impl Ctx<'_> {
             depth += 1.0;
             at = outer;
         }
-        let text_x = inset + depth * 1.5 * EM;
+        let text_x = inset + depth * 1.5 * EM + extra;
         let mark = self.range(i);
         let line = self.line_start(mark.start);
         // An item that starts on its parent's line has no line of its own to lay out.
@@ -79,11 +79,11 @@ impl Ctx<'_> {
             return;
         };
         let range = self.range(i);
-        let revealed = self.touched(&range);
+        let task = self.task_of(item).is_some();
+        let ordered = self.kind(list) == "OrderedList";
+        // A task's box stands for its bullet, so the caret doesn't bring the bullet back.
+        let revealed = self.touched(&range) && (ordered || !task);
         let size = self.size(i);
-        let task = self.kids[item]
-            .get(1)
-            .is_some_and(|&k| self.kind(k) == "Task");
         // What stands in the space before the item's text.
         let mut shown = if revealed {
             width(self.text(i), size * 0.8) + width(" ", EM)
@@ -92,11 +92,11 @@ impl Ctx<'_> {
         };
         if revealed {
             self.marker(range, size);
-        } else if task {
+        } else if task && !ordered {
             // The checkbox stands where the bullet would.
             let hidden = self.with_space(range);
             self.conceal(hidden);
-        } else if self.kind(list) == "OrderedList" {
+        } else if ordered {
             let first = self.kids[list]
                 .iter()
                 .copied()
@@ -131,29 +131,13 @@ impl Ctx<'_> {
             shown = width(&format!("{bullet} "), EM);
             self.replace(range, bullet);
         }
-        self.hang(i, item, shown);
-    }
-
-    /// The checkbox that stands for `[ ]` and `[x]`, and the click that flips it.
-    pub fn task(&mut self, i: usize) {
-        let Some(task) = self.parent[i].filter(|&p| self.kind(p) == "Task") else {
-            return;
-        };
-        let Some(item) = self.parent[task].filter(|&p| self.kind(p) == "ListItem") else {
-            return;
-        };
-        // A marker after the item's first block is text, as on GitHub.
-        if self.kids[item].get(1) != Some(&task) {
-            return;
+        // A numbered task has both, so its text starts further in.
+        let mut extra = 0.0;
+        if task {
+            shown += task::width();
+            extra = if ordered { task::width() } else { 0.0 };
         }
-        let range = self.range(i);
-        let checked = self.text(i).contains(['x', 'X']);
-        self.replace(range.clone(), if checked { "☑" } else { "☐" });
-        self.style(Span::new(range.start, range.end).color(color(self.theme.accent)));
-        self.out.hits.push(Hit {
-            action: Action::Toggle(range.start),
-            range,
-        });
+        self.hang(i, item, shown, extra);
     }
 
     pub fn rule(&mut self, i: usize) {

@@ -82,8 +82,9 @@ Markers such as `**` hide until the caret is on their line.
 
 - **Text.** Headings, emphasis, strong, strikethrough, `==highlight==`, inline
   code, links, wikilinks, rules, and fenced code colored by the theme.
-- **Lists.** A plain click flips a checkbox as one undo step. Enter continues a
-  list or quote and Tab nests items.
+- **Lists.** A plain click flips a checkbox as one undo step. ⌘L turns a line
+  into an open task, then a done one, then a plain line. Enter continues a list
+  or quote and Tab nests items.
 - **Links.** ⌘-click opens a link or wikilink, and so does ⇧↵ with the caret in
   one.
 - **Blank lines.** Every blank line in the file is a line you can click, select

@@ -628,3 +628,55 @@ fn a_quote_is_edited_without_meeting_its_marks() {
     command(&mut rt, 'z', Mods::NONE);
     assert_eq!(text(&rt), source);
 }
+
+#[test]
+fn a_wrapped_task_lines_up_with_its_first_line() {
+    let source = format!("- [ ] {}\n\nend", "wrap ".repeat(60));
+    let rt = runtime(&source);
+    let second = rt.text_line("note-editor", 6).unwrap().next.unwrap();
+    // Where the hit test first moves past each line's first letter.
+    let first_x = point_in(&rt, 7, 7).0;
+    let wrapped_x = point_in(&rt, second + 1, second + 1).0;
+    assert!(
+        (first_x - wrapped_x).abs() <= 1.0,
+        "first line at {first_x}, wrapped line at {wrapped_x}"
+    );
+}
+
+/// Press ⌘L with the selection at `anchor..focus` of a note holding `source`.
+fn cycled(source: &str, anchor: usize, focus: usize, times: usize) -> String {
+    let mut rt = runtime(source);
+    rt.state.notes[0].edit.set_selection(anchor, focus);
+    rt.frame(DT);
+    for _ in 0..times {
+        command(&mut rt, 'l', Mods::NONE);
+    }
+    text(&rt).to_owned()
+}
+
+#[test]
+fn command_l_cycles_a_line_through_open_done_and_plain() {
+    assert_eq!(cycled("milk", 4, 4, 1), "- [ ] milk");
+    assert_eq!(cycled("milk", 4, 4, 2), "- [x] milk");
+    assert_eq!(cycled("milk", 4, 4, 3), "milk");
+    assert_eq!(cycled("", 0, 0, 1), "- [ ] ");
+    assert_eq!(cycled("  * milk", 8, 8, 1), "  * [ ] milk");
+    assert_eq!(cycled("2. milk", 7, 7, 1), "2. [ ] milk");
+    assert_eq!(cycled("2. milk", 7, 7, 3), "2. milk");
+    assert_eq!(cycled("> - [ ] milk", 12, 12, 1), "> - [x] milk");
+}
+
+#[test]
+fn command_l_moves_a_selection_together_and_undoes_in_one_step() {
+    let source = "one\n\n- [x] two";
+    let all = source.len();
+    assert_eq!(cycled(source, 0, all, 1), "- [ ] one\n\n- [x] two");
+    assert_eq!(cycled(source, 0, all, 2), "- [x] one\n\n- [x] two");
+    assert_eq!(cycled(source, 0, all, 3), "one\n\ntwo");
+
+    let mut rt = runtime("milk");
+    command(&mut rt, 'l', Mods::NONE);
+    assert_eq!(rt.state.notes[0].edit.focus, "- [ ] milk".len());
+    command(&mut rt, 'z', Mods::NONE);
+    assert_eq!(text(&rt), "milk");
+}

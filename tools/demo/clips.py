@@ -23,7 +23,7 @@ def also(name):
 def writing(c):
     c.wait(0.7)
     c.zoom(1.36, (650, 440))
-    c.click((334, 549))
+    c.click((312, 549))
     c.wait(0.5)
     c.click((600, 390))
     c.wait(0.3)

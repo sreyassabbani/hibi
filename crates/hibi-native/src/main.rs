@@ -255,7 +255,7 @@ fn app(state: State) -> App<State> {
     let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
         min_size: Some((680.0, 420.0)),
-        fonts: &[GEIST, GEIST_MONO],
+        fonts: &[GEIST, GEIST_MONO, preview::task::FONT],
         families: (type_scale::FONT_UI, type_scale::FONT_MONO),
         on_key: Some(commands::on_key),
         setup: Some(|s, waker| {

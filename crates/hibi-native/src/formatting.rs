@@ -19,6 +19,8 @@ pub enum Format {
     Bullets,
     Numbers,
     Tasks,
+    /// A line to an open task, to a done one, and back to a line.
+    CycleTask,
     Quote,
     Fence,
     Divider,
@@ -303,6 +305,7 @@ impl Format {
             | Self::Bullets
             | Self::Numbers
             | Self::Tasks
+            | Self::CycleTask
             | Self::Quote => {
                 let from = editing::line_at(source, selection.start).start;
                 let end_at = if selected.ends_with('\n') {
@@ -318,6 +321,14 @@ impl Format {
                     end
                 };
                 let lines = &source[from..to];
+                let many = lines.contains('\n');
+                // The least advanced line decides where the whole selection goes next.
+                let least = lines
+                    .split('\n')
+                    .filter(|line| !many || !line.trim().is_empty())
+                    .map(|line| task_state(task_parts(line).1))
+                    .min()
+                    .unwrap_or(TaskState::None);
                 let remove = lines
                     .split('\n')
                     .all(|line| self.matches_prefix(line_prefix(line).1));
@@ -327,9 +338,18 @@ impl Format {
                     if i > 0 {
                         text.push('\n');
                     }
-                    let (indent, prefix, body) = line_prefix(line);
+                    let cycle = matches!(self, Self::CycleTask);
+                    let (indent, prefix, body) = if cycle {
+                        task_parts(line)
+                    } else {
+                        line_prefix(line)
+                    };
                     text.push_str(indent);
-                    if !remove {
+                    if cycle && many && line.trim().is_empty() {
+                        text.push_str(prefix);
+                    } else if cycle {
+                        text.push_str(&next_task(prefix, least));
+                    } else if !remove {
                         text.push_str(&self.marker(i));
                     }
                     if i == 0 {
@@ -391,6 +411,46 @@ fn line_prefix(line: &str) -> (&str, &str, &str) {
         editing::prefix(line).map_or(0, |prefix| prefix.marker.len())
     };
     (&line[..indent], &tail[..len], &tail[len..])
+}
+
+/// How far along a line is as a task.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TaskState {
+    None,
+    Open,
+    Done,
+}
+
+fn task_state(prefix: &str) -> TaskState {
+    if prefix.contains("[ ]") {
+        TaskState::Open
+    } else if prefix.contains("[x]") || prefix.contains("[X]") {
+        TaskState::Done
+    } else {
+        TaskState::None
+    }
+}
+
+/// [`line_prefix`] with any quote marks counted as indentation, so quoted lines stay quoted.
+fn task_parts(line: &str) -> (&str, &str, &str) {
+    let quoted = line.len() - line.trim_start_matches([' ', '\t', '>']).len();
+    let (indent, prefix, body) = line_prefix(&line[quoted..]);
+    (&line[..quoted + indent.len()], prefix, body)
+}
+
+/// The marker a line starting with `prefix` gets when the least advanced line is `least`.
+fn next_task(prefix: &str, least: TaskState) -> String {
+    let bullet = prefix.starts_with(['-', '*', '+']);
+    let number = prefix.starts_with(|c: char| c.is_ascii_digit());
+    match least {
+        TaskState::None if task_state(prefix) != TaskState::None => prefix.into(),
+        TaskState::None if bullet || number => format!("{} [ ] ", prefix.trim_end()),
+        TaskState::None => "- [ ] ".into(),
+        TaskState::Open => prefix.replacen("[ ]", "[x]", 1),
+        // A numbered line keeps its number.
+        TaskState::Done if number => format!("{} ", prefix.split(' ').next().unwrap_or_default()),
+        TaskState::Done => String::new(),
+    }
 }
 
 fn inline_node<'a>(

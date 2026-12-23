@@ -398,6 +398,12 @@ static COMMANDS: &[Command] = &{
             "mod+shift+9",
             Format::Tasks
         ),
+        format!(
+            "format.cycle-task",
+            "Cycle Task",
+            "mod+l",
+            Format::CycleTask
+        ),
         format!("format.quote", "Quote", "mod+shift+b", Format::Quote),
         format!(
             "format.code-block",

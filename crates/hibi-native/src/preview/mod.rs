@@ -14,6 +14,7 @@ mod inline;
 #[cfg(test)]
 mod runtime_tests;
 mod tables;
+pub mod task;
 #[cfg(test)]
 mod tests;
 pub mod typeset;
