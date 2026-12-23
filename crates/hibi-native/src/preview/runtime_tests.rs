@@ -301,9 +301,11 @@ fn has_element(rt: &Runtime<State>, key: &str) -> bool {
         .any(|element| element.key.as_deref() == Some(key))
 }
 
-/// Waits for the worker to deliver `key`.
+/// Waits for the worker to deliver `key`. It may run the real `typst`, which is slow to start
+/// while the other tests keep every core busy.
 fn arrives(rt: &mut Runtime<State>, key: &str) {
-    for _ in 0..400 {
+    let start = std::time::Instant::now();
+    while start.elapsed().as_secs() < 30 {
         rt.frame(DT);
         if has_element(rt, key) {
             return;
