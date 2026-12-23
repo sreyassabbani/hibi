@@ -24,14 +24,14 @@ hibi is a desktop editor for local notes and documents. this branch is hibi rebu
 
 the electron app does a lot, and it pays for it. measured on an m4:
 
-| | electron | native |
+| | electron `v0.4.1` | native `5c10429d` |
 | --- | --- | --- |
-| app size | 375 MB | 48 MB |
+| app size | 375 MB | 55 MB |
 | launch to reading a note | 0.83 s | 0.33 s |
 
 <img alt="what each app shows after launch. at 0.34 seconds native shows the note and electron shows nothing. at 0.56 electron shows an empty window. at 0.84 both show the note." src="docs/media/launch-still.webp" />
 
-<sub>median of 12 warm launches each, timed from the pixels on screen by [launch.py](tools/demo/launch.py).</sub>
+<sub>median of 12 warm launches each, timed from the pixels on screen by [launch.py](tools/demo/launch.py), native at `673a079f`. native's size is the `dist` build and its icon.</sub>
 
 the goal is an editor that opens before you notice, keeps up with your typing in long notes, and still feels like hibi: the same themes, the same keyboard, the same files on disk.
 
