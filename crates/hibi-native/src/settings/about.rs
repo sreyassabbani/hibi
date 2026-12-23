@@ -96,6 +96,11 @@ fn all() -> Vec<Credit> {
             text: include_str!("../../../../assets/Lucide-LICENSE.txt"),
         },
         Credit {
+            name: "New Computer Modern",
+            license: "GUST Font License",
+            text: include_str!("../../../../assets/NewComputerModern-LICENSE.txt"),
+        },
+        Credit {
             name: "Lezer Markdown",
             license: "MIT",
             text: include_str!("../../../hibi-lezer-md/LEZER-LICENSES.txt"),
