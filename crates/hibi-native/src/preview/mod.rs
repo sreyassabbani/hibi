@@ -128,25 +128,27 @@ struct Widget {
 
 impl Widget {
     fn below(at: usize, child: El, drawn: impl Hash) -> Self {
-        let mut hasher = DefaultHasher::new();
-        (false, drawn).hash(&mut hasher);
         Self {
             at,
             child,
-            drawn: hasher.finish(),
+            drawn: Self::name(false, drawn),
         }
     }
 
     /// Stands in for whole concealed lines. They leave one empty line behind, which the arrow
     /// keys need to bring the source back, so the widget is pulled up to cover it.
     fn over(at: usize, child: El, drawn: impl Hash) -> Self {
-        let mut hasher = DefaultHasher::new();
-        (true, drawn).hash(&mut hasher);
         Self {
             at,
             child: col().w_full().child(child.mt(-LINE)),
-            drawn: hasher.finish(),
+            drawn: Self::name(true, drawn),
         }
+    }
+
+    fn name(over: bool, drawn: impl Hash) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        (over, drawn).hash(&mut hasher);
+        hasher.finish()
     }
 }
 
@@ -235,6 +237,18 @@ impl<'a> Ctx<'a> {
         if range.start < range.end {
             self.out.replacements.push((range, text.into()));
         }
+    }
+
+    /// Adds only the space of a [`Widget::over`] whose height is known, where that is all
+    /// `spaced` would use of it, and says whether it did.
+    pub(crate) fn space_over(&mut self, at: usize, drawn: impl Hash) -> bool {
+        let drawn = Widget::name(true, drawn);
+        let spaces = self.out.window.spaces(at, drawn);
+        if spaces {
+            let child = el();
+            self.out.widgets.push(Widget { at, child, drawn });
+        }
+        spaces
     }
 
     pub fn style(&mut self, span: Span) {

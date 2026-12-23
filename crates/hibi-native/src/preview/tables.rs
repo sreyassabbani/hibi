@@ -26,6 +26,10 @@ impl Ctx<'_> {
         if columns.is_empty() {
             return false;
         }
+        if self.space_over(range.end, ("table", &self.src[range.clone()])) {
+            self.conceal(range);
+            return true;
+        }
         let rows = self.kids[i]
             .iter()
             .copied()

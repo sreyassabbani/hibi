@@ -8,8 +8,9 @@
 //! the column stays as long.
 
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 use rune::Tx;
 
@@ -34,6 +35,8 @@ pub struct Window {
     ranges: Vec<Range<usize>>,
     /// The width of the field they are drawn in, or 0 before it has been laid out.
     width: f32,
+    /// What the widgets with a known height draw.
+    measured: Rc<HashSet<u64>>,
 }
 
 impl Window {
@@ -44,6 +47,7 @@ impl Window {
                 end: usize::MAX,
             }],
             width: 0.0,
+            measured: Rc::default(),
         }
     }
 
@@ -53,6 +57,7 @@ impl Window {
         anchor: usize,
         focus: usize,
         width: f32,
+        measured: impl FnOnce() -> HashSet<u64>,
     ) -> Self {
         if !long(len) {
             return Self::everything();
@@ -69,6 +74,7 @@ impl Window {
                 around(&(focus..focus), CARET),
             ],
             width,
+            measured: Rc::new(measured()),
         }
     }
 
@@ -94,6 +100,12 @@ impl Window {
         text.bytes()
             .all(|b| b.is_ascii() && !matches!(b, b'$' | b'\t'))
             && text.len() as f32 * size * 1.2 + 64.0 <= self.width
+    }
+
+    /// Whether a widget drawing `drawn` under byte `at` is only space in a spacer here, so
+    /// it needn't be built.
+    pub fn spaces(&self, at: usize, drawn: u64) -> bool {
+        !self.holds(at) && self.measured.contains(&drawn)
     }
 
     pub fn holds(&self, at: usize) -> bool {
@@ -209,6 +221,7 @@ impl Viewports {
             edit.anchor,
             edit.focus,
             view.width,
+            || view.heights.keys().copied().collect(),
         )
     }
 }
