@@ -323,6 +323,53 @@ mod tests {
         assert!(spliced > 2000, "{spliced} splices");
     }
 
+    /// `cargo test --release -p hibi-native count_latency -- --ignored --nocapture`
+    #[test]
+    #[ignore = "release latency probe"]
+    fn count_latency() {
+        use std::{hint::black_box, time::Instant};
+        let source = "a line of note text\n".repeat((1 << 20) / 20);
+        let time = |name: &str, run: &mut dyn FnMut()| {
+            let best = (0..50)
+                .map(|_| {
+                    let started = Instant::now();
+                    run();
+                    started.elapsed()
+                })
+                .min();
+            println!("bench count 1MiB {name} {:?}", best.unwrap_or_default());
+        };
+        let mut edit = TextEdit::new(source);
+        edit.set_caret(edit.text.len() / 2);
+        let mut counter = Counter::default();
+        counter.count_edit(0, &edit);
+        // By text alone, as every frame was before.
+        let mut by_text = Counter::default();
+        by_text.count(0, &edit.text);
+        time("idle by text", &mut || {
+            black_box(by_text.count(0, black_box(&edit.text)));
+        });
+        time("idle by revision", &mut || {
+            black_box(counter.count_edit(0, black_box(&edit)));
+        });
+        time("typed by text", &mut || {
+            edit.insert("z");
+            black_box(by_text.count(0, &edit.text));
+        });
+        counter.count_edit(0, &edit);
+        time("typed by splice", &mut || {
+            edit.insert("z");
+            black_box(counter.count_edit(0, &edit));
+        });
+        edit.set_selection(0, 500 * 1024);
+        time("500KiB selection counted", &mut || {
+            black_box(selected_count(black_box(&edit)));
+        });
+        time("500KiB selection kept", &mut || {
+            black_box(counter.count_selection(0, black_box(&edit)));
+        });
+    }
+
     #[test]
     fn an_unchanged_revision_is_not_read_again() {
         let mut counter = Counter::default();
