@@ -97,23 +97,7 @@ impl Ctx<'_> {
             let hidden = self.with_space(range);
             self.conceal(hidden);
         } else if ordered {
-            let first = self.kids[list]
-                .iter()
-                .copied()
-                .find(|&k| self.kind(k) == "ListItem")
-                .and_then(|first| self.child(first, "ListMark"))
-                .and_then(|mark| {
-                    self.text(mark)
-                        .trim_end_matches(['.', ')'])
-                        .parse::<usize>()
-                        .ok()
-                })
-                .unwrap_or(1);
-            let index = self.kids[list]
-                .iter()
-                .filter(|&&k| self.kind(k) == "ListItem")
-                .position(|&k| k == item)
-                .unwrap_or(0);
+            let (first, index) = self.numbering(list, item);
             let number = format!("{}.", first + index);
             shown = width(&format!("{number} "), EM);
             if self.text(i) != number {
@@ -138,6 +122,47 @@ impl Ctx<'_> {
             extra = if ordered { task::width() } else { 0.0 };
         }
         self.hang(i, item, shown, extra);
+    }
+
+    /// The number an ordered list starts at, and how many of its items come before `item`.
+    /// Each list is read once, however many items ask.
+    fn numbering(&mut self, list: usize, item: usize) -> (usize, usize) {
+        if !self.lists.contains_key(&list) {
+            let items: Vec<_> = self.kids[list]
+                .iter()
+                .copied()
+                .filter(|&k| self.kind(k) == "ListItem")
+                .collect();
+            let first = items
+                .first()
+                .and_then(|&first| self.child(first, "ListMark"))
+                .and_then(|mark| {
+                    self.text(mark)
+                        .trim_end_matches(['.', ')'])
+                        .parse::<usize>()
+                        .ok()
+                })
+                .unwrap_or(1);
+            self.lists.insert(list, (first, items));
+        }
+        let (first, items) = &self.lists[&list];
+        // Siblings are in the order of their nodes.
+        (*first, items.binary_search(&item).unwrap_or(0))
+    }
+
+    /// The `>` marks of quote `quote` itself, in order. Those of a quote inside it are its own.
+    fn quote_marks(&self, quote: usize) -> Vec<usize> {
+        let mut marks = Vec::new();
+        let mut open: Vec<usize> = self.kids[quote].iter().rev().copied().collect();
+        while let Some(node) = open.pop() {
+            match self.kind(node) {
+                "Blockquote" => continue,
+                "QuoteMark" => marks.push(node),
+                _ => {}
+            }
+            open.extend(self.kids[node].iter().rev());
+        }
+        marks
     }
 
     pub fn rule(&mut self, i: usize) {
@@ -171,13 +196,7 @@ impl Ctx<'_> {
     pub fn blockquote(&mut self, i: usize) {
         let range = self.range(i);
         // Continuation lines keep their marks inside the paragraph.
-        let marks: Vec<_> = (i + 1..self.nodes.len())
-            .take_while(|&k| self.nodes[k].from < range.end)
-            .filter(|&k| {
-                self.kind(k) == "QuoteMark"
-                    && self.ancestor(k, |kind| kind == "Blockquote") == Some(i)
-            })
-            .collect();
+        let marks = self.quote_marks(i);
         // `> [!type] Title` on the first line makes a callout.
         let callout = marks.first().and_then(|&mark| {
             let rest = &self.src[self.with_space(self.range(mark)).end..];
@@ -357,12 +376,25 @@ impl Ctx<'_> {
         if !self.is_container(i) {
             return own;
         }
-        let kids = self.blocks_of(i);
-        let at = if top { kids.first() } else { kids.last() };
-        let Some(&edge) = at else {
+        let mut blocks = self.kids[i]
+            .iter()
+            .copied()
+            .filter(|&k| is_block(self.kind(k)));
+        let edge = if top {
+            blocks.next()
+        } else {
+            blocks.next_back()
+        };
+        let Some(edge) = edge else {
             return own;
         };
-        let (prev, next) = (!top && kids.len() > 1, top && kids.len() > 1);
+        // Whether there is another block on the edge's inner side.
+        let more = if top {
+            blocks.next().is_some()
+        } else {
+            blocks.next_back().is_some()
+        };
+        let (prev, next) = (!top && more, top && more);
         own.max(self.collapsed(edge, prev, next, top))
     }
 

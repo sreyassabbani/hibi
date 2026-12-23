@@ -25,6 +25,7 @@ mod window_tests;
 
 use crate::blocks::{BlockTree as Tree, Children};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
@@ -165,6 +166,8 @@ pub(crate) struct Ctx<'a> {
     pub marks_shown: bool,
     /// Where each line starts, filled when a list first needs line numbers.
     starts: Vec<usize>,
+    /// The ordered lists numbered so far: where each starts, and its items.
+    lists: HashMap<usize, (usize, Vec<usize>)>,
 }
 
 impl<'a> Ctx<'a> {
@@ -185,6 +188,7 @@ impl<'a> Ctx<'a> {
             out: Preview::default(),
             marks_shown: false,
             starts: Vec::new(),
+            lists: HashMap::new(),
         }
     }
 

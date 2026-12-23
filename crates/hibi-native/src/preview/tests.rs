@@ -424,3 +424,41 @@ fn numbered_tasks_keep_their_number_and_start_further_in() {
     assert_eq!(p.indents[0].1.wrap_x, 1.5 * EM + task::width());
     assert!(p.indents[0].1.first_line_x > 0.0);
 }
+
+#[test]
+fn long_and_nested_ordered_lists_are_numbered_in_order() {
+    // Every item says 7, so each but the first draws the number it stands at.
+    let source = "7. item\n".repeat(5_000) + "\nend";
+    let p = preview(&source, "end");
+    let numbers: Vec<_> = replaced(&source, &p).into_iter().map(|r| r.1).collect();
+    assert_eq!(numbers.len(), 4_999);
+    assert!(
+        numbers
+            .iter()
+            .enumerate()
+            .all(|(i, n)| *n == format!("{}.", i + 8))
+    );
+    // A list inside another counts by itself, and the outer one carries on after it.
+    let source = "3. a\n   9. b\n   9. c\n3. d\n\nend";
+    let p = preview(source, "end");
+    let numbers: Vec<_> = replaced(source, &p).into_iter().map(|r| r.1).collect();
+    assert_eq!(numbers, ["10.", "4."]);
+}
+
+#[test]
+fn every_level_of_a_deep_quote_hides_its_own_marks() {
+    let depth = 50;
+    let line = |k: usize| format!("{} level {k}\n", ">".repeat(k));
+    let source = (1..=depth).map(line).collect::<String>() + "\nend";
+    let p = preview(&source, "end");
+    // Each `>` is hidden once, by the quote it belongs to, with the space after the last one.
+    let marks = p
+        .concealed
+        .iter()
+        .filter(|r| source[(*r).clone()].starts_with('>'))
+        .count();
+    assert_eq!(marks, depth * (depth + 1) / 2);
+    let mut ranges = p.concealed.clone();
+    ranges.sort_by_key(|r| r.start);
+    assert!(ranges.windows(2).all(|pair| pair[0].end <= pair[1].start));
+}
