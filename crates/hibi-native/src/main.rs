@@ -26,9 +26,11 @@ mod menus;
 mod modes;
 mod moves;
 mod note_index;
+mod open_tabs;
 mod other_file;
 mod palette;
 mod panes;
+mod picked;
 mod prefs;
 mod preview;
 mod recovery;
@@ -43,6 +45,7 @@ mod snapshot;
 mod split_drag;
 mod status;
 mod suggest;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -192,6 +195,7 @@ fn main() -> ExitCode {
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
             state.use_history(dir.join("history"));
+            state.use_open_tabs(dir.join("tabs"));
             recovery_folder = Some(dir.join("recovery"));
         }
     }
@@ -263,6 +267,7 @@ fn app(state: State) -> App<State> {
             s.typeset.attach_waker(waker.clone());
             s.just.attach_waker(waker.clone());
             s.daily.attach_waker(waker.clone());
+            s.open_tabs.writer.waker = Some(waker.clone());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
@@ -288,6 +293,11 @@ fn app(state: State) -> App<State> {
         }),
         scenes: &[
             ("samples", State::samples),
+            ("tabs-selected", tabs::scene),
+            ("tabs-selected-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                tabs::scene(s);
+            }),
             ("zen-word-count", |s| {
                 s.samples();
                 s.zen = true;

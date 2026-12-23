@@ -284,6 +284,15 @@ static COMMANDS: &[Command] = &{
             guarded!(State::close_active),
         ),
         command(
+            "reopen-tab",
+            "File",
+            "Reopen Closed Tab",
+            "file",
+            "Reopen closed tab",
+            "mod+shift+t",
+            guarded!(State::reopen_closed),
+        ),
+        command(
             "find",
             "View",
             "Find in Document…",
@@ -524,6 +533,24 @@ static COMMANDS: &[Command] = &{
             "Next tab",
             "mod+alt+right",
             guarded!(|s: &mut State, tx: &mut Tx| s.cycle(1, tx)),
+        ),
+        command(
+            "extend-tabs-left",
+            "View",
+            "Extend Tab Selection Left",
+            "view",
+            "Extend tab selection left",
+            "mod+alt+shift+left",
+            guarded!(|s: &mut State, tx: &mut Tx| s.extend_tabs(-1, tx)),
+        ),
+        command(
+            "extend-tabs-right",
+            "View",
+            "Extend Tab Selection Right",
+            "view",
+            "Extend tab selection right",
+            "mod+alt+shift+right",
+            guarded!(|s: &mut State, tx: &mut Tx| s.extend_tabs(1, tx)),
         ),
         command(
             "toggle-word-count",
@@ -859,6 +886,14 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.history.open() {
         return crate::history::on_key(s, event, tx);
+    }
+    if event.key == Key::Escape
+        && event.mods == Mods::NONE
+        && !s.modal()
+        && !s.ui.open
+        && s.escape_picked()
+    {
+        return true;
     }
     if crate::settings::on_key(s, event, tx)
         || crate::editor_find::on_key(s, event, tx)

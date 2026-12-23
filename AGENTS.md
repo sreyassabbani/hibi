@@ -71,7 +71,8 @@ building buttons out of rows.
   edges. Pad the row contents only. Palette results keep rounded corners.
 - A list has one selection highlight, and it glides between items. Draw it with
   `ui::selected`; never fill the selected item itself. The exception is a group
-  of selected rows in the file tree, where each row is filled (`explorer::mark`).
+  of selected files or tabs, where each is filled (`explorer::mark`,
+  `ui::picked_tab`). `picked.rs` holds the Shift and ⌘ clicks of a flat list.
 - Every color comes from the colorscheme. `ui::kit` names each of Rune Kit's
   colors, so a Rune default showing through is a bug there, not at the caller.
 - Files, folders, tabs and workspaces have context menus. Add actions in

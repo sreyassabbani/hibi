@@ -25,6 +25,10 @@ pub enum Target {
     /// The empty space below the workspace tree.
     Root,
     Tab(Tab),
+    /// Several tabs, selected together.
+    Tabs(Vec<Tab>),
+    /// Several session notes, selected together.
+    Notes(Vec<usize>),
     Formatting(usize),
     RightSidebar,
     /// A session note, by index.
@@ -360,6 +364,77 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
         })
         .separated()
         .disabled(!s.can_split()),
+        reopen_item(s),
+    ]
+}
+
+fn reopen_item(s: &State) -> Item {
+    item("reopen", "Reopen closed tab", State::reopen_closed)
+        .separated()
+        .disabled(!s.can_reopen())
+}
+
+/// The actions on several selected tabs.
+fn tabs_items(s: &State, tabs: &[Tab]) -> Vec<Item> {
+    let count = tabs.len();
+    let close = tabs.to_vec();
+    let others: Vec<Tab> = (s.tabs.iter().copied())
+        .filter(|tab| !tabs.contains(tab))
+        .collect();
+    let mut items = vec![
+        item("close", format!("Close {count} tabs"), move |s, tx| {
+            s.close_tabs(&close, tx)
+        }),
+        item("close-others", "Close other tabs", {
+            let others = others.clone();
+            move |s, tx| s.close_tabs(&others, tx)
+        })
+        .disabled(others.is_empty()),
+    ];
+    if let &[left, right] = tabs
+        && !tabs.iter().any(|tab| matches!(tab, Tab::Blank(_)))
+    {
+        items.push(
+            item("split-pair", "Open side by side", move |s, tx| {
+                s.split_pair(left, right, tx)
+            })
+            .separated(),
+        );
+    }
+    // Paths only when every selected tab has one.
+    let paths: Vec<PathBuf> = tabs.iter().filter_map(|&tab| s.tab_path(tab)).collect();
+    if paths.len() == count {
+        let joined = (paths.iter())
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        items.push(
+            item("copy-absolute-path", "Copy absolute paths", move |_, tx| {
+                tx.copy(joined.clone())
+            })
+            .separated(),
+        );
+    }
+    items.push(reopen_item(s));
+    items
+}
+
+fn notes_items(s: &State, notes: &[usize]) -> Vec<Item> {
+    let open = notes.to_vec();
+    let shown: Vec<Tab> = (notes.iter().map(|&i| Tab::Note(i)))
+        .filter(|tab| s.tabs.contains(tab))
+        .collect();
+    vec![
+        item(
+            "open",
+            format!("Open {} notes", notes.len()),
+            move |s, tx| s.open_notes(&open, tx),
+        ),
+        item("close", "Close their tabs", {
+            let shown = shown.clone();
+            move |s, tx| s.close_tabs(&shown, tx)
+        })
+        .disabled(shown.is_empty()),
     ]
 }
 
@@ -455,6 +530,14 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
             .collect(),
         ),
         Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
+        Target::Tabs(tabs) => (
+            format!("Actions for {} tabs", tabs.len()),
+            tabs_items(s, tabs),
+        ),
+        Target::Notes(notes) => (
+            format!("Actions for {} notes", notes.len()),
+            notes_items(s, notes),
+        ),
         Target::Note(index) => ("Note actions".into(), note_items(s, *index)),
         Target::Workspace(path) => {
             let (opened, settings_path, shown, forgotten) =

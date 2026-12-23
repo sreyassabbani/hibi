@@ -49,6 +49,12 @@ pub fn idle_tab(theme: &Colors) -> (Color, Color) {
     (rest, blend(rest, color(theme.active), 0.5))
 }
 
+/// A selected tab that isn't the current one: its resting fill tinted with the accent, so it
+/// reads apart from both.
+pub fn picked_tab(theme: &Colors) -> Color {
+    blend(idle_tab(theme).0, color(theme.accent), 0.22)
+}
+
 /// `top` at `amount` of its alpha painted over the opaque `under`.
 fn blend(under: Color, top: Color, amount: f32) -> Color {
     let a = top.a * amount;

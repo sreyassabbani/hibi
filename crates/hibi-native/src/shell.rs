@@ -258,6 +258,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         idx += 1;
     }
     let (idle, idle_hover) = ui::idle_tab(&s.ui.scheme(cx.system_dark()).colors);
+    let together = ui::picked_tab(&s.ui.scheme(cx.system_dark()).colors);
     // Rune paints the close and status slot as the strip's colour under the hover wash, so both
     // are opaque and match the tab.
     let mut strip_kit = k.clone();
@@ -282,6 +283,8 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             item = item.icon(&icons::FILE_TEXT);
         }
         let is_selected = s.active == Some(tab);
+        let picked = s.is_tab_picked(tab);
+        let group = picked.then(|| s.picked_tabs()).unwrap_or_default();
         item.decorate(move |el, density| {
             let el = if bare && density != TabDensity::IconOnly {
                 flush_left(el)
@@ -290,11 +293,21 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             };
             let el = if is_selected {
                 el
+            } else if picked {
+                let el = el.fill(together).hover(together).press_fill(together);
+                repaint(el, together).radius(metrics::RADIUS_CONTROL)
             } else {
                 el.fill(idle).radius(metrics::RADIUS_CONTROL)
             };
             el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-                menus::open(s, Target::Tab(tab), at);
+                // Outside the selection, the menu is that tab's alone.
+                let target = if group.is_empty() {
+                    s.clear_picked();
+                    Target::Tab(tab)
+                } else {
+                    Target::Tabs(group.clone())
+                };
+                menus::open(s, target, at);
             })
         })
     });
@@ -337,6 +350,20 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .trailing_action(plus);
     // The layer carries a tab dragged off the strip.
     crate::split_drag::strip(strip).build_layered(&strip_kit, overlays)
+}
+
+/// Gives a tab's hover wash and the ground under its close button the tab's own colour, which
+/// Rune Kit takes from the strip and so can't know for one tab. A selected tab keeps it on hover.
+fn repaint(mut el: El, fill: rune::Color) -> El {
+    for child in &mut el.children {
+        let inner = repaint(std::mem::replace(child, rune::el()), fill);
+        *child = match inner.key.as_deref() {
+            Some("hover" | "status" | "ground-base" | "ground-hover") => inner.fill(fill),
+            Some("ground") => inner.fill(rune::Color::TRANSPARENT),
+            _ => inner,
+        };
+    }
+    el
 }
 
 /// Takes the empty icon's space out of a tab, so its title starts at the left.

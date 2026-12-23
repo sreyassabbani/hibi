@@ -477,14 +477,13 @@ fn session(s: &State, samples: bool, theme: &Colors, k: &Kit) -> El {
     let hide_icons = s.ui.prefs.hide_md_icons;
     for (i, note) in s.notes.iter().enumerate() {
         let selected = s.active_note() == Some(i);
+        let picked = s.is_note_picked(i);
+        let group = s.picked_notes();
         let label = ui::display_name(&note.title, hide_ext);
         let mut item = SidebarRow::new(label)
             .height(metrics::SIDEBAR_ROW_HEIGHT)
-            .selected(selected)
-            .on_select(move |s: &mut State, tx| {
-                s.open_note(i);
-                s.focus_active(tx);
-            });
+            .selected(selected || picked)
+            .on_select(move |s: &mut State, tx| s.select_note(i, tx));
         if !(hide_icons && ui::is_md(&note.title)) {
             item = item.icon(&icons::FILE_TEXT);
         }
@@ -505,12 +504,22 @@ fn session(s: &State, samples: bool, theme: &Colors, k: &Kit) -> El {
             .pl(metrics::SPACE_4)
             .pr(metrics::SPACE_3)
             .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-                menus::open(s, Target::Note(i), at);
+                let target = if s.is_note_picked(i) {
+                    Target::Notes(s.picked_notes())
+                } else {
+                    s.clear_picked();
+                    Target::Note(i)
+                };
+                menus::open(s, target, at);
             });
         if let Origin::File(path) = &note.origin {
             row = row.help(path.display().to_string());
         }
-        if selected {
+        if !group.is_empty() {
+            if picked {
+                row = crate::explorer::mark(row, true, color(theme.active));
+            }
+        } else if selected {
             row = ui::selected(row, SELECTION, color(theme.active), 0.0);
         }
         list = list.child(row);

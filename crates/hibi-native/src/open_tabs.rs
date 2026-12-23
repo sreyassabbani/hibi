@@ -1,0 +1,236 @@
+//! Each workspace's open tabs, kept so that opening it again brings them back.
+//!
+//! They are saved in app data, one file per workspace, not in the workspace's `.hibi` folder:
+//! what one person has open changes all the time and means nothing on another computer, so it
+//! would only make noise in a synced or committed folder. A downloaded folder also can't choose
+//! which files open. The cost is that renaming a workspace folder starts it afresh.
+//!
+//! The file is written when the tabs, their order, the one shown, splits or views change, and
+//! again on quitting and on leaving the workspace. Expanded folders are saved along with those.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::panes::{Side, Split, View};
+use crate::prefs::workspace_key;
+use crate::session::{Origin, State, Tab};
+
+const VERSION: u64 = 1;
+/// Past this much the file isn't one Hibi wrote.
+const MAX_SIZE: u64 = 1024 * 1024;
+
+/// What is compared to tell whether there is something new to write.
+#[derive(Clone, PartialEq, Eq)]
+struct Layout {
+    root: PathBuf,
+    /// Tabs that show a file, so new tabs and unsaved notes are left out.
+    tabs: Vec<PathBuf>,
+    active: Option<usize>,
+    /// Pairs shown side by side, as positions in `tabs`, and the side in use.
+    splits: Vec<([usize; 2], Side)>,
+    views: [View; 2],
+}
+
+#[derive(Default)]
+pub struct OpenTabs {
+    /// Where the files are kept. Unset in tests and captures, which then keep nothing.
+    folder: Option<PathBuf>,
+    written: Option<Layout>,
+    /// Restored tabs are waiting for the keyboard: at launch there is no window to give it in.
+    pub focus: bool,
+    pub writer: crate::disk::Writer,
+}
+
+fn file_for(folder: &Path, root: &Path) -> PathBuf {
+    let hash = Sha256::digest(workspace_key(root).as_bytes());
+    let name: String = hash[..12].iter().map(|b| format!("{b:02x}")).collect();
+    folder.join(format!("{name}.json"))
+}
+
+fn read(path: &Path) -> Option<Value> {
+    let size = fs::metadata(path).ok()?.len();
+    let text = (size <= MAX_SIZE).then(|| fs::read_to_string(path).ok())??;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    (value["version"].as_u64() == Some(VERSION)).then_some(value)
+}
+
+impl State {
+    pub fn use_open_tabs(&mut self, folder: PathBuf) {
+        self.open_tabs.folder = Some(folder);
+    }
+
+    fn layout(&self) -> Option<Layout> {
+        let root = self.workspace.as_ref()?.root.clone();
+        let shown: Vec<(Tab, PathBuf)> = self
+            .tabs
+            .iter()
+            .filter_map(|&tab| Some((tab, self.tab_path(tab)?)))
+            .collect();
+        let position = |tab: Tab| shown.iter().position(|(other, _)| *other == tab);
+        let splits = self
+            .panes
+            .splits()
+            .filter_map(|split| {
+                let [left, right] = split.tabs;
+                Some(([position(left)?, position(right)?], split.side))
+            })
+            .collect();
+        Some(Layout {
+            active: self.active.and_then(position),
+            tabs: shown.into_iter().map(|(_, path)| path).collect(),
+            splits,
+            views: self.panes.views(),
+            root,
+        })
+    }
+
+    /// Saves the open workspace's tabs if they changed, or whatever the case with `anyway`.
+    pub fn remember_tabs(&mut self, anyway: bool) {
+        let Some(folder) = &self.open_tabs.folder else {
+            return;
+        };
+        let file = |root| file_for(folder, root);
+        let Some(layout) = self.layout() else { return };
+        if !anyway && self.open_tabs.written.as_ref() == Some(&layout) {
+            return;
+        }
+        let path = file(&layout.root);
+        let relative = |tab: &PathBuf| {
+            let tab = tab.strip_prefix(&layout.root).unwrap_or(tab);
+            tab.to_string_lossy().into_owned()
+        };
+        let splits: Vec<Value> = layout
+            .splits
+            .iter()
+            .map(|&([left, right], side)| {
+                json!({"left": left, "right": right, "onRight": side == Side::Right})
+            })
+            .collect();
+        let value = json!({
+            "version": VERSION,
+            "workspace": layout.root.to_string_lossy(),
+            "tabs": layout.tabs.iter().map(relative).collect::<Vec<_>>(),
+            "active": layout.active,
+            "splits": splits,
+            "views": layout.views.map(View::id),
+            "folders": self.expanded_folders(),
+        });
+        self.open_tabs.written = Some(layout);
+        self.open_tabs
+            .writer
+            .run("Couldn’t remember the open tabs.".into(), move || {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                hibi_workspace::write_atomic(&path, &value.to_string())
+            });
+    }
+
+    /// Before `next` replaces the open workspace: saves this one's tabs and puts them away. Tabs
+    /// with unsaved text, and files outside the workspace, stay open.
+    pub fn leave_workspace_tabs(&mut self, next: &Path) {
+        if self.open_tabs.folder.is_none() {
+            return;
+        }
+        let Some(root) = self.workspace.as_ref().map(|ws| ws.root.clone()) else {
+            return;
+        };
+        let inside = |path: &Path| path.starts_with(&root) && !path.starts_with(next);
+        if self.ui.prefs.autosave.enabled {
+            for i in 0..self.notes.len() {
+                if matches!(&self.notes[i].origin, Origin::File(path) if inside(path)) {
+                    self.save_now(i);
+                }
+            }
+        }
+        self.remember_tabs(true);
+        let leaving: Vec<Tab> = self
+            .tabs
+            .iter()
+            .copied()
+            .filter(|&tab| match tab {
+                Tab::Blank(_) => true,
+                Tab::Note(i) if self.notes[i].changed() => false,
+                _ => self.tab_path(tab).is_some_and(|path| inside(&path)),
+            })
+            .collect();
+        self.tabs.retain(|tab| !leaving.contains(tab));
+        if self.active.is_some_and(|tab| leaving.contains(&tab)) {
+            self.active = self.tabs.first().copied();
+        }
+        self.settle_split();
+        self.clear_picked();
+        self.forget_closed();
+    }
+
+    /// Opens what the workspace had open. Files that are gone are left out.
+    pub fn restore_tabs(&mut self) {
+        let Some(folder) = &self.open_tabs.folder else {
+            return;
+        };
+        let Some(root) = self.workspace.as_ref().map(|ws| ws.root.clone()) else {
+            return;
+        };
+        // A write from leaving this workspace a moment ago has to land first.
+        self.open_tabs.writer.flush();
+        let Some(saved) = read(&file_for(folder, &root)) else {
+            return;
+        };
+        let before = self.active;
+        let list = |key: &str| saved[key].as_array().cloned().unwrap_or_default();
+        // Positions in the saved list, so a missing file doesn't move the others' places.
+        let opened: Vec<Option<Tab>> = list("tabs")
+            .iter()
+            .map(|path| {
+                // An absolute path replaces the root.
+                let path = root.join(path.as_str()?);
+                if !path.is_file() {
+                    return None;
+                }
+                self.active = None;
+                match self.open_file(&path) {
+                    Ok(()) => self.active,
+                    Err(err) => {
+                        eprintln!("Hibi: Couldn’t reopen {}. {err}", path.display());
+                        None
+                    }
+                }
+            })
+            .collect();
+        let at = |value: &Value| {
+            let position = usize::try_from(value.as_u64()?).ok()?;
+            opened.get(position).copied().flatten()
+        };
+        let pairs = list("splits");
+        let splits = pairs.iter().filter_map(|split| {
+            Some(Split {
+                tabs: [at(&split["left"])?, at(&split["right"])?],
+                side: if split["onRight"].as_bool()? {
+                    Side::Right
+                } else {
+                    Side::Left
+                },
+            })
+        });
+        let splits: Vec<Split> = splits.collect();
+        let views = [0, 1].map(|i| saved["views"][i].as_str().and_then(View::from_id));
+        self.panes.restore(views, splits);
+        self.active = at(&saved["active"])
+            .or_else(|| opened.iter().copied().flatten().next())
+            .or(before)
+            .or_else(|| self.tabs.first().copied());
+        self.settle_split();
+        if let Some(ws) = &mut self.workspace {
+            for folder in list("folders").iter().filter_map(Value::as_str) {
+                if ws.tree.contains(folder) {
+                    ws.tree.set_expanded(folder, true);
+                }
+            }
+        }
+        self.open_tabs.written = self.layout();
+        self.open_tabs.focus = self.active_note().is_some();
+    }
+}

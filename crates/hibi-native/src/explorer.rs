@@ -98,11 +98,12 @@ pub fn menu(s: &mut State, id: &str, at: PointerPress, _: &mut Tx) {
 }
 
 /// Space adds the row under the cursor to the selection or takes it out. The tree would
-/// otherwise open it, as Return does.
+/// otherwise open it, as Return does. Escape drops a group.
 pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let space = matches!(&event.key, Key::Text(t) if t == " ");
     if s.modal()
         || event.mods != Mods::NONE
-        || !matches!(&event.key, Key::Text(t) if t == " ")
+        || !(space || event.key == Key::Escape)
         || !tx.focus_within(crate::workspace::TREE)
     {
         return false;
@@ -115,6 +116,14 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     };
     if ws.tree.editing().is_some() {
         return false;
+    }
+    // Escape narrows a group back to the row under the cursor.
+    if !space {
+        let group = ws.tree.selected().nth(1).is_some();
+        if group {
+            ws.tree.select(&cursor);
+        }
+        return group;
     }
     let on = !ws.tree.is_selected(&cursor);
     ws.tree.set_selected(&cursor, on);

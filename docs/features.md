@@ -21,6 +21,26 @@ file against the last saved copy before writing. Change shortcuts in
 **Settings → Hotkeys**. In Settings, ⌘F or `/` moves to the search field. Quitting with edits asks for confirmation, including
 edits in closed tabs.
 
+## Tabs
+
+⌘-click a tab to add it to a selection and ⇧-click to select a range. ⌘⇧-click
+adds a range, and ⌘⌥⇧← and ⌘⌥⇧→ grow or shrink one from the keyboard. The tab
+on screen is always part of the selection, and selecting shows nothing else.
+⌘-click the tab on screen to take it out and show its neighbor. A plain click,
+Escape, typing or clicking in a note ends the selection.
+
+⌘W closes the selection, dragging one of its tabs brings the others with it,
+and its menu closes, copies the paths of, or shows two of them side by side.
+⌘⇧T reopens what was closed last, all of a group at once, where it was. The
+session notes in the sidebar take the same clicks.
+
+Each workspace remembers its tabs, their order, the one shown, splits, views and
+expanded folders, and brings them back when you open it again. Switching
+workspaces puts one set away and opens the other. Tabs with unsaved text, and
+files from outside the workspace, stay open. This is kept in Hibi's app data, so
+nothing is added to the folder, and renaming or moving the folder starts afresh.
+Caret and scroll positions aren't kept across launches.
+
 ## Page title
 
 The title above a note is its file name. Press Enter or click anywhere else to
@@ -37,7 +57,8 @@ replaces anything, and open tabs keep their text and undo history. Unlike
 Electron, a closed folder also opens when a dragged row rests on it.
 
 ⌘-click adds or removes a row, ⇧-click selects a range and ⇧ with the arrows
-extends it, Space toggles the row under the cursor and ⌘A selects every row.
+extends it, Space toggles the row under the cursor, ⌘A selects every row and
+Escape goes back to one.
 Dragging a selected row moves the whole selection, and its menu opens, copies,
 moves, duplicates or trashes all of it. A group action stops at the first
 failure and says how far it got. Unlike Electron, plain arrows select the row

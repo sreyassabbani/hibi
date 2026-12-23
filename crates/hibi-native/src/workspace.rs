@@ -86,6 +86,11 @@ impl State {
             Err(err) => return self.drop_recent(path, err),
         };
         let entries = scan(&root, self.ui.prefs.all_files)?;
+        // Opening the open folder again leaves its tabs as they are.
+        let arriving = self.workspace.as_ref().is_none_or(|ws| ws.root != root);
+        if arriving {
+            self.leave_workspace_tabs(&root);
+        }
         let watcher = self.watch(&root);
         let name = folder_name(&root);
         if let Some(recents) = &self.recents {
@@ -110,6 +115,9 @@ impl State {
         self.sidebar = true;
         self.keep_error = unreadable.is_some();
         self.error = unreadable;
+        if arriving {
+            self.restore_tabs();
+        }
         self.select_active_in_tree();
         Ok(())
     }
@@ -518,6 +526,7 @@ impl State {
 
     /// Refresh syntax and workspace indexes, and schedule autosave after a user edit.
     pub fn edited(&mut self, i: usize, tx: &mut Tx) {
+        self.clear_picked();
         let now = self.history.now();
         let note = &mut self.notes[i];
         note.follow_edit(now, &self.parser);
@@ -544,6 +553,14 @@ impl State {
             .map(Watcher::drain);
         let mut visible = changes.is_some_and(|c| !c.is_empty() && self.apply_changes(c));
         visible |= self.autosave_tick(now, tx);
+        if std::mem::take(&mut self.open_tabs.focus) && !self.modal() && !self.ui.open {
+            tx.focus_when_shown(self.editor(), false);
+        }
+        self.remember_tabs(false);
+        if let Some(error) = self.open_tabs.writer.take_error() {
+            self.error = Some(error);
+            visible = true;
+        }
         if let Some(error) = self.history.writer.take_error() {
             self.error = Some(error);
             visible = true;

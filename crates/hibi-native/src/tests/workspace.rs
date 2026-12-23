@@ -7,6 +7,7 @@ mod links;
 mod navigation;
 mod resize;
 mod settings;
+mod tabs;
 mod title;
 
 use super::*;

@@ -249,7 +249,8 @@ fn tab_menus_close_the_right_tabs() {
             "close-others",
             "close-right",
             "close-left",
-            "split-right"
+            "split-right",
+            "reopen"
         ]
     );
     choose(&mut rt, "close-right");

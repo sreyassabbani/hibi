@@ -162,6 +162,30 @@ impl Default for Place {
     }
 }
 
+impl Panes {
+    /// Every pair of tabs shown side by side, on screen or not.
+    pub fn splits(&self) -> impl Iterator<Item = Split> {
+        self.split.iter().chain(&self.parked).copied()
+    }
+
+    pub fn views(&self) -> [View; 2] {
+        self.views
+    }
+
+    /// Takes on saved views and pairs. `State::settle_split` shows the pair in use.
+    pub fn restore(&mut self, views: [Option<View>; 2], splits: Vec<Split>) {
+        for (kept, view) in self.views.iter_mut().zip(views) {
+            *kept = view.unwrap_or(*kept);
+        }
+        for split in splits {
+            let shared = |other: &Split| other.tabs.iter().any(|tab| split.tabs.contains(tab));
+            if !self.splits().any(|other| shared(&other)) {
+                self.parked.push(split);
+            }
+        }
+    }
+}
+
 impl State {
     /// The side in use.
     pub fn side(&self) -> Side {
@@ -261,7 +285,7 @@ impl State {
     }
 
     /// Gives the keyboard to the editor of the side in use, without scrolling to its caret.
-    fn focus_side(&mut self, tx: &mut Tx) {
+    pub(crate) fn focus_side(&mut self, tx: &mut Tx) {
         if self.active_note().is_some() {
             self.panes.keeps_place.set(true);
             tx.focus(self.editor(), false);
@@ -852,6 +876,7 @@ fn editor(
         .on_any_press(move |s: &mut State, button, point, tx: &mut Tx| {
             if inside(&point) && !s.modal() {
                 s.block_drag.deselect();
+                s.clear_picked();
                 if formatted && button == rune::PointerButton::Primary {
                     let active = s.notes[index].active_lines();
                     s.notes[index].frozen_reveal.get_or_insert(active);

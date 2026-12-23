@@ -598,6 +598,7 @@ dependencies = [
  "pbkdf2",
  "regex",
  "rune",
+ "rune-headless",
  "rune-kit",
  "serde_json",
  "sha2",

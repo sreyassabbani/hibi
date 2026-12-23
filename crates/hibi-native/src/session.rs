@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use hibi_lezer_md::{Parser, Span as Node};
 use hibi_workspace::Recents;
 use rune::{TextEdit, Tx, Waker};
-use rune_kit::shell::{TabDragState, TabReorder};
+use rune_kit::shell::TabDragState;
 
 use crate::menus::Menus;
 use crate::palette::Palette;
@@ -280,6 +280,9 @@ pub struct State {
     pub backlinks: Backlinks,
     pub menus: Menus,
     pub explorer: crate::explorer::Explorer,
+    pub open_tabs: crate::open_tabs::OpenTabs,
+    /// Selections of several tabs or notes, and the tabs closed lately.
+    pub multi: crate::tabs::Tabs,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
     pub trash: fn(&Path) -> std::io::Result<()>,
 }
@@ -329,6 +332,8 @@ impl State {
             backlinks: Backlinks::default(),
             menus: Menus::default(),
             explorer: Default::default(),
+            multi: Default::default(),
+            open_tabs: Default::default(),
             trash: hibi_workspace::ops::trash,
         };
         if let Some(path) = path {
@@ -410,7 +415,9 @@ impl State {
     }
 
     /// Waits for app data still being written, as before quitting.
-    pub fn flush_writes(&self) {
+    pub fn flush_writes(&mut self) {
+        self.remember_tabs(true);
+        self.open_tabs.writer.flush();
         self.history.writer.flush();
         self.recovery.writer.flush();
     }
@@ -599,6 +606,7 @@ impl State {
     }
 
     pub fn focus_active(&mut self, tx: &mut Tx) {
+        self.clear_picked();
         self.settle_split();
         let mut remaining = crate::snapshot::BUDGET;
         for (i, note) in self.notes.iter_mut().enumerate() {
@@ -638,13 +646,6 @@ impl State {
         }
     }
 
-    pub fn select_tab(&mut self, key: &str, tx: &mut Tx) {
-        if let Some(&tab) = self.tabs.iter().find(|t| t.key() == key) {
-            self.active = Some(tab);
-            self.focus_active(tx);
-        }
-    }
-
     pub fn cycle(&mut self, delta: isize, tx: &mut Tx) {
         if let Some(i) = self.tabs.iter().position(|t| Some(*t) == self.active) {
             let next = (i as isize + delta).rem_euclid(self.tabs.len() as isize);
@@ -654,47 +655,30 @@ impl State {
     }
 
     pub fn close_tab(&mut self, key: &str, tx: &mut Tx) {
-        let Some(i) = self.tabs.iter().position(|t| t.key() == key) else {
-            return;
-        };
-        let tab = self.tabs.remove(i);
-        if self.active == Some(tab) {
-            self.active = self.tabs.get(i).or_else(|| self.tabs.last()).copied();
+        if let Some(&tab) = self.tabs.iter().find(|t| t.key() == key) {
+            self.close_tabs(&[tab], tx);
         }
-        self.focus_active(tx);
     }
 
     /// Closes every tab whose position `keep` refuses, then shows `tab` if the active one closed.
     pub fn keep_tabs(&mut self, tab: Tab, keep: impl Fn(usize) -> bool, tx: &mut Tx) {
-        let mut position = 0;
-        self.tabs.retain(|_| {
-            position += 1;
-            keep(position - 1)
-        });
-        if self
-            .active
-            .is_none_or(|active| !self.tabs.contains(&active))
-        {
+        let refused: Vec<Tab> = (self.tabs.iter().enumerate())
+            .filter(|(position, _)| !keep(*position))
+            .map(|(_, &tab)| tab)
+            .collect();
+        if self.active.is_none_or(|active| refused.contains(&active)) {
             self.active = Some(tab);
         }
-        self.focus_active(tx);
+        self.close_tabs(&refused, tx);
     }
 
+    /// Closes the selected tabs, or else the one on screen.
     pub fn close_active(&mut self, tx: &mut Tx) {
-        if let Some(tab) = self.active {
-            self.close_tab(&tab.key(), tx);
-        }
-    }
-
-    pub fn reorder(&mut self, change: TabReorder, _: &mut Tx) {
-        if self
-            .tabs
-            .get(change.from)
-            .is_some_and(|t| t.key() == change.id)
-            && change.to < self.tabs.len()
-        {
-            let tab = self.tabs.remove(change.from);
-            self.tabs.insert(change.to, tab);
+        let picked = self.picked_tabs();
+        if !picked.is_empty() {
+            self.close_tabs(&picked, tx);
+        } else if let Some(tab) = self.active {
+            self.close_tabs(&[tab], tx);
         }
     }
 }
