@@ -226,7 +226,6 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let hide_icons = s.ui.prefs.hide_md_icons;
     let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
     let mut groups = Vec::new();
-    let mut paired = vec![None::<bool>; titles.len()]; // Some(is_active_split)
     let mut idx = 0;
     while idx < titles.len() {
         let tab = titles[idx].0;
@@ -258,54 +257,52 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 )
                 .color(accent),
             );
-            paired[idx] = Some(is_active);
-            paired[idx + 1] = Some(is_active);
             idx += 2;
             continue;
         }
         idx += 1;
     }
-    let partner_tint = k.c.surface_base;
-    let items = titles
-        .iter()
-        .enumerate()
-        .map(|(i, (tab, (raw_title, changed)))| {
-            let tab = *tab;
-            let is_note = matches!(tab, Tab::Note(_));
-            let title = ui::display_name(raw_title, is_note && hide_ext).to_owned();
-            let self_split = s
-                .split_of(tab)
-                .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
-            let mut item = TabItem::new(tab.key(), title.clone())
-                .status(changed.then_some(TabItemStatus::Unread))
-                .close_label(format!("Close {title}"));
-            let bare = !self_split && is_note && hide_icons && ui::is_md(raw_title);
-            if self_split {
-                item = item.icon(&icons::COLUMNS);
-            } else if bare {
-                // Rune draws a placeholder without one. `flush_left` takes its space back.
-                item = item.avatar(el().size(0.0, 0.0));
+    let (idle, idle_hover) = ui::idle_tab(&s.ui.scheme(cx.system_dark()).colors);
+    // Rune paints the close and status slot as the strip's colour under the hover wash, so both
+    // are opaque and match the tab.
+    let mut strip_kit = k.clone();
+    strip_kit.c.hover = idle_hover;
+    let items = titles.iter().map(|(tab, (raw_title, changed))| {
+        let tab = *tab;
+        let is_note = matches!(tab, Tab::Note(_));
+        let title = ui::display_name(raw_title, is_note && hide_ext).to_owned();
+        let self_split = s
+            .split_of(tab)
+            .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
+        let mut item = TabItem::new(tab.key(), title.clone())
+            .status(changed.then_some(TabItemStatus::Unread))
+            .close_label(format!("Close {title}"));
+        let bare = !self_split && is_note && hide_icons && ui::is_md(raw_title);
+        if self_split {
+            item = item.icon(&icons::COLUMNS);
+        } else if bare {
+            // Rune draws a placeholder without one. `flush_left` takes its space back.
+            item = item.avatar(el().size(0.0, 0.0));
+        } else {
+            item = item.icon(&icons::FILE_TEXT);
+        }
+        let is_selected = s.active == Some(tab);
+        item.decorate(move |el, density| {
+            let el = if bare && density != TabDensity::IconOnly {
+                flush_left(el)
             } else {
-                item = item.icon(&icons::FILE_TEXT);
-            }
-            let pair = paired[i];
-            let is_selected = s.active == Some(tab);
-            item.decorate(move |el, density| {
-                let el = if bare && density != TabDensity::IconOnly {
-                    flush_left(el)
-                } else {
-                    el
-                };
-                let el = if pair == Some(true) && !is_selected {
-                    el.fill(partner_tint).radius(metrics::RADIUS_CONTROL)
-                } else {
-                    el
-                };
-                el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-                    menus::open(s, Target::Tab(tab), at);
-                })
+                el
+            };
+            let el = if is_selected {
+                el
+            } else {
+                el.fill(idle).radius(metrics::RADIUS_CONTROL)
+            };
+            el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+                menus::open(s, Target::Tab(tab), at);
             })
-        });
+        })
+    });
     let plus = tool(
         "new-tab",
         &commands::with_shortcut(s, "New tab", "new-tab"),
@@ -325,6 +322,8 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .groups(groups)
         .active(active.as_deref())
         .label("Documents")
+        // A status slot shows at rest, in the colour the strip says is under it.
+        .fill(idle)
         .words(TabWords {
             unread: "Unsaved changes",
             ..Default::default()
@@ -342,7 +341,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .on_close(State::close_tab)
         .trailing_action(plus);
     // The layer carries a tab dragged off the strip.
-    crate::split_drag::strip(strip).build_layered(k, overlays)
+    crate::split_drag::strip(strip).build_layered(&strip_kit, overlays)
 }
 
 /// Takes the empty icon's space out of a tab, so its title starts at the left.

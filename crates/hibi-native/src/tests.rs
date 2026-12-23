@@ -1203,3 +1203,40 @@ fn typing_and_deleting_in_a_paragraph_reparses_only_it() {
     check(&mut rt, local, "undo everything");
     assert_eq!(rt.state.notes[0].edit.text, original);
 }
+
+#[test]
+fn idle_tabs_are_filled_and_their_close_button_matches() {
+    let mut rt = samples();
+    rt.click("new-tab");
+    settle(&mut rt);
+    let (rest, hovered) = ui::idle_tab(&rt.state.ui.scheme(true).colors);
+    assert_ne!(rest, hovered);
+    // Painting layers can move a channel by a rounding step.
+    let bytes = |c: Color| [c.r, c.g, c.b, c.a].map(|v| (v * 1000.0).round() as u16);
+    let fill = |rt: &Runtime<State>, path: &str| {
+        let elements = rt.elements();
+        elements
+            .iter()
+            .find(|e| e.path.ends_with(path))
+            .unwrap_or_else(|| panic!("{path}"))
+            .effective_fill
+            .map(bytes)
+    };
+    let (rest, hovered) = (bytes(rest), bytes(hovered));
+    // The first tab is no longer the current one.
+    assert_eq!(fill(&rt, "t-note-0"), Some(rest));
+    let tab = rt
+        .elements()
+        .iter()
+        .find(|e| e.path.ends_with("t-note-0"))
+        .unwrap()
+        .rect;
+    rt.pointer_move(tab[0] + 10.0, tab[1] + tab[3] / 2.0);
+    settle(&mut rt);
+    assert_eq!(fill(&rt, "t-note-0"), Some(hovered));
+    assert_eq!(fill(&rt, "t-note-0/pill/status/ground-base"), Some(rest));
+    assert_eq!(
+        fill(&rt, "t-note-0/pill/status/ground-hover"),
+        Some(hovered)
+    );
+}

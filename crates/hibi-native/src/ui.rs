@@ -39,6 +39,25 @@ fn hover(theme: &Colors) -> Color {
     }
 }
 
+/// The opaque fills of a tab that isn't the current one, at rest and under the pointer. The
+/// resting one is the usual hover colour, and hover goes halfway from it to the current tab's.
+pub fn idle_tab(theme: &Colors) -> (Color, Color) {
+    let rest = blend(color(theme.background), hover(theme), 1.0);
+    (rest, blend(rest, color(theme.active), 0.5))
+}
+
+/// `top` at `amount` of its alpha painted over the opaque `under`.
+fn blend(under: Color, top: Color, amount: f32) -> Color {
+    let a = top.a * amount;
+    let mix = |under: f32, top: f32| under + (top - under) * a;
+    Color {
+        r: mix(under.r, top.r),
+        g: mix(under.g, top.g),
+        b: mix(under.b, top.b),
+        a: 1.0,
+    }
+}
+
 // Every field is named, without a `..` fallback: a colour left to Rune's neutral theme shows up
 // as an off-palette grey box, so a colour Rune adds later has to be chosen here too.
 fn palette(theme: &Colors) -> Palette {
