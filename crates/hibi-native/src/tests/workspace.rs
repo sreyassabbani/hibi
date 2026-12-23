@@ -3,6 +3,7 @@
 mod explorer;
 mod files;
 mod history;
+mod indexes;
 mod links;
 mod navigation;
 mod remote;
