@@ -3,7 +3,7 @@
 //! The rules follow Electron's `addons/documentation/site.ts` and `site/main.tsx`.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -305,27 +305,31 @@ fn overview(path: &str) -> bool {
 }
 
 fn tree(pages: &[Page], home: usize) -> Vec<Item> {
+    // Looked up once per folder, so a large workspace isn't searched page by page.
+    let mut exact: HashMap<&str, usize> = HashMap::new();
+    let mut first_in: HashMap<&str, usize> = HashMap::new();
+    for (index, page) in pages.iter().enumerate() {
+        exact.entry(&page.path).or_insert(index);
+        for (end, _) in page.path.match_indices('/') {
+            first_in.entry(&page.path[..end]).or_insert(index);
+        }
+    }
+    // Where each folder sits among its parent's items.
+    let mut placed: HashMap<String, usize> = HashMap::new();
     let mut tree = Vec::new();
     for (index, page) in pages.iter().enumerate() {
         let parts: Vec<&str> = page.path.split('/').collect();
         let mut items = &mut tree;
         for depth in 1..parts.len() {
             let folder = parts[..depth].join("/");
-            let found = items
-                .iter()
-                .position(|item| matches!(item, Item::Folder { path, .. } if *path == folder));
-            let at = found.unwrap_or_else(|| {
-                let named = |name: &str| {
-                    let wanted = format!("{folder}/{name}");
-                    pages.iter().position(|page| page.path == wanted)
-                };
+            let at = placed.get(&folder).copied().unwrap_or_else(|| {
+                let named = |name: &str| exact.get(format!("{folder}/{name}").as_str()).copied();
                 let overview = named("README.md").or_else(|| named("index.md"));
-                let inside = format!("{folder}/");
+                placed.insert(folder.clone(), items.len());
                 items.push(Item::Folder {
                     label: overview
                         .map_or_else(|| parts[depth - 1].to_owned(), |i| pages[i].title.clone()),
-                    target: overview
-                        .or_else(|| pages.iter().position(|page| page.path.starts_with(&inside))),
+                    target: overview.or_else(|| first_in.get(folder.as_str()).copied()),
                     path: folder.clone(),
                     children: Vec::new(),
                 });
@@ -618,6 +622,113 @@ mod tests {
         assert!(
             matches!(&tree[1], Item::Folder { label, target: Some(1), .. } if label == "README")
         );
+    }
+
+    /// Each folder's path, label and target, and the pages, in the order shown.
+    fn outline(items: &[Item], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Item::Page(i) => out.push(i.to_string()),
+                Item::Folder {
+                    path,
+                    label,
+                    target,
+                    children,
+                } => {
+                    out.push(format!("{path} {label} {target:?} {{"));
+                    outline(children, out);
+                    out.push("}".into());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn folder_targets_and_order_hold_across_nesting_and_interleaving() {
+        let page = |path: &str| Page {
+            path: path.into(),
+            title: format!("T {path}"),
+            description: String::new(),
+            body: String::new(),
+            headings: Vec::new(),
+        };
+        let pages = [
+            "b/deep/er/x.md",
+            "a/z.md",
+            "b/c.md",
+            "a/index.md",
+            "b/deep/index.md",
+            "a/README.md",
+            "ab/y.md",
+            "café/ü.md",
+            "a/sub/readme.md",
+            "top.md",
+            "b/deep/er/y.md",
+        ]
+        .map(page);
+        let mut out = Vec::new();
+        outline(&tree(&pages, 9), &mut out);
+        assert_eq!(
+            out,
+            [
+                "9",
+                "b b Some(0) {",
+                "b/deep T b/deep/index.md Some(4) {",
+                "4",
+                "b/deep/er er Some(0) {",
+                "0",
+                "10",
+                "}",
+                "}",
+                "2",
+                "}",
+                // README.md wins over index.md, and the two lead the level in page order.
+                "a T a/README.md Some(5) {",
+                "3",
+                "5",
+                "1",
+                // Only the two spellings Electron looks for name a folder.
+                "a/sub sub Some(8) {",
+                "8",
+                "}",
+                "}",
+                "ab ab Some(6) {",
+                "6",
+                "}",
+                "café café Some(7) {",
+                "7",
+                "}",
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "timing probe"]
+    fn probe_site_tree() {
+        let page = |path: String| Page {
+            title: path.clone(),
+            path,
+            description: String::new(),
+            body: String::new(),
+            headings: Vec::new(),
+        };
+        for n in [1000, 5000, 20000] {
+            let flat: Vec<Page> = (0..n)
+                .map(|i| page(format!("f{:04}/n{i}.md", i / 20)))
+                .collect();
+            let wide: Vec<Page> = (0..n).map(|i| page(format!("f{i:05}/n.md"))).collect();
+            let deep: Vec<Page> = (0..n)
+                .map(|i| page(format!("a/b/c/d/e/f/g/h/i/j/k/l/{}/n{i}.md", i / 50)))
+                .collect();
+            for (name, pages) in [("folders of 20", flat), ("one each", wide), ("deep", deep)] {
+                let start = std::time::Instant::now();
+                let tree = tree(&pages, 0);
+                let took = start.elapsed();
+                let mut order = Vec::new();
+                flatten(&tree, &mut order);
+                println!("tree {n} {name}: {took:?} ({})", order.len());
+            }
+        }
     }
 
     #[test]
