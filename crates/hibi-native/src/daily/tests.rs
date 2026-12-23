@@ -421,6 +421,47 @@ fn the_switches_save_and_the_log_waits_for_daily_notes() {
     });
 }
 
+#[test]
+fn its_shortcut_can_be_recorded_only_where_daily_notes_are_on() {
+    let dir = vault();
+    let mut rt = open(&dir, false, false, false);
+    let hotkeys = |rt: &mut Runtime<State>| {
+        rt.click("settings-hotkeys");
+        rt.frame(DT);
+        rt.click("hotkey-filter");
+        typed(rt, "daily");
+    };
+    command(&mut rt, ',');
+    hotkeys(&mut rt);
+    let disabled = |rt: &Runtime<State>| {
+        let elements = rt.elements();
+        let el = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some("hotkey-open-today"));
+        el.expect("its row").disabled
+    };
+    assert!(disabled(&rt));
+    rt.click("hotkey-open-today");
+    rt.frame(DT);
+    assert!(!rt.state.ui.recording());
+
+    // Its row leads to the switch, which enables it.
+    rt.click("hotkey-turn-on-daily");
+    rt.frame(DT);
+    rt.settle_all();
+    assert_eq!(rt.state.ui.section, Section::Workspace);
+    rt.click("ws-daily-notes");
+    rt.frame(DT);
+    assert!(crate::daily::enabled(&rt.state));
+    rt.state.ui.hotkey_filter = Default::default();
+    hotkeys(&mut rt);
+    assert!(!disabled(&rt));
+    assert!(rt.find("hotkey-turn-on-daily").is_none());
+    rt.click("hotkey-open-today");
+    rt.frame(DT);
+    assert!(rt.state.ui.recording());
+}
+
 const EMPTY: &str = "%% LIST CREATED %%\n%% END %%\n%% LIST MODIFIED %%\n%% END %%\n%% LIST DELETED %%\n%% END %%\n";
 
 fn lists(created: &[&str], modified: &[&str], deleted: &[&str]) -> String {

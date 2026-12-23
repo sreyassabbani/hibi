@@ -268,9 +268,9 @@ static COMMANDS: &[Command] = &{
         command(
             "open-today",
             "File",
-            "Open Today’s Note",
+            "Open Today’s Daily Note",
             "file",
-            "Open today’s note",
+            "Open today’s daily note",
             "",
             guarded!(crate::daily::open_today),
         ),
@@ -290,7 +290,13 @@ static COMMANDS: &[Command] = &{
             "edit",
             "Find in document",
             "mod+f",
-            guarded!(crate::editor_find::open),
+            guarded!(|s: &mut State, tx: &mut Tx| {
+                if s.ui.open {
+                    crate::settings::find(s, tx);
+                } else {
+                    crate::editor_find::open(s, tx);
+                }
+            }),
         ),
         command(
             "replace",
@@ -848,7 +854,8 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.history.open() {
         return crate::history::on_key(s, event, tx);
     }
-    if crate::editor_find::on_key(s, event, tx)
+    if crate::settings::on_key(s, event, tx)
+        || crate::editor_find::on_key(s, event, tx)
         || crate::modes::key(s, event, tx)
         || crate::slash::on_key(s, event, tx)
         || crate::daily::menu::on_key(s, event, tx)

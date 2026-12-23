@@ -422,3 +422,126 @@ fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
         "{\n  \"buildRecipe\": \"build\"\n}\n"
     );
 }
+
+fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(DT);
+}
+
+fn typed(rt: &mut Runtime<State>, text: &str) {
+    rt.ime(Ime::Commit(text.into()));
+    rt.frame(DT);
+}
+
+#[test]
+fn find_and_slash_move_to_the_settings_search() {
+    let path = temp_prefs("search-keys");
+    let mut rt = with_prefs(&path);
+    let slash = || Key::Text("/".into());
+    command(&mut rt, ',');
+    rt.click("settings-hotkeys");
+    rt.frame(DT);
+    press(&mut rt, slash(), Mods::default());
+    typed(&mut rt, "status");
+    assert_eq!(rt.state.ui.search.text, "status", "the slash isn’t typed");
+
+    // From another field, Find selects the old query and a slash is only text.
+    rt.click("hotkey-filter");
+    rt.frame(DT);
+    press(&mut rt, slash(), Mods::default());
+    typed(&mut rt, "tab");
+    assert_eq!(rt.state.ui.search.text, "status");
+    assert!(rt.state.ui.hotkey_filter.text.ends_with("tab"));
+    command(&mut rt, 'f');
+    typed(&mut rt, "zen");
+    assert_eq!(rt.state.ui.search.text, "zen");
+    assert!(rt.state.ui.open && rt.find("editor-find").is_none());
+
+    // An open menu closes rather than staying up behind the field.
+    for find in [slash(), Key::Command('f')] {
+        rt.click("search-section-settings-appearance");
+        rt.frame(DT);
+        rt.click("dark-scheme-trigger");
+        rt.frame(DT);
+        assert!(rt.find("dark-scheme-option-nord").is_some());
+        let mods = match find {
+            Key::Command(_) => Mods::CMD,
+            _ => Mods::default(),
+        };
+        press(&mut rt, find, mods);
+        typed(&mut rt, "zen");
+        rt.settle_all();
+        assert!(rt.find("dark-scheme-option-nord").is_none());
+        assert_eq!(rt.state.ui.search.text, "zen");
+    }
+
+    // Neither key does this over a note.
+    rt.click("settings-back");
+    rt.frame(DT);
+    command(&mut rt, 'f');
+    assert!(rt.find("editor-find").is_some());
+    assert_eq!(rt.state.ui.search.text, "zen");
+    cleanup(&path);
+}
+
+#[test]
+fn code_in_a_sentence_has_room_and_a_path_has_no_chip() {
+    let mut rt = Runtime::new(
+        (),
+        |_: &(), _| {
+            let theme = colors("catppuccin-frappe");
+            let row = |key: &str| rune::text("No justfile here").key(key.to_owned());
+            rune::col()
+                .items_start()
+                .child(crate::ui::code(row("code"), 3..11, &theme))
+                .child(crate::ui::path(row("path"), 3..11, &theme))
+        },
+        (400.0, 100.0),
+        Env::new(true, 2.0),
+    );
+    rt.frame(0.0);
+    let width = |key: &str| {
+        let elements = rt.elements();
+        let el = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        el.unwrap().text_size.unwrap()[0]
+    };
+    // The same letters in the same face, so the difference is the chip's padding.
+    let room = width("code") - width("path");
+    assert!((room - 8.0).abs() < 0.6, "the chip reserved {room} pt");
+}
+
+#[test]
+fn a_workspace_page_is_named_in_the_title_bar_and_leads_back_to_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("thoughts");
+    std::fs::create_dir_all(&ws).unwrap();
+    let mut rt = with_prefs(&dir.path().join("preferences.json"));
+    rt.update(|s: &mut State, tx| s.switch_workspace(&ws, tx));
+    rt.frame(DT);
+    command(&mut rt, ',');
+    let rect = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements();
+        let el = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        el.unwrap_or_else(|| panic!("no element {key}")).rect
+    };
+    let title = rect(&rt, "settings-title");
+    rt.click("settings-workspace");
+    rt.frame(DT);
+    rt.click("workspace-item-0");
+    rt.frame(DT);
+    assert!(rt.find("settings-title").is_none());
+    let bar = rect(&rt, "toolbar");
+    for key in ["ws-settings-back", "ws-settings-name", "ws-settings-path"] {
+        let [_, y, width, height] = rect(&rt, key);
+        assert!(width > 0.0 && y >= bar[1] && y + height <= bar[1] + bar[3]);
+    }
+    // The button's label starts where the title did.
+    let back = rect(&rt, "ws-settings-back")[0] + hibi_theme::metrics::SPACE_2;
+    assert!((back - title[0]).abs() < 0.6, "{back} and {}", title[0]);
+
+    rt.click("ws-settings-back");
+    rt.frame(DT);
+    assert!(rt.state.ui.selected_workspace.is_none());
+    assert!(rt.find("settings-title").is_some());
+    assert!(rt.find("workspace-item-0").is_some());
+}

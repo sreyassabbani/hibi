@@ -18,7 +18,7 @@ Ctrl+Tab and Ctrl+Shift+Tab cycle tabs, and ⌘⌥← and ⌘⌥→ also switch 
 ⌘W closes a tab and ⌘/ toggles the sidebar. Reopening a closed
 note restores its edits and undo history. ⌘S saves a note. Autosave checks the
 file against the last saved copy before writing. Change shortcuts in
-**Settings → Hotkeys**. Quitting with edits asks for confirmation, including
+**Settings → Hotkeys**. In Settings, ⌘F or `/` moves to the search field. Quitting with edits asks for confirmation, including
 edits in closed tabs.
 
 ## Page title
@@ -128,7 +128,9 @@ are none.
   `in 3 days` or `dec 14`, or a date such as `12.20`. Accepting writes the date.
 - **Quick Open** finds days by the same names, and opens or creates their notes.
   A note whose name starts with what you typed comes first.
-- **Open today’s note** creates the note empty if it is missing.
+- **Open today’s daily note** creates the note empty if it is missing. It has no
+  shortcut until you record one in **Settings → Hotkeys**. The shortcut is the
+  same in every workspace, and can be recorded while the open one has daily notes.
 
 **Daily log** ends today's note with the notes created, modified and deleted
 today, as `%% LIST CREATED %%`, `%% LIST MODIFIED %%` and `%% LIST DELETED %%`

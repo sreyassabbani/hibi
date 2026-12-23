@@ -166,7 +166,7 @@ settings! {
         build_recipe: Option<String> = None, "buildRecipe";
         export_recipe: Option<String> = None, "exportRecipe";
         clean_recipe: Option<String> = None, "cleanRecipe";
-        /// `@` links to daily notes and Open today's note.
+        /// `@` links to daily notes and Open today's daily note.
         daily_notes: bool = false, "dailyNotes";
         /// Today's note lists the notes changed today. Only with daily notes on.
         daily_log: bool = false, "dailyLog";

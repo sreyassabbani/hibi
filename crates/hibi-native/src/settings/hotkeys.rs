@@ -11,13 +11,14 @@ use std::rc::Rc;
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, Icon, Shortcut, ShortcutError, TextStyle, Tx, col, row, text};
 use rune_kit::{
-    Button, Dialog, IconButton, IconButtonVariant, Kit, ShortcutRecorder, ShortcutRecorderState,
-    TextInput, glyphs, shortcut_error_message,
+    Button, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Link, ShortcutRecorder,
+    ShortcutRecorderState, TextInput, glyphs, shortcut_error_message,
 };
 
-use super::{change, group};
+use super::{change, detail_text, group, workspaces};
 use crate::commands::{self, Keymap};
 use crate::session::State;
+use crate::workspace::folder_name;
 use crate::{SANS, color, icons};
 
 /// Gives command `command` the shortcut `shortcut` (or none), if Electron's rules allow it, and
@@ -140,6 +141,20 @@ fn icon_button(
     button.build(k).key(key).help(label)
 }
 
+/// Under a command that needs daily notes while the open workspace has none: where to turn them
+/// on. The shortcut itself is the same in every workspace.
+fn needs_daily_notes(s: &State, theme: &Colors, k: &Kit) -> El {
+    let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
+        return detail_text(theme, "Needs a workspace with daily notes.");
+    };
+    Link::new(format!("Turn on daily notes in {}", folder_name(&root)))
+        .control_size(ControlSize::Small)
+        .truncate()
+        .on_press(move |s: &mut State, tx: &mut Tx| workspaces::open_daily(s, root.clone(), tx))
+        .build(k)
+        .key("hotkey-turn-on-daily")
+}
+
 pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     if s.ui.confirm_hotkey_reset {
         confirm_reset(k, overlays);
@@ -181,6 +196,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
         .h(control_height)
         .key("hotkey-reset-all");
 
+    let daily_notes = crate::daily::enabled(s);
     let mut rows = Vec::new();
     for (i, info) in commands::all().iter().enumerate() {
         let haystack = format!("{} {}", info.category, info.name).to_lowercase();
@@ -193,6 +209,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                 .cloned()
                 .unwrap_or_else(|| ShortcutRecorderState::new(s.ui.keymap.shortcut(i).cloned()));
         let owners = owners.clone();
+        let available = info.available(daily_notes);
         let recorder = ShortcutRecorder::new(
             format!("hotkey-{}", info.id),
             &state,
@@ -200,6 +217,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
         )
         .label(info.name)
         .width(260.0)
+        .disabled(!available)
         .on_change(move |s: &mut State, shortcut, _: &mut Tx| apply(s, i, shortcut))
         .error_message(move |error, shortcut| match (error, shortcut) {
             (ShortcutError::Conflict, Some(shortcut)) => {
@@ -213,12 +231,16 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                 .map_or_else(|| shortcut_error_message(error, shortcut), str::to_owned),
         })
         .build(k);
-        let copy = text(info.name)
+        let name = text(info.name)
+            .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
+            .color(if available { ink } else { muted.alpha(0.6) })
+            .wrap();
+        let copy = col()
             .grow(1.0)
             .min_w(0.0)
-            .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
-            .color(ink)
-            .wrap();
+            .gap(3.0)
+            .child(name)
+            .children((!available).then(|| needs_daily_notes(s, theme, k)));
         let at_default = s.ui.keymap.is_default(i);
         let unassigned = s.ui.keymap.shortcut(i).is_none();
         rows.push(
@@ -230,7 +252,12 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                 .gap(metrics::SPACE_3)
                 .center_y()
                 .child(copy)
-                .child(recorder)
+                // Rune Kit draws a disabled recorder like any other.
+                .child(if available {
+                    recorder
+                } else {
+                    recorder.opacity(0.5)
+                })
                 .child(
                     icon_button(
                         k,

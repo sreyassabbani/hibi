@@ -86,7 +86,9 @@ building buttons out of rows.
   can't be undone.
 - Settings get a label, not a paragraph. Add help text only when the label can't
   say what would surprise someone.
-- Paths and code use the inline-code style, with `~` for the home folder.
+- Code inside a sentence is a chip, drawn by `ui::code`. A path beside the name or label it
+  belongs to is small grey monospace with no chip, drawn by `ui::path`, with `~` for the home
+  folder. Don't draw a chip with `Span::bg`: it reserves no room and touches the words around it.
 
 ## Keeping changes small
 

@@ -1,9 +1,12 @@
 //! The look shared by every screen: Rune Kit dressed in Hibi's tokens, and the few pieces of
 //! interface that more than one screen draws.
 
+use std::ops::Range;
+
 use hibi_theme::{Appearance, Colors, Colorscheme, Rgba8, metrics, motion, type_scale};
 use rune::{
-    Anim, Blend, Color, Curve, Easing, El, Icon, Shadow, TextStyle, Velocity, el, icon, row,
+    Anim, Blend, Color, Curve, Easing, El, Icon, Shadow, Span, SpanBox, SpanStyle, TextStyle,
+    Velocity, el, icon, row,
 };
 use rune_kit::{
     Button, ButtonVariant, DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette,
@@ -235,6 +238,32 @@ pub fn danger_button(k: &Kit, label: &str) -> Button {
 pub fn case(lower: bool, text: impl Into<String>) -> String {
     let text = text.into();
     if lower { text.to_lowercase() } else { text }
+}
+
+/// Shows `range` of a text element as code inside a sentence: small monospace in a chip.
+///
+/// The chip is a [`SpanBox`], whose padding takes up room in the line. A `Span::bg` only paints
+/// wider than its text, so its chip covers the space on each side and touches the next word.
+pub fn code(text: El, range: Range<usize>, theme: &Colors) -> El {
+    let chip = SpanBox::new()
+        .bg(color(theme.muted).alpha(0.14))
+        .pad(4.0)
+        .radius(4.0);
+    monospace(text, &range, color(theme.ink)).span_box(range, chip)
+}
+
+/// Shows `range` of a text element as a path: small grey monospace, with no chip. For a path that
+/// is there for reference, beside the name or label it belongs to.
+pub fn path(text: El, range: Range<usize>, theme: &Colors) -> El {
+    monospace(text, &range, color(theme.muted).alpha(0.75))
+}
+
+fn monospace(text: El, range: &Range<usize>, ink: Color) -> El {
+    text.spans([Span::new(range.start, range.end)
+        .mono()
+        .size(type_scale::XS)
+        .color(ink)])
+        .span_styles([SpanStyle::new(range.start, range.end).family(type_scale::FONT_MONO)])
 }
 
 /// How a highlight moves: a CSS transition. An interrupted one starts again from where it is.

@@ -239,6 +239,17 @@ fn settings_scene(s: &mut State, mode: Mode, section: settings::Section) {
     s.samples();
 }
 
+/// Settings over a workspace without daily notes, with another one known.
+fn settings_workspace_scene(s: &mut State, section: settings::Section) {
+    daily::scene(s);
+    let root = s.workspace.as_ref().unwrap().root.clone();
+    s.ui.prefs.edit_workspace(&root, |w| w.daily_notes = false);
+    s.recent = vec![root, "/Users/me/courses/math-3012".into()];
+    s.ui.prefs.mode = Mode::Dark;
+    s.ui.open = true;
+    s.ui.section = section;
+}
+
 fn app(state: State) -> App<State> {
     let menu = commands::menu(&state.ui.keymap, false, daily::enabled(&state));
     let slot = state.ui.menu_slot.clone();
@@ -360,6 +371,17 @@ fn app(state: State) -> App<State> {
             }),
             ("settings-workspace-dark", |s| {
                 settings_scene(s, Mode::Dark, settings::Section::Workspace)
+            }),
+            ("settings-workspace-list", |s| {
+                settings_workspace_scene(s, settings::Section::Workspace)
+            }),
+            ("settings-workspace-page", |s| {
+                settings_workspace_scene(s, settings::Section::Workspace);
+                s.ui.selected_workspace = s.workspace.as_ref().map(|ws| ws.root.clone());
+            }),
+            ("settings-hotkeys-daily-off", |s| {
+                settings_workspace_scene(s, settings::Section::Hotkeys);
+                s.ui.hotkey_filter = rune::TextEdit::new("to");
             }),
             ("settings-about", |s| {
                 settings_scene(s, Mode::Light, settings::Section::About)

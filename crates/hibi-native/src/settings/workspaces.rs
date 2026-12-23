@@ -2,23 +2,23 @@
 
 use std::path::PathBuf;
 
-use hibi_theme::{Colors, metrics, type_scale};
-use rune::{Current, El, FileDialogOptions, TextStyle, Tx, col, icon, row, text};
+use hibi_theme::{Colors, metrics};
+use rune::{Current, El, FileDialogOptions, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, ListRow, Select, SelectAppearance, SelectOption,
     Switch,
 };
 
 use super::{
-    change, code_detail, detail_text, display_path, group, setting, setting_with_detail,
-    subheading, toggle_row,
+    change, code_detail, detail_text, display_path, group, path_detail, setting,
+    setting_with_detail, subheading, toggle_row,
 };
 use crate::justfile::{self, Action};
 use crate::prefs::{Keybindings, WorkspacePrefs};
 use crate::preview::typeset::{Engine, workspace_compiler};
 use crate::session::State;
 use crate::workspace::folder_name;
-use crate::{SANS, UI, color, icons, ui};
+use crate::{UI, color, icons, ui};
 
 const NONE_ID: &str = "__none__";
 
@@ -30,6 +30,13 @@ pub fn open(s: &mut State, path: PathBuf, tx: &mut Tx) {
     s.ui.search.clear();
     tx.scroll_to("settings-content", 0.0, 0.0);
     tx.focus("ws-settings-back", false);
+}
+
+/// Opens the page for `path` at its Daily notes switch.
+pub(super) fn open_daily(s: &mut State, path: PathBuf, tx: &mut Tx) {
+    open(s, path, tx);
+    tx.scroll_into_view_in("settings-content", "ws-daily-group");
+    tx.focus("ws-daily-notes", tx.by_keys());
 }
 
 fn known_workspaces(s: &State) -> Vec<(PathBuf, bool)> {
@@ -123,9 +130,8 @@ fn workspace_row(
     if has_override {
         meta.push_str(" · Customized");
     }
-    let display = display_path(&path);
-    let detail = code_detail(theme, "", &display, &meta);
-    let description = format!("{display}{meta}");
+    let detail = path_detail(theme, "", &path, &meta);
+    let description = format!("{}{meta}", display_path(&path));
     ListRow::new(name.clone())
         .key(format!("workspace-item-{index}"))
         .title_with(move |font, ink| {
@@ -154,13 +160,13 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
     };
     let found = workspace_compiler(s, path, engine);
     let status = match (&found, &chosen) {
-        (Some(tool), _) => code_detail(
+        (Some(tool), _) => path_detail(
             theme,
             if chosen.is_some() { "Override: " } else { "" },
-            &display_path(&tool.path),
+            &tool.path,
             "",
         ),
-        (None, Some(bin)) => code_detail(theme, "No executable at ", &display_path(bin), ""),
+        (None, Some(bin)) => path_detail(theme, "No executable at ", bin, ""),
         (None, None) => detail_text(theme, format!("Couldn’t find {label}.")),
     };
     let directory = chosen
@@ -361,16 +367,14 @@ fn daily_group(
     )
 }
 
+/// The way back to the workspace list, then this workspace and where it is. It sits in the title
+/// bar, where the other pages say "Settings".
 pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: &Kit) -> El {
     let section = ui::case(s.ui.prefs.lowercase_ui, super::Section::Workspace.label());
     let parent = Button::new(section.clone())
         .variant(ButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
-        .label_with(move |_, ink| {
-            text(section)
-                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
-                .color(ink)
-        })
+        .label_with(move |_, ink| text(section).font(UI).color(ink))
         .on_press(|s: &mut State, tx: &mut Tx| {
             if let Some(path) = s.ui.selected_workspace.take()
                 && let Some(index) = known_workspaces(s)
@@ -384,16 +388,20 @@ pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: 
         })
         .build(k)
         .key("ws-settings-back")
-        .pl(metrics::SPACE_1);
+        .px(metrics::SPACE_2);
+    let place = display_path(path);
+    let end = place.len();
 
     row()
         .key("workspace-settings-breadcrumbs")
         .role("navigation")
         .label("Breadcrumb")
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        // The button's padding hangs out, so its label starts where "Settings" does.
+        .ml(-metrics::SPACE_2)
         .center_y()
         .gap(metrics::SPACE_1)
-        .mb(metrics::SPACE_5)
         .child(parent)
         .child(
             icon(&icons::CHEVRON_RIGHT, 12.0)
@@ -402,21 +410,22 @@ pub(super) fn breadcrumbs(s: &State, path: &std::path::Path, theme: &Colors, k: 
                 .a11y_hidden(),
         )
         .child(
-            code_detail(
-                theme,
-                &format!("{} (", folder_name(path)),
-                &display_path(path),
-                ")",
-            )
-            .current(Current::Page)
-            .font(
-                TextStyle::new(type_scale::HEADING, 400.0)
-                    .family(SANS)
-                    .lh(19.0),
-            )
-            .color(color(theme.ink))
-            .min_w(0.0)
-            .shrink(),
+            text(folder_name(path))
+                .key("ws-settings-name")
+                .current(Current::Page)
+                .font(UI)
+                .color(color(theme.ink))
+                .truncate()
+                // In a narrow window the path gives way first.
+                .shrink_by(0.0)
+                .max_w(240.0)
+                .ml(metrics::SPACE_1),
+        )
+        .child(
+            ui::path(text(place).font(UI), 0..end, theme)
+                .key("ws-settings-path")
+                .truncate()
+                .ml(metrics::SPACE_1),
         )
 }
 

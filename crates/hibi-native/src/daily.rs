@@ -1,5 +1,5 @@
-//! Daily notes in the app: Open today's note, and keeping today's note's lists of changed notes
-//! up to date while Hibi runs.
+//! Daily notes in the app: Open today's daily note, and keeping today's note's lists of changed
+//! notes up to date while Hibi runs.
 //!
 //! The folder is read on its own thread after it changes, when a workspace opens and when the
 //! date changes. A note that is open gets the change in its buffer, which autosave writes.

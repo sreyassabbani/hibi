@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use hibi_theme::{Appearance, Colors, Colorscheme, Mode, metrics, type_scale};
 use rune::{
-    AppHandle, ColorScheme, El, Icon, MenuItem, ScrollSpec, Shortcut, Span, SpanStyle, TextEdit,
+    AppHandle, ColorScheme, El, Icon, Key, KeyEvent, MenuItem, ScrollSpec, Shortcut, TextEdit,
     TextStyle, Tx, col, el, row, text,
 };
 use rune_kit::shell::{Sidebar, SidebarRow};
@@ -34,7 +34,7 @@ use crate::commands::{self, Keymap};
 use crate::prefs::Prefs;
 use crate::session::State;
 use crate::status::Counter;
-use crate::{SANS, color, icons, ui};
+use crate::{SANS, UI, color, icons, ui};
 
 use appearance::appearance;
 
@@ -312,6 +312,40 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Moves to the search field with its text selected. Find (⌘F) does this while Settings is open.
+pub fn find(s: &mut State, tx: &mut Tx) {
+    // A menu left open would stay up without the keyboard.
+    for menu in [
+        &mut s.ui.light_select,
+        &mut s.ui.dark_select,
+        &mut s.ui.delay_select,
+        &mut s.ui.view_select,
+        &mut s.ui.indent_select,
+        &mut s.ui.build_recipe_select,
+        &mut s.ui.export_recipe_select,
+        &mut s.ui.clean_recipe_select,
+        &mut s.ui.workspace_keys_select,
+        &mut s.recovery.days_select,
+        &mut s.recovery.size_select,
+    ] {
+        menu.close();
+    }
+    let end = s.ui.search.text.len();
+    s.ui.search.set_selection(0, end);
+    tx.focus(search::FIELD, false);
+}
+
+/// `/` moves to the search field too, unless it is being typed into another one.
+pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let slash =
+        matches!(&event.key, Key::Text(text) if text == "/") && !event.mods.cmd && !event.mods.ctrl;
+    if !slash || !s.ui.open || s.modal() || tx.text_focused() {
+        return false;
+    }
+    find(s, tx);
+    true
+}
+
 /// Changes preferences and saves them. If saving fails, the previous choice stays in effect and
 /// the page says why, so what Settings shows always matches the file.
 pub use recovery::confirm as confirm_recovery;
@@ -431,34 +465,44 @@ fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
     row
 }
 
+/// The workspace whose own page is showing.
+fn shown_workspace(s: &State) -> Option<&Path> {
+    s.ui.selected_workspace
+        .as_deref()
+        .filter(|_| s.ui.section == Section::Workspace)
+}
+
+/// What the title bar says over the page: "Settings", or the way back from one workspace's page.
+pub fn title(s: &State, theme: &Colors, k: &Kit) -> El {
+    match shown_workspace(s) {
+        Some(path) => workspaces::breadcrumbs(s, path, theme, k),
+        None => text(ui::case(s.ui.prefs.lowercase_ui, "Settings"))
+            .key("settings-title")
+            .font(UI)
+            .color(color(theme.muted)),
+    }
+}
+
 fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &scheme.colors;
     let lower = s.ui.prefs.lowercase_ui;
-    let workspace =
-        s.ui.selected_workspace
-            .as_deref()
-            .filter(|_| s.ui.section == Section::Workspace);
-    let heading = match workspace {
-        Some(path) => workspaces::breadcrumbs(s, path, theme, k),
-        None => text(ui::case(lower, s.ui.section.label()))
-            .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
-            .color(color(theme.ink))
-            .mb(metrics::SPACE_4),
-    };
-    let page =
-        col()
-            .key("settings-page")
-            .w_full()
-            .child(heading)
-            .children(s.ui.error.as_ref().map(|error| {
-                text(error.clone())
-                    .key("settings-error")
-                    .role("alert")
-                    .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
-                    .color(color(theme.status_danger))
-                    .wrap()
-                    .mb(metrics::SPACE_4)
-            }));
+    // A workspace's page is named in the title bar.
+    let heading = shown_workspace(s)
+        .is_none()
+        .then(|| subheading(theme, &ui::case(lower, s.ui.section.label())));
+    let page = col()
+        .key("settings-page")
+        .w_full()
+        .children(heading)
+        .children(s.ui.error.as_ref().map(|error| {
+            text(error.clone())
+                .key("settings-error")
+                .role("alert")
+                .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
+                .color(color(theme.status_danger))
+                .wrap()
+                .mb(metrics::SPACE_4)
+        }));
     let page = match s.ui.section {
         Section::Workspace => page.child(workspaces::page(s, theme, k, overlays)),
         Section::Editor => page.child(general::editor(s, theme, k, overlays)),
@@ -560,16 +604,17 @@ fn detail_text(theme: &Colors, value: impl Into<String>) -> El {
         .wrap()
 }
 
+/// Detail text with code in the middle of it, in a chip.
 fn code_detail(theme: &Colors, before: &str, code: &str, after: &str) -> El {
-    let start = before.len();
-    let end = start + code.len();
-    detail_text(theme, format!("{before}{code}{after}"))
-        .wrap_anywhere()
-        .spans([Span::new(start, end)
-            .mono()
-            .color(color(theme.muted))
-            .bg(color(theme.muted).alpha(0.12), 3.0)])
-        .span_styles([SpanStyle::new(start, end).family(type_scale::FONT_MONO)])
+    let line = detail_text(theme, format!("{before}{code}{after}")).wrap_anywhere();
+    ui::code(line, before.len()..before.len() + code.len(), theme)
+}
+
+/// Detail text that gives a path, in quiet monospace.
+fn path_detail(theme: &Colors, before: &str, path: &Path, after: &str) -> El {
+    let path = display_path(path);
+    let line = detail_text(theme, format!("{before}{path}{after}")).wrap_anywhere();
+    ui::path(line, before.len()..before.len() + path.len(), theme)
 }
 
 fn display_path(path: &Path) -> String {

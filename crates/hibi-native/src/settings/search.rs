@@ -13,6 +13,9 @@ use super::{Section, nav_row};
 use crate::session::State;
 use crate::{SANS, color, commands, ui};
 
+/// The search field's key.
+pub const FIELD: &str = "settings-search";
+
 /// One row the search can find. `key` is the element key of the row on its page.
 struct Entry {
     section: Section,
@@ -311,7 +314,7 @@ pub fn field(s: &State, k: &Kit) -> El {
             false
         })
         .build(k)
-        .key("settings-search")
+        .key(FIELD)
 }
 
 fn pick(s: &mut State, section: Section, key: &str, tx: &mut Tx) {
