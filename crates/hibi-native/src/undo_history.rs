@@ -2,6 +2,7 @@
 //! `tree.json` and, so a rename or a deletion can be followed, `note` with its path.
 //! `undo.json`, one line of Rune history, is what earlier builds wrote; it still loads.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::DirBuilderExt;
@@ -24,6 +25,18 @@ const FILE_BYTES: u64 = 32 * 1024 * 1024;
 const TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// A note missing this long lets go of its kept history.
 const MISSING_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Bytes of kept steps per note folder as of the last walk and the saves since, so a save looks
+/// at every folder only when they may be past the total. Removals can leave it high, which
+/// costs one walk. Anything that moves steps between folders has to reset it.
+#[derive(Default)]
+pub struct Sizes(Option<HashMap<PathBuf, u64>>);
+
+impl Sizes {
+    pub fn reset(&mut self) {
+        self.0 = None;
+    }
+}
 
 /// The folder under `root` that holds everything kept for the note at `path`.
 pub fn directory(root: &Path, path: &Path) -> PathBuf {
@@ -188,7 +201,7 @@ pub fn forget(dir: &Path) -> io::Result<()> {
 }
 
 /// Writes the note's steps as of this save.
-pub fn save(root: &Path, path: &Path, tree: &Tree) -> io::Result<()> {
+pub fn save(root: &Path, path: &Path, tree: &Tree, sizes: &mut Sizes) -> io::Result<()> {
     let dir = directory(root, path);
     if tree.steps.is_empty() {
         return forget(&dir);
@@ -205,7 +218,7 @@ pub fn save(root: &Path, path: &Path, tree: &Tree) -> io::Result<()> {
     hibi_workspace::write_atomic_bytes(&dir.join(NOTE), path.as_os_str().as_encoded_bytes())?;
     remove(&dir.join(LINE))?;
     remove(&dir.join(MISSING))?;
-    evict(root, &dir, TOTAL_BYTES)
+    evict(root, &dir, text.len() as u64, sizes, TOTAL_BYTES)
 }
 
 /// The note folders under `root`.
@@ -229,7 +242,22 @@ fn folders(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-fn evict(root: &Path, newest: &Path, limit: u64) -> io::Result<()> {
+/// Makes room once `newest` holds `written` bytes of steps.
+fn evict(
+    root: &Path,
+    newest: &Path,
+    written: u64,
+    sizes: &mut Sizes,
+    limit: u64,
+) -> io::Result<()> {
+    if let Some(known) = &mut sizes.0 {
+        known.insert(newest.to_owned(), written);
+        if known.values().sum::<u64>() <= limit {
+            return Ok(());
+        }
+    }
+    // Left unknown if anything below fails, so the next save looks again.
+    sizes.0 = None;
     let mut kept = Vec::new();
     for dir in folders(root)? {
         for name in [TREE, LINE] {
@@ -240,15 +268,17 @@ fn evict(root: &Path, newest: &Path, limit: u64) -> io::Result<()> {
     }
     let mut total: u64 = kept.iter().map(|(_, size, _)| size).sum();
     kept.sort();
+    let mut known = HashMap::new();
     for (_, size, dir) in kept {
-        if total <= limit {
-            break;
-        }
-        if dir != newest {
+        if total > limit && dir != newest {
             forget(&dir)?;
             total -= size;
+            known.remove(&dir);
+        } else {
+            *known.entry(dir).or_insert(0) += size;
         }
     }
+    sizes.0 = Some(known);
     Ok(())
 }
 

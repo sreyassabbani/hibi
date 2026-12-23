@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hibi_theme::{Colors, metrics, type_scale};
@@ -28,6 +29,8 @@ pub struct History {
     confirm_clear: bool,
     /// Writes undo trees off the UI thread.
     pub writer: crate::disk::Writer,
+    /// What the kept undo steps take up, shared with the writer's saves.
+    sizes: Arc<Mutex<undo_history::Sizes>>,
     /// Milliseconds tests move the clock ahead by.
     pub skew: u64,
 }
@@ -135,10 +138,11 @@ impl History {
             self.writer.flush();
             return undo_history::forget(&undo_history::directory(&root, path));
         }
-        let (path, tree) = (path.to_owned(), tree.clone());
+        let (path, tree, sizes) = (path.to_owned(), tree.clone(), self.sizes.clone());
         self.writer
             .run("Couldn’t keep undo history.".into(), move || {
-                undo_history::save(&root, &path, &tree)
+                let mut sizes = sizes.lock().unwrap_or_else(PoisonError::into_inner);
+                undo_history::save(&root, &path, &tree, &mut sizes)
             });
         Ok(())
     }
@@ -160,9 +164,12 @@ impl History {
 
     pub fn moved(&mut self, from: PathBuf, to: PathBuf) {
         if let Some(root) = self.folder.clone() {
+            let sizes = self.sizes.clone();
             self.writer
                 .run("Couldn’t move undo history.".into(), move || {
-                    undo_history::relocate(&root, &from, &to)
+                    let moved = undo_history::relocate(&root, &from, &to);
+                    sizes.lock().unwrap_or_else(PoisonError::into_inner).reset();
+                    moved
                 });
         }
     }
@@ -194,6 +201,10 @@ impl History {
         if !old.is_dir() {
             return Ok(());
         }
+        self.sizes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reset();
         if !new.exists() {
             return fs::rename(old, new);
         }
