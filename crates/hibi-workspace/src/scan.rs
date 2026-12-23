@@ -93,31 +93,29 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>, root: bool, all: bool) -
 
 /// Case-insensitive comparison where digit runs compare as numbers, like `Intl.Collator` with
 /// `numeric: true` for the names people write (`note 2` before `note 10`).
-pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut a = a.chars().peekable();
-    let mut b = b.chars().peekable();
+pub fn natural_cmp(mut a: &str, mut b: &str) -> Ordering {
+    /// Splits off the leading digit run and drops its leading zeros.
+    fn number<'a>(rest: &mut &'a str) -> &'a str {
+        let end = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let (digits, tail) = rest.split_at(end);
+        *rest = tail;
+        digits.trim_start_matches('0')
+    }
     loop {
-        match (a.peek().copied(), b.peek().copied()) {
+        let (mut left, mut right) = (a.chars(), b.chars());
+        match (left.next(), right.next()) {
             (None, None) => return Ordering::Equal,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let run = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut digits = String::new();
-                    while let Some(c) = it.next_if(char::is_ascii_digit) {
-                        digits.push(c);
-                    }
-                    digits.trim_start_matches('0').to_owned()
-                };
-                let (x, y) = (run(&mut a), run(&mut b));
-                match x.len().cmp(&y.len()).then_with(|| x.cmp(&y)) {
+                let (x, y) = (number(&mut a), number(&mut b));
+                match x.len().cmp(&y.len()).then_with(|| x.cmp(y)) {
                     Ordering::Equal => {}
                     other => return other,
                 }
             }
             (Some(x), Some(y)) => {
-                a.next();
-                b.next();
+                (a, b) = (left.as_str(), right.as_str());
                 let (x, y) = (x.to_lowercase().next(), y.to_lowercase().next());
                 match x.cmp(&y) {
                     Ordering::Equal => {}
@@ -201,6 +199,37 @@ mod tests {
         assert!(scan(&dir.path().join("nope"), true).is_err());
         dir.write("sub/a.md", "");
         assert_eq!(scan(dir.path(), false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn natural_order_at_the_edges() {
+        let huge = "9".repeat(100);
+        let bigger = format!("1{}", "0".repeat(100));
+        let padded = format!("000{huge}");
+        for (a, b, order) in [
+            ("", "", Ordering::Equal),
+            ("", "a", Ordering::Less),
+            ("a", "", Ordering::Greater),
+            ("note 02", "note 2", Ordering::Equal),
+            ("note 02", "note 10", Ordering::Less),
+            ("note 2", "note 010", Ordering::Less),
+            ("0", "000", Ordering::Equal),
+            ("0", "1", Ordering::Less),
+            ("a0", "a", Ordering::Greater),
+            (&huge, &bigger, Ordering::Less),
+            (&bigger, &huge, Ordering::Greater),
+            (&padded, &huge, Ordering::Equal),
+            ("ÉTÉ 2", "été 10", Ordering::Less),
+            ("Straße", "STRAẞE", Ordering::Equal),
+            ("日記 9", "日記 10", Ordering::Less),
+            ("٣", "3", Ordering::Greater),
+            ("a1b2", "A01B10", Ordering::Less),
+            ("v1.9", "v1.10", Ordering::Less),
+            ("1a", "a1", Ordering::Less),
+        ] {
+            assert_eq!(natural_cmp(a, b), order, "{a:?} {b:?}");
+            assert_eq!(natural_cmp(b, a), order.reverse(), "{b:?} {a:?}");
+        }
     }
 
     #[test]

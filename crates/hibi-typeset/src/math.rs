@@ -6,7 +6,7 @@ use ratex_types::{color::Color, math_style::MathStyle};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 
-use crate::{Drawing, Rgb, SCALE, guard, straight};
+use crate::{Drawing, Rgb, SCALE, guard};
 
 /// `formulaLimit`: a longer expression shows as text.
 const LIMIT: usize = 10_000;
@@ -92,13 +92,29 @@ pub fn formula(latex: &str, style: Style, size: f32, ink: Rgb) -> Result<Drawing
         );
         resvg::render(&tree, fit, &mut pixels.as_mut());
         Ok(Drawing {
-            rgba: straight(&pixels),
+            rgba: unpremultiply(pixels),
             pixels: [width, height],
             width: width as f32 / SCALE as f32,
             ascent: drawing.ascent as f32,
             descent: height as f32 / SCALE as f32 - drawing.ascent as f32,
         })
     })
+}
+
+/// `Pixmap::take_demultiplied`, in place and without dividing for clear or opaque pixels, which
+/// are most of a formula.
+fn unpremultiply(pixels: Pixmap) -> Vec<u8> {
+    let mut rgba = pixels.take();
+    for pixel in rgba.chunks_exact_mut(4) {
+        let alpha = pixel[3];
+        if alpha != 0 && alpha != 255 {
+            let scale = f64::from(alpha) / 255.0;
+            for channel in &mut pixel[..3] {
+                *channel = (f64::from(*channel) / scale + 0.5) as u8;
+            }
+        }
+    }
+    rgba
 }
 
 #[cfg(test)]
@@ -140,6 +156,17 @@ mod tests {
                 .unwrap();
             assert!(edge.chunks(4).all(|p| p[3] < 64), "{latex} is cut off");
         }
+    }
+
+    #[test]
+    fn unpremultiplies_like_tiny_skia() {
+        // Every alpha with every channel value it allows.
+        let data: Vec<u8> = (0..=255u8)
+            .flat_map(|a| (0..=a).flat_map(move |c| [c, a - c, c / 2, a]))
+            .collect();
+        let size = resvg::tiny_skia::IntSize::from_wh(data.len() as u32 / 4, 1).unwrap();
+        let pixels = Pixmap::from_vec(data, size).unwrap();
+        assert_eq!(unpremultiply(pixels.clone()), pixels.take_demultiplied());
     }
 
     #[test]

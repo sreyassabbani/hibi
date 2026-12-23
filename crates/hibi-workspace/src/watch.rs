@@ -79,10 +79,11 @@ fn ignored(base: &Path, path: &Path) -> bool {
     let count = rel.components().count();
     rel.components().enumerate().any(|(i, part)| {
         let part = part.as_os_str().to_string_lossy();
-        let folder = i + 1 < count || path.is_dir();
+        // This runs under the watcher's lock, so the disk is asked only about a hidden last
+        // part. Every earlier part is a folder already.
         part == "node_modules"
             || part == ".DS_Store"
-            || (part.starts_with('.') && (folder || part.ends_with(".tmp")))
+            || (part.starts_with('.') && (i + 1 < count || part.ends_with(".tmp") || path.is_dir()))
     })
 }
 
@@ -182,6 +183,44 @@ mod tests {
             );
         }
         assert!(got.rescan);
+    }
+
+    #[test]
+    fn ignored_paths() {
+        let dir = TempDir::new();
+        let base = dir.path();
+        std::fs::create_dir_all(base.join("a/.cache")).unwrap();
+        std::fs::create_dir_all(base.join("folder.tmp")).unwrap();
+        dir.write("a/.env", "");
+        for path in [
+            ".git/HEAD",
+            "a/.obsidian/deep/app.json",
+            "a/b/.hidden/c.md",
+            "a/.cache",
+            ".gone/child.md",
+            "a/.saved.md.123.tmp",
+            ".x.tmp",
+            "node_modules",
+            "a/node_modules/pkg/readme.md",
+            ".DS_Store",
+            "a/b/.DS_Store",
+        ] {
+            assert!(ignored(base, &base.join(path)), "{path}");
+        }
+        for path in [
+            "",
+            "a",
+            "a/.env",
+            ".hidden.md",
+            "a/b/deleted/.gone",
+            "folder.tmp",
+            "folder.tmp/note.md",
+            "a/draft.tmp",
+            "a/b/c/note.md",
+        ] {
+            assert!(!ignored(base, &base.join(path)), "{path}");
+        }
+        assert!(ignored(base, Path::new("/outside/the/root.md")));
     }
 
     #[test]
