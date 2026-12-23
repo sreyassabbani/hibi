@@ -192,3 +192,19 @@ and searching.
 ## Open Decisions / Trade-offs
 - **Compact `Span` (32 B → 12–16 B):** Touches `Span` callers across `hibi-native`. Recommend landing Worker A's O(N²) fixes first, then measuring whether compacting `Span` pays off enough for a dedicated follow-up commit.
 - **`incremental.rs` full O(log N) shift:** Replacing `&[Span]` with a chunked/relative-offset representation is a larger structural refactor; recommend landing the cheap invalidation fixes in Worker D first and re-profiling `paragraph_edit_benchmark`.
+
+## Results (both waves, at 33fbb0d8)
+
+Typing time per edit, median of three alternating runs of `typing_cpu_sample`, against 286b044e:
+
+| Note | p50 before → after | p95 before → after | 8.3 ms |
+|---|---|---|---|
+| m32 | 3.66 → 2.98 ms | 3.80 → 3.06 ms | met |
+| m64 | 6.27 → 4.76 ms | 6.65 → 4.93 ms | met |
+| m256 | 133.8 → 50.3 ms | 137.0 → 51.5 ms | missed |
+| n64 | 2.40 → 2.35 ms | 2.44 → 2.43 ms | met |
+| n1024 | 41.8 → 41.1 ms | 43.2 → 42.4 ms | missed |
+
+Not done: formatting only what shows (design first), a text search index, background version history,
+compact `Span`, `incremental.rs`'s tail shift, `helix/engine/insert.rs`'s clone, the RaTeX SVG round trip,
+and the three Rune items (anomalyco/rune#11910, #11911, #11912).
