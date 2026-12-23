@@ -30,17 +30,30 @@ pub fn long(len: usize) -> bool {
 
 /// The byte ranges of one note that are drawn in full.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Window(Vec<Range<usize>>);
+pub struct Window {
+    ranges: Vec<Range<usize>>,
+    /// The width of the field they are drawn in, or 0 before it has been laid out.
+    width: f32,
+}
 
 impl Window {
     pub fn everything() -> Self {
-        Self(vec![Range {
-            start: 0,
-            end: usize::MAX,
-        }])
+        Self {
+            ranges: vec![Range {
+                start: 0,
+                end: usize::MAX,
+            }],
+            width: 0.0,
+        }
     }
 
-    fn new(len: usize, seen: Option<&Range<usize>>, anchor: usize, focus: usize) -> Self {
+    fn new(
+        len: usize,
+        seen: Option<&Range<usize>>,
+        anchor: usize,
+        focus: usize,
+        width: f32,
+    ) -> Self {
         if !long(len) {
             return Self::everything();
         }
@@ -49,22 +62,38 @@ impl Window {
         };
         // Before the first layout, assume the top of the note shows.
         let shown = seen.map_or(0..MARGIN, Clone::clone);
-        Self(vec![
-            around(&shown, MARGIN),
-            around(&(anchor..anchor), CARET),
-            around(&(focus..focus), CARET),
-        ])
+        Self {
+            ranges: vec![
+                around(&shown, MARGIN),
+                around(&(anchor..anchor), CARET),
+                around(&(focus..focus), CARET),
+            ],
+            width,
+        }
     }
 
     pub fn is_everything(&self) -> bool {
-        self.0.first().is_some_and(|r| r.end == usize::MAX)
+        self.ranges.first().is_some_and(|r| r.end == usize::MAX)
     }
 
     /// Whether any of `range` is drawn in full.
     pub fn touches(&self, range: Range<usize>) -> bool {
-        self.0
+        self.ranges
             .iter()
             .any(|r| range.start <= r.end && range.end >= r.start)
+    }
+
+    /// Whether a top-level line of `text` at `size` points can't wrap in the field, so
+    /// tracking, which only narrows it, can be left off it.
+    ///
+    /// No ASCII glyph of the editor's face is 1.2em wide, at any weight, and hidden syntax
+    /// only shortens a line. Text outside ASCII may be drawn by any font, a `$` may start a
+    /// formula of any width, and a tab is wider than a glyph, so those are never certain.
+    pub fn one_line(&self, text: &str, size: f32) -> bool {
+        // The margin covers the field's padding and the chips around inline code.
+        text.bytes()
+            .all(|b| b.is_ascii() && !matches!(b, b'$' | b'\t'))
+            && text.len() as f32 * size * 1.2 + 64.0 <= self.width
     }
 
     pub fn holds(&self, at: usize) -> bool {
@@ -174,7 +203,13 @@ impl Viewports {
         if self.1.get() {
             return Window::everything();
         }
-        Window::new(edit.text.len(), view.seen.as_ref(), edit.anchor, edit.focus)
+        Window::new(
+            edit.text.len(),
+            view.seen.as_ref(),
+            edit.anchor,
+            edit.focus,
+            view.width,
+        )
     }
 }
 

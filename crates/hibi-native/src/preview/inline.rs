@@ -17,9 +17,17 @@ impl Ctx<'_> {
                 .size(size)
                 .color(color(self.theme.syntax_heading)),
         );
-        self.out
-            .spacing
-            .push(SpanStyle::new(range.start, range.end).letter_spacing(-0.02 * size));
+        // Rune reads every span style for every paragraph, so a long note's headings far from
+        // view go without tracking where that can't change how they wrap. A top-level one has
+        // the whole width.
+        let top = self.parent[i].is_none_or(|p| self.kind(p) == "Document");
+        let window = &self.out.window;
+        if window.touches(range.clone()) || !top || !window.one_line(&self.src[range.clone()], size)
+        {
+            self.out
+                .spacing
+                .push(SpanStyle::new(range.start, range.end).letter_spacing(-0.02 * size));
+        }
     }
 
     pub fn header_mark(&mut self, i: usize) {

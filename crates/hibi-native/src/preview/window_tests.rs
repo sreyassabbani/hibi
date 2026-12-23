@@ -466,6 +466,32 @@ fn a_long_task_list_stays_in_place_while_scrolling_and_toggling() {
     }
 }
 
+/// Headings far from view go without tracking where they can't wrap. Ones of every level and
+/// length, around the width where they might, stay where the whole note puts them.
+#[test]
+fn headings_without_tracking_stay_in_place() {
+    let mut source = String::new();
+    for i in 0..90 {
+        let level = "#".repeat(1 + i % 6);
+        // The widest glyphs, from a couple to a full line and more.
+        let wide = "W@% M ".repeat(1 + i % 13);
+        let narrow = "il. ".repeat(2 + i % 37);
+        source.push_str(&format!("{level} {wide}\n\n{level} {narrow}end\n\n"));
+        source.push_str(&format!(
+            "{level} `code` `chips` {i}\n\n> {level} {narrow}\n\n"
+        ));
+        source.push_str("Some prose between the headings, long enough to wrap once or so.\n\n");
+    }
+    assert!(crate::preview::long(source.len()));
+    for size in [(500.0, 640.0), (1050.0, 720.0), (1500.0, 900.0)] {
+        let part = &mut varied_runtime(&source, size, false);
+        let whole = &mut varied_runtime(&source, size, true);
+        for dy in [0.0, -900.0, -4000.0, -9000.0, -1e7, 2500.0, 1e7] {
+            assert_same(part, whole, dy, &format!("{size:?} wheeled by {dy}"));
+        }
+    }
+}
+
 /// Tables off screen become spacers as soon as they have been measured, without a scroll.
 #[test]
 fn tables_off_screen_are_mounted_only_to_be_measured() {
