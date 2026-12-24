@@ -531,13 +531,21 @@ impl Preview {
             editor = match piece {
                 Piece::Gap(gap) => editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme)),
                 Piece::Widget(Widget { child, drawn, .. }) => {
+                    let known = view.borrow().fixed(drawn).filter(|_| self.window.typed());
                     let child =
                         child.on_layout_tx(move |s: &mut State, [_, _, _, h], tx: &mut Tx| {
                             let now = tx.clock();
                             s.viewports.pane(pane).borrow_mut().measured(drawn, h, now);
-                            tx.live_only();
+                            // A height that turns out wrong draws again.
+                            if known.is_none_or(|known| (known - h).abs() <= 0.5) {
+                                tx.live_only();
+                            }
                         });
-                    editor.line_widget_auto(at, child)
+                    match known {
+                        // The column keeps the widget's own height to measure.
+                        Some(height) => editor.line_widget(at, height, col().w_full().child(child)),
+                        None => editor.line_widget_auto(at, child),
+                    }
                 }
             };
         }

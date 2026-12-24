@@ -566,3 +566,77 @@ fn tables_off_screen_are_mounted_only_to_be_measured() {
         assert_same(part, whole, 1e7, &format!("{size:?} back at the top"));
     }
 }
+
+/// Tables, among the widgets a long note measures, around the middle of the note.
+fn table_note() -> String {
+    let mut out = long_note();
+    let middle = out.find("# Section 30").expect("middle section");
+    out.insert_str(
+        middle,
+        "| name | a much longer description that wraps in a narrow window |\n| --- | --- |\n| one | alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron |\n\nBELOW_TABLE\n\n",
+    );
+    out
+}
+
+/// Where the tables were drawn, and which byte shows at points down the column.
+fn placed(rt: &mut Runtime<State>) -> (Vec<(String, [f32; 4])>, Vec<Option<usize>>) {
+    let tables: Vec<_> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.key.as_deref().map(str::to_owned))
+        .filter(|key| key.starts_with("table-"))
+        .map(|key| {
+            let rect = rt.presented(&key).expect("table rect").0;
+            (key, rect)
+        })
+        .collect();
+    assert!(!tables.is_empty(), "the table is drawn");
+    let shown = (100..700)
+        .step_by(12)
+        .map(|y| rt.text_offset_at("note-editor", 340.0, y as f32))
+        .collect();
+    (tables, shown)
+}
+
+fn at_the_table(whole: bool) -> Runtime<State> {
+    let source = table_note();
+    let mut rt = runtime(&source);
+    rt.state.viewports.1.set(whole);
+    let at = source.find("BELOW_TABLE").unwrap();
+    rt.state.notes[0].edit.set_caret(at);
+    focus_editor(&mut rt);
+    rt.state.notes[0].edit.set_caret(at);
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+#[test]
+fn typing_by_a_table_places_it_as_drawing_the_whole_note_does() {
+    let (mut part, mut whole) = (at_the_table(false), at_the_table(true));
+    for rt in [&mut part, &mut whole] {
+        for _ in 0..3 {
+            rt.ime(Ime::Commit("x".into()));
+            rt.frame(DT);
+        }
+    }
+    assert_eq!(placed(&mut part), placed(&mut whole));
+}
+
+#[test]
+fn a_resize_measures_tables_again_in_the_same_frame() {
+    let (mut part, mut whole) = (at_the_table(false), at_the_table(true));
+    for rt in [&mut part, &mut whole] {
+        rt.ime(Ime::Commit("x".into()));
+        rt.frame(DT);
+        rt.set_viewport((620.0, 720.0), 2.0);
+        rt.frame(DT);
+    }
+    assert_eq!(placed(&mut part), placed(&mut whole));
+    for rt in [&mut part, &mut whole] {
+        rt.ime(Ime::Commit("x".into()));
+        rt.frame(DT);
+    }
+    assert_eq!(placed(&mut part), placed(&mut whole));
+}

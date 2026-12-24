@@ -37,6 +37,8 @@ pub struct Window {
     width: f32,
     /// What the widgets with a known height draw.
     measured: Rc<HashSet<u64>>,
+    /// Whether this build follows an edit or a move of the caret, rather than a change of layout.
+    typed: bool,
 }
 
 impl Window {
@@ -48,6 +50,7 @@ impl Window {
             }],
             width: 0.0,
             measured: Rc::default(),
+            typed: false,
         }
     }
 
@@ -75,6 +78,7 @@ impl Window {
             ],
             width,
             measured: Rc::new(measured()),
+            typed: false,
         }
     }
 
@@ -111,6 +115,12 @@ impl Window {
     pub fn holds(&self, at: usize) -> bool {
         self.touches(at..at)
     }
+
+    /// Whether widgets may take the heights they were last laid out at. A resize or a moving
+    /// sidebar changes heights without an edit, so those builds measure again.
+    pub fn typed(&self) -> bool {
+        self.typed
+    }
 }
 
 /// What one formatted pane last showed and measured.
@@ -123,6 +133,11 @@ pub struct Viewport {
     width: f32,
     /// Heights of widgets that have been laid out, by what they draw, and when.
     heights: HashMap<u64, (f32, f64)>,
+    /// What was drawn at two heights at once, such as two widgets alike in different places.
+    /// Neither height can be trusted for either.
+    uneven: HashSet<u64>,
+    /// The revision, anchor and focus of the last build.
+    built: (u64, usize, usize),
     /// The heights merged into each spacer of the last build, in order: the byte each belongs
     /// under, and how tall it is. The spacer sits under the first.
     spacers: Vec<Vec<(usize, f32)>>,
@@ -156,7 +171,19 @@ impl Viewport {
     }
 
     pub fn measured(&mut self, id: u64, height: f32, now: f64) {
-        self.heights.insert(id, (height, now));
+        if let Some((was, at)) = self.heights.insert(id, (height, now))
+            && at == now
+            && (was - height).abs() > 0.5
+        {
+            self.uneven.insert(id);
+        }
+    }
+
+    /// The height to lay the widget drawing `id` out at without measuring it first. Rune lays
+    /// the whole note out twice for each widget it has to measure.
+    pub fn fixed(&self, id: u64) -> Option<f32> {
+        self.height(id)
+            .filter(|&height| height > 0.0 && !self.uneven.contains(&id))
     }
 
     /// Notes the field's width and returns whether it changed, which outdates the heights.
@@ -166,6 +193,7 @@ impl Viewport {
         if resized {
             self.width = width;
             self.heights.retain(|_, &mut (_, at)| at == now);
+            self.uneven.clear();
         }
         resized
     }
@@ -215,14 +243,18 @@ impl Viewports {
         if self.1.get() {
             return Window::everything();
         }
-        Window::new(
+        let built = (edit.content_revision(), edit.anchor, edit.focus);
+        let typed = std::mem::replace(&mut view.built, built) != built;
+        let mut window = Window::new(
             edit.text.len(),
             view.seen.as_ref(),
             edit.anchor,
             edit.focus,
             view.width,
             || view.heights.keys().copied().collect(),
-        )
+        );
+        window.typed = typed;
+        window
     }
 }
 
