@@ -1066,7 +1066,7 @@ impl State {
         if raw.is_empty() {
             self.notes[index].sync_title_edit();
             if focus_body {
-                self.focus_side(tx);
+                self.enter_body(index, tx);
             }
             return;
         }
@@ -1079,7 +1079,7 @@ impl State {
         if next_name == current {
             self.notes[index].sync_title_edit();
             if focus_body {
-                self.focus_side(tx);
+                self.enter_body(index, tx);
             }
             return;
         }
@@ -1134,7 +1134,7 @@ impl State {
                 self.notes[index].sync_title_edit();
                 self.save_now(index);
                 if focus_body && !self.modal() {
-                    self.focus_side(tx);
+                    self.enter_body(index, tx);
                 }
             }
             Err(message) => {
@@ -1144,6 +1144,44 @@ impl State {
                 self.notes[index].sync_title_edit();
             }
         }
+    }
+
+    /// Gives the body the keyboard with the caret on an empty line at its start, below any
+    /// properties, adding the line unless one is there.
+    fn enter_body(&mut self, index: usize, tx: &mut Tx) {
+        self.focus_side(tx);
+        let note = &mut self.notes[index];
+        let properties = crate::frontmatter::end(note.nodes());
+        let text = &note.edit.text;
+        let line_break = |at: usize| {
+            ["\r\n", "\n", "\r"]
+                .into_iter()
+                .find(|&eol| text[at..].starts_with(eol))
+        };
+        let mut at = if properties > 0 {
+            properties + line_break(properties).map_or(0, str::len)
+        } else if text.starts_with('\u{feff}') {
+            '\u{feff}'.len_utf8()
+        } else {
+            0
+        };
+        // The blank line that sets the properties apart stays where it is.
+        if properties > 0 {
+            at += line_break(at).map_or(0, str::len);
+        }
+        if at == text.len() || line_break(at).is_some() {
+            note.edit.set_caret(at);
+            return;
+        }
+        crate::formatting::write(
+            note,
+            crate::formatting::Change {
+                range: at..at,
+                text: "\n".to_owned(),
+                selection: 0..0,
+            },
+        );
+        crate::formatting::finish(self, index, tx);
     }
 }
 

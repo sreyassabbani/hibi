@@ -260,7 +260,10 @@ fn naming_a_draft_creates_its_file_in_the_workspace() {
         );
         let note = &rt.state.notes[0];
         assert!(matches!(&note.origin, Origin::File(p) if p == &dir.0.join("workspace/Fresh.md")));
-        assert!(!note.changed() && note.edit.focused);
+        // Enter also opens a line to type on, which autosave, off here, hasn't written.
+        let body = if enter { "\ndraft text" } else { "draft text" };
+        assert_eq!(note.edit.text, body);
+        assert!(note.changed() == enter && note.edit.focused);
         assert!(
             label_of(&rt, "t-note-0")
                 .iter()
@@ -362,4 +365,38 @@ fn quitting_applies_a_title_still_being_typed() {
     rt.update(|s: &mut State, tx| s.commit_typed_title(tx));
     settle(&mut rt);
     assert_renamed(&dir, &rt, "quit");
+}
+
+#[test]
+fn enter_starts_a_line_at_the_top_of_the_body() {
+    let cases = [
+        ("# Alpha\n\nmore\n", "new\n# Alpha\n\nmore\n"),
+        ("\nbelow\n", "new\nbelow\n"),
+        ("", "new"),
+        ("a\r\nb\r\n", "new\r\na\r\nb\r\n"),
+        ("---\na: 1\n---\n\nbody\n", "---\na: 1\n---\n\nnew\nbody\n"),
+        ("---\na: 1\n---\nbody\n", "---\na: 1\n---\nnew\nbody\n"),
+        ("---\na: 1\n---\n", "---\na: 1\n---\nnew"),
+    ];
+    for (before, after) in cases {
+        let dir = fixture();
+        dir.file("workspace/Alpha.md", before);
+        let mut rt = open(&dir, false);
+        rt.click("Alpha.md");
+        settle(&mut rt);
+        // The caret starts at the end.
+        rt.update(|s: &mut State, _| {
+            let end = s.notes[0].edit.text.len();
+            s.notes[0].edit.set_caret(end);
+        });
+        rt.click("note-title");
+        rt.frame(DT);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::NONE,
+        });
+        rt.frame(DT);
+        type_text(&mut rt, "new");
+        assert_eq!(rt.state.notes[0].edit.text, after, "{before:?}");
+    }
 }
