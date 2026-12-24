@@ -111,3 +111,62 @@ fn the_settings_folder_is_not_part_of_the_notes() {
     assert!(rt.find(".hibi").is_none());
     rt.frame(DT);
 }
+
+#[test]
+fn what_replaces_something_is_simply_there_on_the_next_frame() {
+    let mut rt = samples();
+    let mut at_once = |name: &str, act: &dyn Fn(&mut Runtime<State>)| {
+        settle(&mut rt);
+        act(&mut rt);
+        // One frame to make the change, one more for anything unwanted to be under way.
+        rt.frame(DT);
+        rt.frame(DT);
+        let fading: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.exiting)
+            .filter_map(|e| e.key)
+            .collect();
+        assert!(fading.is_empty(), "{name} left these fading: {fading:?}");
+        // Within a screen a highlight may still be gliding. A whole screen arrives at rest.
+        if ["open-settings", "settings-back"].contains(&name) {
+            assert!(!rt.animating(), "{name} left something moving");
+        }
+    };
+    for key in [
+        "open-settings",
+        "settings-editor",
+        "settings-about",
+        "settings-back",
+        "view-search",
+        "view-workspace",
+        "new-tab",
+    ] {
+        at_once(key, &|rt| rt.click(key));
+    }
+    // Zen mode is reached from the menu and the palette, so ask for their motion.
+    for name in ["zen on", "zen off"] {
+        at_once(name, &|rt| {
+            rt.update(|s: &mut State, tx: &mut rune::Tx| {
+                tx.animated();
+                s.toggle_zen(tx);
+            })
+        });
+    }
+}
+
+#[test]
+fn settings_keeps_the_sidebar_as_wide_as_the_notes_have_it() {
+    let width = |rt: &Runtime<State>, key: &str| {
+        let elements = rt.elements().into_iter();
+        let mut found = elements.filter(|e| e.key.as_deref() == Some(key));
+        found.next().unwrap_or_else(|| panic!("no {key}")).rect[2]
+    };
+    let mut rt = samples();
+    rt.update(|s: &mut State, _: &mut rune::Tx| s.ui.prefs.sidebar_width = Some(320));
+    settle(&mut rt);
+    command(&mut rt, ',');
+    // Not settled: the two screens have the same edge, so nothing has to travel to it.
+    assert_eq!(width(&rt, "settings-sidebar"), 320.0);
+    assert_eq!(width(&rt, "file-controls"), 320.0);
+}

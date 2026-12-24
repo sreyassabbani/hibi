@@ -6,7 +6,7 @@ use std::ops::Range;
 use hibi_theme::{Appearance, Colors, Colorscheme, Rgba8, metrics, motion, type_scale};
 use rune::{
     Anim, Blend, Color, Curve, Easing, El, Icon, Shadow, Span, SpanBox, SpanStyle, TextStyle,
-    Velocity, el, icon, row,
+    Transition, Velocity, el, icon, row,
 };
 use rune_kit::{
     Button, ButtonVariant, DialogMetrics, KeybindMetrics, Kit, MenuMetrics, Palette,
@@ -356,6 +356,23 @@ pub fn selected(item: El, name: &'static str, fill: Color, radius: f32) -> El {
                 .a11y_hidden()
                 .inert(),
         )
+}
+
+/// Makes fades opt-in: every element that asked for no transition gets the one that does nothing.
+///
+/// Rune fades whatever a click or a key mounts or removes, 0.3 s in and 0.24 s out, so anything
+/// that replaces something else is drawn over it. It has no setting for that yet, so this sets it
+/// on the finished tree, the one place that sees all of it. An element that names a transition
+/// keeps it.
+pub fn no_default_fades(el: &mut El) {
+    let cold = &el.cold;
+    if cold.transition.is_none()
+        && cold.transition_motion.is_none()
+        && cold.transition_opacity_motion.is_none()
+    {
+        *el = std::mem::replace(el, rune::el()).transition(Transition::none());
+    }
+    el.children.iter_mut().for_each(no_default_fades);
 }
 
 /// Whether `name` is a Markdown file ending in `.md` (ASCII case-insensitive).

@@ -66,10 +66,8 @@ pub fn header(
     // The sidebar runs to the top of the window: its controls sit over it, as wide as it is,
     // and the tabs start where it ends.
     let over_sidebar = s.sidebar && !s.ui.open && !s.zen;
-    let width = if over_sidebar {
+    let width = if over_sidebar || s.ui.open {
         sidebar::resize::width(s, cx, sidebar::resize::Side::Left)
-    } else if s.ui.open {
-        metrics::SIDEBAR_WIDTH
     } else {
         leading + 36.0
     };
@@ -329,7 +327,11 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .on_close(State::close_tab)
         .trailing_action(plus);
     // The layer carries a tab dragged off the strip.
-    crate::split_drag::strip(strip).build_layered(&strip_kit, overlays)
+    // A strip that comes back, as after Settings, shows its tabs whole instead of replaying
+    // the way each one arrived.
+    crate::split_drag::strip(strip)
+        .build_layered(&strip_kit, overlays)
+        .mount_whole()
 }
 
 /// A pinned tab's mark: the first character of its title.

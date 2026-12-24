@@ -777,7 +777,11 @@ pub fn tree(s: &State, theme: &Colors, k: &Kit) -> El {
         if tree.is_selected(row.id) {
             el = crate::explorer::mark(el, picked > 1, active);
         }
-        crate::explorer::row_el(s, row.id, el, picked, &kit, &colors)
+        let mut el = crate::explorer::row_el(s, row.id, el, picked, &kit, &colors);
+        // Rows are built as they scroll into view, after the walk over the window. Only what is
+        // inside one: the row itself grows open with its folder.
+        el.children.iter_mut().for_each(crate::ui::no_default_fades);
+        el
     })
     .on_drag_payload(crate::explorer::drag)
     .style(style)

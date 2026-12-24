@@ -102,7 +102,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.focus_ring(2.0, -2.0, ring);
     let mut overlays = Vec::new();
     let body = if s.ui.open {
-        settings::screen(s, scheme, &kit, &mut overlays)
+        settings::screen(s, cx, scheme, &kit, &mut overlays)
     } else {
         panes::pages(s, cx, theme, &kit)
     };
@@ -168,7 +168,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         remote::overlay(s, cx, theme, &kit, &mut overlays);
     }
     s.ui.window_height.set(cx.window_size().1);
-    rune_kit::root(base, overlays)
+    let mut root = rune_kit::root(base, overlays);
+    ui::no_default_fades(&mut root);
+    root
 }
 
 fn main() -> ExitCode {

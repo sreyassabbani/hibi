@@ -28,7 +28,7 @@ use std::rc::Rc;
 
 use hibi_theme::{Appearance, Colors, Colorscheme, Mode, metrics, type_scale};
 use rune::{
-    AppHandle, ColorScheme, El, Icon, Key, KeyEvent, MenuItem, ScrollSpec, Shortcut, TextEdit,
+    AppHandle, ColorScheme, Cx, El, Icon, Key, KeyEvent, MenuItem, ScrollSpec, Shortcut, TextEdit,
     TextStyle, Tx, col, el, row, text,
 };
 use rune_kit::shell::{Sidebar, SidebarRow};
@@ -37,6 +37,7 @@ use rune_kit::{Kit, SelectState, ShortcutRecorderState, Switch};
 use crate::commands::{self, Keymap};
 use crate::prefs::Prefs;
 use crate::session::State;
+use crate::sidebar::resize;
 use crate::status::Counter;
 use crate::{SANS, UI, color, icons, ui};
 
@@ -382,19 +383,27 @@ pub(crate) fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
     }
 }
 
-pub fn screen(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
+pub fn screen(
+    s: &State,
+    cx: &Cx<State>,
+    scheme: &Colorscheme,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) -> El {
     let theme = &scheme.colors;
+    // As wide as the notes' sidebar, so the edge stays put between the two screens.
+    let width = resize::width(s, cx, resize::Side::Left);
     row()
         .key("settings")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .fill(color(theme.background))
-        .child(sidebar(s, theme, k))
+        .child(sidebar(s, theme, k, width))
         .child(content(s, scheme, k, overlays))
 }
 
-fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
+fn sidebar(s: &State, theme: &Colors, k: &Kit, width: f32) -> El {
     let lower = s.ui.prefs.lowercase_ui;
     let back = SidebarRow::new(ui::case(lower, "Back to app"))
         .icon(&icons::ARROW_LEFT)
@@ -444,9 +453,9 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit) -> El {
     row()
         .key("settings-sidebar")
         .h_full()
-        .w(metrics::SIDEBAR_WIDTH)
+        .w(width)
         .fill(color(theme.sidebar))
-        .child(list.build(k).w(metrics::SIDEBAR_WIDTH))
+        .child(list.build(k).w(width))
 }
 
 /// Whether `section`'s row is the one for the page showing. Credits is reached from About, and a

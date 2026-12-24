@@ -97,7 +97,7 @@ pub fn toolbar(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit) -> Option<E
     }
     let available = cx.window_size().0
         - if s.sidebar {
-            metrics::SIDEBAR_WIDTH
+            crate::sidebar::resize::width(s, cx, crate::sidebar::resize::Side::Left)
         } else {
             0.0
         };
