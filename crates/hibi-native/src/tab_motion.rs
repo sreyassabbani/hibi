@@ -156,7 +156,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// A tab of the strip, after the strip and the page have styled it. `corners` are its own.
 pub fn tab(s: &State, tab: Tab, slot: El, theme: &Colors, corners: [f32; 4]) -> El {
-    let selected = s.active == Some(tab);
+    // A selection fills each of its tabs, the one on screen too.
+    let selected = s.active == Some(tab) && !s.is_tab_picked(tab);
     let arrived = s.motion.arrived.contains(&tab);
     let linked = s.motion.parents.iter().any(|&(child, _)| child == tab);
     let enter = if linked {

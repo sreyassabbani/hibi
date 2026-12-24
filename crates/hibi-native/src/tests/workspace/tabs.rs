@@ -167,10 +167,11 @@ fn a_selection_has_one_menu() {
     let split = rt.state.panes.split.expect("side by side");
     assert_eq!(titles(&rt, &split.tabs), ["Alpha", "Charlie"]);
 
-    // A tab outside the selection gets its own menu and drops the selection.
+    // A tab outside the selection gets its own menu, and the selection stays.
     tab(&mut rt, "note-1", Mods::CMD);
+    let before = picked(&rt);
     right_click(&mut rt, "t-note-3");
-    assert!(picked(&rt).is_empty());
+    assert_eq!(picked(&rt), before);
     choose(&mut rt, "close");
     assert!(!strip(&rt).contains(&"Delta".to_owned()));
 }
@@ -783,4 +784,63 @@ fn a_hit_opened_behind_is_on_screen_when_its_tab_is_chosen() {
         "{}",
         rt.state.scrolled_to()
     );
+}
+
+#[test]
+fn every_selected_tab_is_filled_alike_and_stays_so_on_right_click() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    let together = ui::picked_tab(&rt.state.ui.scheme(true).colors);
+    let bytes = |c: rune::Color| [c.r, c.g, c.b, c.a].map(|v| (v * 1000.0).round() as u16);
+    let filled = |rt: &Runtime<State>| -> Vec<usize> {
+        let elements = rt.elements();
+        (0..4)
+            .filter(|i| {
+                let path = format!("t-note-{i}");
+                elements
+                    .iter()
+                    .find(|e| e.path.ends_with(&path))
+                    .expect("tab")
+                    .effective_fill
+                    .map(bytes)
+                    == Some(bytes(together))
+            })
+            .collect()
+    };
+    // Nothing solid of another colour may be painted over that fill.
+    let covered = |rt: &Runtime<State>| -> Vec<String> {
+        rt.elements()
+            .iter()
+            .filter(|e| (0..3).any(|i| e.path.contains(&format!("t-note-{i}/"))))
+            .filter(|e| {
+                let fill = e.effective_fill.filter(|fill| fill.a > 0.5);
+                fill.is_some_and(|fill| bytes(fill) != bytes(together))
+                    && !e.path.contains("/separator/")
+            })
+            .map(|e| e.path.to_string())
+            .collect()
+    };
+    let tinted = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .any(|e| e.path.ends_with("tab-selection"))
+    };
+    assert!(tinted(&rt));
+
+    tab(&mut rt, "note-2", Mods::SHIFT);
+    assert_eq!(filled(&rt), [0, 1, 2], "the tab on screen too");
+    assert!(!tinted(&rt), "no second highlight over the first tab");
+    assert_eq!(covered(&rt), Vec::<String>::new());
+    // On a selected tab, on the one on screen and outside the selection.
+    for key in ["t-note-1", "t-note-0", "t-note-3"] {
+        right_click(&mut rt, key);
+        assert_eq!(filled(&rt), [0, 1, 2], "menu on {key}");
+        rt.key(Key::Escape.into());
+        settle(&mut rt);
+        assert_eq!(filled(&rt), [0, 1, 2], "menu closed on {key}");
+    }
+
+    plain(&mut rt, "note-1");
+    assert!(filled(&rt).is_empty());
+    assert!(tinted(&rt), "one selection highlight again");
 }

@@ -265,7 +265,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 } else {
                     el
                 };
-                let el = if picked && !is_selected {
+                let el = if picked {
                     let el = el.fill(together).hover(together).press_fill(together);
                     repaint(el, together).radius(metrics::RADIUS_CONTROL)
                 } else {
@@ -278,9 +278,8 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 let round = half.map_or([metrics::RADIUS_CONTROL; 4], |(side, _)| corners(side));
                 let el = crate::tab_motion::tab(s, tab, el, theme, round);
                 el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
-                    // Outside the selection, the menu is that tab's alone.
+                    // Outside the selection, the menu is that tab's alone, and the selection stays.
                     let target = if group.is_empty() {
-                        s.clear_picked();
                         Target::Tab(tab)
                     } else {
                         Target::Tabs(group.clone())
@@ -365,8 +364,11 @@ fn repaint(mut el: El, fill: rune::Color) -> El {
     for child in &mut el.children {
         let inner = repaint(std::mem::replace(child, rune::el()), fill);
         *child = match inner.key.as_deref() {
-            Some("hover" | "status" | "ground-base" | "ground-hover") => inner.fill(fill),
-            Some("ground") => inner.fill(rune::Color::TRANSPARENT),
+            Some("hover" | "status" | "ground-base" | "ground-hover" | "ground-rest") => {
+                inner.fill(fill)
+            }
+            // The current tab's own fill, which would cover the selection's.
+            Some("ground" | "pill") => inner.fill(rune::Color::TRANSPARENT),
             _ => inner,
         };
     }
