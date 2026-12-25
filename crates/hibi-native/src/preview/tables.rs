@@ -11,7 +11,7 @@ use crate::{BODY, color, session::State};
 impl Ctx<'_> {
     /// Reveal the table's source if editing or selecting it. A cell click places the
     /// same editor's caret at that cell, so editing needs no separate history.
-    pub fn table(&mut self, i: usize, index: usize) -> bool {
+    pub fn table(&mut self, i: usize, target: Option<usize>) -> bool {
         let range = self.range(i);
         if self.touched(&range) {
             return false;
@@ -70,10 +70,12 @@ impl Ctx<'_> {
                     .grow(1.0)
                     .px(metrics::SPACE_3)
                     .py(metrics::SPACE_2)
-                    .border_sides([0.0, 1.0, 1.0, 0.0], border)
-                    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                    .border_sides([0.0, 1.0, 1.0, 0.0], border);
+                if let Some(index) = target {
+                    element = element.on_press(move |s: &mut State, tx: &mut rune::Tx| {
                         reveal_source(s, index, at, tx);
                     });
+                }
                 if header {
                     element = element.fill(color(self.theme.surface));
                 }

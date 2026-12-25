@@ -25,8 +25,7 @@ edits in closed tabs.
 Backlinks view. With it closed, or in zen, they come up over the page instead:
 every line that links here, under its note, beside a preview of that note with
 the line in the middle. Type to filter, ↑ and ↓ to move, Page Up and Page Down
-to read on, ↵ to open the note at the link and ⌘↵ to open it to the right. The
-preview shows tables, pictures and math as written. When nothing links to the
+to read on, ↵ to open the note at the link and ⌘↵ to open it to the right. When nothing links to the
 note, a short message says so and nothing opens.
 
 ## Tabs

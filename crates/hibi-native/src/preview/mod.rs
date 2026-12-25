@@ -153,6 +153,35 @@ impl Widget {
     }
 }
 
+/// What a preview is rendering: an open note tab, or a read-only excerpt of a file.
+#[derive(Clone, Copy)]
+pub(crate) enum Target<'a> {
+    Note(usize),
+    ReadOnly { file: Option<&'a std::path::Path> },
+}
+
+impl<'a> Target<'a> {
+    pub(crate) fn note(self) -> Option<usize> {
+        match self {
+            Self::Note(index) => Some(index),
+            Self::ReadOnly { .. } => None,
+        }
+    }
+
+    pub(crate) fn file<'s>(self, s: &'s State) -> Option<&'s std::path::Path>
+    where
+        'a: 's,
+    {
+        match self {
+            Self::Note(index) => match &s.notes[index].origin {
+                crate::session::Origin::File(path) => Some(path.as_path()),
+                _ => None,
+            },
+            Self::ReadOnly { file } => file,
+        }
+    }
+}
+
 /// What building the preview reads and writes.
 pub(crate) struct Ctx<'a> {
     pub src: &'a str,
@@ -164,6 +193,8 @@ pub(crate) struct Ctx<'a> {
     pub out: Preview,
     /// Whether quote marks show around the caret. Vim and Helix edit them as text.
     pub marks_shown: bool,
+    /// A line to keep highlighted even when an inline-math widget draws over it.
+    pub chosen_line: Option<Range<usize>>,
     /// Where each line starts, filled when a list first needs line numbers.
     starts: Vec<usize>,
     /// The ordered lists numbered so far: where each starts, and its items.
@@ -187,6 +218,7 @@ impl<'a> Ctx<'a> {
             theme,
             out: Preview::default(),
             marks_shown: false,
+            chosen_line: None,
             starts: Vec::new(),
             lists: HashMap::new(),
         }
@@ -324,20 +356,46 @@ impl Preview {
         cx.out
     }
 
-    /// The preview of a part of a note, to read outside its editor. All syntax is hidden, and
-    /// tables, pictures and math show as written. `days` is whether `@2026.12.20` is a link.
-    pub fn excerpt(source: &str, nodes: &[Node], days: bool, theme: &Colors) -> Self {
+    /// The preview of a part of a note, rendered with the same widgets as a regular tab
+    /// (tables, images, LaTeX/Typst math and Typst blocks), read-only and with all syntax hidden.
+    pub fn excerpt(
+        s: &State,
+        source: &str,
+        nodes: &[Node],
+        file: Option<&std::path::Path>,
+        chosen: Range<usize>,
+        images: &mut ImageView<'_>,
+        theme: &Colors,
+    ) -> Self {
         let tree = Tree::new(nodes);
         let mut cx = Ctx::new(source, nodes, &tree, usize::MAX..usize::MAX, theme);
-        for i in 0..nodes.len() {
-            cx.node(i);
-        }
-        if days {
-            cx.days();
-        }
-        cx.gaps();
-        cx.daily_log();
+        cx.chosen_line = Some(chosen);
+        let typst_math = file
+            .and_then(|path| s.workspace_for_file(path))
+            .or_else(|| s.workspace.as_ref().map(|ws| ws.root.as_path()))
+            .and_then(|root| s.ui.prefs.canonical_workspace_prefs(root))
+            .is_some_and(|prefs| prefs.typst_display_math);
+        cx.render_all(s, Target::ReadOnly { file }, false, typst_math, images);
         cx.out
+    }
+
+    /// Submits math and Typst jobs for an excerpt without building widgets, so a neighbor
+    /// excerpt's formulas are ready before the user selects it.
+    pub fn warm_excerpt(
+        s: &State,
+        source: &str,
+        nodes: &[Node],
+        file: Option<&std::path::Path>,
+        theme: &Colors,
+    ) {
+        let tree = Tree::new(nodes);
+        let cx = Ctx::new(source, nodes, &tree, usize::MAX..usize::MAX, theme);
+        let typst_math = file
+            .and_then(|path| s.workspace_for_file(path))
+            .or_else(|| s.workspace.as_ref().map(|ws| ws.root.as_path()))
+            .and_then(|root| s.ui.prefs.canonical_workspace_prefs(root))
+            .is_some_and(|prefs| prefs.typst_display_math);
+        cx.warm_typeset(s, file, typst_math);
     }
 
     /// The preview of an open note, with its tables and local images drawn as widgets. They
@@ -376,44 +434,7 @@ impl Preview {
         cx.out.window = window;
         cx.marks_shown = s.editing_keys() != crate::prefs::Keybindings::Standard;
         let typst_math = s.typst_display_math(index);
-        let mut drawn_to = 0;
-        for i in 0..cx.nodes.len() {
-            // Nodes inside a widget are already part of it.
-            if cx.nodes[i].from < drawn_to {
-                continue;
-            }
-            let drawn = match cx.kind(i) {
-                "Frontmatter" => {
-                    cx.frontmatter_widget(s, index, caret, i);
-                    true
-                }
-                "Table" => cx.table(i, index),
-                "Image" => cx.image(i, s, index, images),
-                "BlockMath" => {
-                    if !typst_math && crate::settings::offer::reads_as_typst(cx.text(i)) {
-                        s.ui.offer.seen.set(true);
-                    }
-                    let drawn = cx.block_math(i, s, index, typst_math);
-                    if !drawn {
-                        cx.block_math_source(i, if typst_math { "typst" } else { "latex" });
-                    }
-                    drawn
-                }
-                "FencedCode" => cx.typst_block(i, s, index),
-                _ => false,
-            };
-            if drawn {
-                drawn_to = cx.range(i).end;
-            } else {
-                cx.node(i);
-            }
-        }
-        cx.inline_math(s, index);
-        if crate::daily::enabled(s) {
-            cx.days();
-        }
-        cx.gaps();
-        cx.daily_log();
+        cx.render_all(s, Target::Note(index), caret, typst_math, images);
         cx.out.drop_paint_outside_window();
         cx.out
     }
@@ -576,6 +597,61 @@ fn reveal_source(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
 }
 
 impl Ctx<'_> {
+    fn render_all(
+        &mut self,
+        s: &State,
+        target: Target<'_>,
+        caret: bool,
+        typst_math: bool,
+        images: &mut ImageView<'_>,
+    ) {
+        let mut drawn_to = 0;
+        for i in 0..self.nodes.len() {
+            // Nodes inside a widget are already part of it.
+            if self.nodes[i].from < drawn_to {
+                continue;
+            }
+            let drawn = match self.kind(i) {
+                "Frontmatter" => {
+                    if let Some(index) = target.note() {
+                        self.frontmatter_widget(s, index, caret, i);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                "Table" => self.table(i, target.note()),
+                "Image" => self.image(i, s, target, images),
+                "BlockMath" => {
+                    if target.note().is_some()
+                        && !typst_math
+                        && crate::settings::offer::reads_as_typst(self.text(i))
+                    {
+                        s.ui.offer.seen.set(true);
+                    }
+                    let drawn = self.block_math(i, s, target, typst_math);
+                    if !drawn {
+                        self.block_math_source(i, if typst_math { "typst" } else { "latex" });
+                    }
+                    drawn
+                }
+                "FencedCode" => self.typst_block(i, s, target),
+                _ => false,
+            };
+            if drawn {
+                drawn_to = self.range(i).end;
+            } else {
+                self.node(i);
+            }
+        }
+        self.inline_math(s, target);
+        if crate::daily::enabled(s) {
+            self.days();
+        }
+        self.gaps();
+        self.daily_log();
+    }
+
     /// Draws each `@2026.12.20` as a link.
     fn days(&mut self) {
         for (range, _) in crate::daily::mentions(self.src, self.nodes) {

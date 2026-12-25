@@ -550,6 +550,13 @@ pub(crate) fn project(s: &State, index: usize) -> Project {
     let Origin::File(path) = &s.notes[index].origin else {
         return Project::default();
     };
+    project_for(s, Some(path))
+}
+
+pub(crate) fn project_for(s: &State, path: Option<&Path>) -> Project {
+    let Some(path) = path else {
+        return Project::default();
+    };
     let root = root(s, path);
     let entry = root.as_ref().and_then(|root| path.strip_prefix(root).ok());
     Project {
@@ -560,10 +567,20 @@ pub(crate) fn project(s: &State, index: usize) -> Project {
 
 /// The compiler for a note, or for the open workspace without one.
 pub fn compiler(s: &State, index: Option<usize>, engine: Engine) -> Option<Tool> {
+    let file = index
+        .map(|i| &s.notes[i].origin)
+        .and_then(|origin| match origin {
+            Origin::File(path) => Some(path.as_path()),
+            _ => None,
+        });
+    compiler_for(s, file, engine)
+}
+
+pub(crate) fn compiler_for(s: &State, file: Option<&Path>, engine: Engine) -> Option<Tool> {
     let workspace = s.workspace.as_ref().map(|ws| ws.root.clone());
-    let (folder, root) = match index.map(|i| &s.notes[i].origin) {
-        Some(Origin::File(path)) => (path.parent().map(Path::to_owned), root(s, path)),
-        _ => (workspace.clone(), workspace),
+    let (folder, root) = match file {
+        Some(path) => (path.parent().map(Path::to_owned), root(s, path)),
+        None => (workspace.clone(), workspace),
     };
     compiler_at(s, engine, folder, root)
 }
@@ -713,7 +730,13 @@ impl Ctx<'_> {
     }
 
     /// A `$$` block, centered on its own line as KaTeX's display math is.
-    pub(super) fn block_math(&mut self, i: usize, s: &State, index: usize, typst: bool) -> bool {
+    pub(super) fn block_math(
+        &mut self,
+        i: usize,
+        s: &State,
+        target: super::Target<'_>,
+        typst: bool,
+    ) -> bool {
         let range = self.range(i);
         let latex: String = self.kids[i]
             .iter()
@@ -728,22 +751,26 @@ impl Ctx<'_> {
             .find(|&&k| self.kind(k) == "MathText")
             .map_or(range.start, |&k| self.range(k).start);
         if typst {
-            return self.typst_snippet(s, index, range, at, latex, true);
+            return self.typst_snippet(s, target, range, at, latex, true);
         }
         let status = s.typeset.get(self.math_job(&latex, Style::Display, EM));
         match status {
             Status::Ready(sheets) if !self.touched(&range) => {
-                let drawn = row()
+                let mut drawn = row()
                     .key(format!("math-{}", range.start))
                     .w_full()
                     .py(metrics::SPACE_2)
                     .justify_center()
                     .scroll_x()
-                    .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
                     .children(sheets.iter().map(|sheet| {
                         // A wide formula scrolls instead of shrinking.
                         picture(sheet, &latex).max_w(f32::MAX).shrink_by(0.0)
                     }));
+                if let Some(index) = target.note() {
+                    drawn = drawn.on_press(move |s: &mut State, tx: &mut Tx| {
+                        reveal_source(s, index, at, tx)
+                    });
+                }
                 self.conceal(range.clone());
                 let name = ("math", &self.src[range.clone()]);
                 self.out.widgets.push(Widget::over(range.end, drawn, name));
@@ -761,7 +788,7 @@ impl Ctx<'_> {
     }
 
     /// An explicit Typst fence always uses Typst.
-    pub(super) fn typst_block(&mut self, i: usize, s: &State, index: usize) -> bool {
+    pub(super) fn typst_block(&mut self, i: usize, s: &State, target: super::Target<'_>) -> bool {
         let range = self.range(i);
         let typst = self.child(i, "CodeInfo").is_some_and(|info| {
             let info = self.text(info).split_whitespace().next();
@@ -783,19 +810,20 @@ impl Ctx<'_> {
         let at = self
             .child(i, "CodeText")
             .map_or(range.start, |k| self.range(k).start);
-        self.typst_snippet(s, index, range, at, source, false)
+        self.typst_snippet(s, target, range, at, source, false)
     }
 
     fn typst_snippet(
         &mut self,
         s: &State,
-        index: usize,
+        target: super::Target<'_>,
         range: Range<usize>,
         at: usize,
         source: String,
         math: bool,
     ) -> bool {
-        let Some(tool) = compiler(s, Some(index), Engine::Typst) else {
+        let file = target.file(s);
+        let Some(tool) = compiler_for(s, file, Engine::Typst) else {
             let note = setup(
                 format!("typst-setup-{}", range.start),
                 Engine::Typst,
@@ -817,24 +845,28 @@ impl Ctx<'_> {
             project: if math {
                 Project::default()
             } else {
-                project(s, index)
+                project_for(s, file)
             },
             program: tool.path,
             revision: s.typeset.revision.get(),
         });
         match status {
             Status::Ready(sheets) if !self.touched(&range) && !sheets.is_empty() => {
-                let drawn = col()
+                let mut drawn = col()
                     .key(format!("typst-{}", range.start))
                     .w_full()
                     .gap(metrics::SPACE_1)
-                    .on_press(move |s: &mut State, tx: &mut Tx| reveal_source(s, index, at, tx))
                     .children(sheets.iter().map(|sheet| {
                         row()
                             .w_full()
                             .scroll_x()
                             .child(picture(sheet, &source).max_w(f32::MAX).shrink_by(0.0))
                     }));
+                if let Some(index) = target.note() {
+                    drawn = drawn.on_press(move |s: &mut State, tx: &mut Tx| {
+                        reveal_source(s, index, at, tx)
+                    });
+                }
                 self.conceal(range.clone());
                 let name = ("typst", &self.src[range.clone()]);
                 self.out.widgets.push(Widget::over(range.end, drawn, name));
@@ -854,7 +886,7 @@ impl Ctx<'_> {
     /// Draws paragraphs and headings that hold `$…$` with the formulas in place. A text field
     /// can't hold pictures, so such a block becomes static text with the decorations the field
     /// would have had, until a click or the caret brings back its source.
-    pub(super) fn inline_math(&mut self, s: &State, index: usize) {
+    pub(super) fn inline_math(&mut self, s: &State, target: super::Target<'_>) {
         let blocks: Vec<usize> = (0..self.nodes.len())
             .filter(|&i| {
                 matches!(self.kind(i), "Paragraph" | "Task")
@@ -903,11 +935,11 @@ impl Ctx<'_> {
             if formulas.is_empty() {
                 continue;
             }
-            self.set_line(lines, formulas, index);
+            self.set_line(lines, formulas, target);
         }
     }
 
-    fn set_line(&mut self, lines: Range<usize>, formulas: Vec<Formula>, index: usize) {
+    fn set_line(&mut self, lines: Range<usize>, formulas: Vec<Formula>, target: super::Target<'_>) {
         // Far from view a measured line is only space, and copying its decorations would
         // read all of the note's.
         if self.space_over(lines.end, ("math line", &self.src[lines.clone()])) {
@@ -967,14 +999,109 @@ impl Ctx<'_> {
         }
         let at = lines.start;
         let name = ("math line", &self.src[lines.clone()]);
-        let shown = shown.on_press(move |s: &mut State, tx: &mut Tx| {
-            let end = s.notes[index].edit.text[at..].find('\n');
-            let end = end.map_or(s.notes[index].edit.text.len(), |n| at + n);
-            reveal_source(s, index, end, tx);
-        });
+        let shown = if let Some(index) = target.note() {
+            shown.on_press(move |s: &mut State, tx: &mut Tx| {
+                let end = s.notes[index].edit.text[at..].find('\n');
+                let end = end.map_or(s.notes[index].edit.text.len(), |n| at + n);
+                reveal_source(s, index, end, tx);
+            })
+        } else if self
+            .chosen_line
+            .as_ref()
+            .is_some_and(|c| c.start < lines.end && c.end >= lines.start)
+        {
+            col().w_full().fill(color(self.theme.active)).child(shown)
+        } else {
+            shown
+        };
         let widget = Widget::over(lines.end, shown, name);
         self.conceal(lines);
         self.out.widgets.push(widget);
+    }
+
+    /// Submits math and Typst jobs for `nodes` without building any widgets, so a neighbor
+    /// excerpt's formulas are ready before the user selects it.
+    pub(super) fn warm_typeset(&self, s: &State, file: Option<&Path>, typst_math: bool) {
+        for i in 0..self.nodes.len() {
+            match self.kind(i) {
+                "BlockMath" => {
+                    let latex: String = self.kids[i]
+                        .iter()
+                        .filter(|&&k| self.kind(k) == "MathText")
+                        .map(|&k| self.text(k))
+                        .collect();
+                    if latex.trim().is_empty() {
+                        continue;
+                    }
+                    if typst_math {
+                        if let Some(tool) = compiler_for(s, file, Engine::Typst) {
+                            let _ = s.typeset.get(Job::External {
+                                engine: Engine::Typst,
+                                source: latex,
+                                snippet: Some(Snippet {
+                                    math: true,
+                                    ink: rgb(self.theme.ink),
+                                    size: EM as u32,
+                                }),
+                                project: Project::default(),
+                                program: tool.path,
+                                revision: s.typeset.revision.get(),
+                            });
+                        }
+                    } else {
+                        let _ = s.typeset.get(self.math_job(&latex, Style::Display, EM));
+                    }
+                }
+                "InlineMath" | "InlineMathLines" => {
+                    let raw = self.text(i);
+                    if raw.contains('\n') {
+                        continue;
+                    }
+                    let (latex, style) =
+                        match raw.strip_prefix("$$").and_then(|r| r.strip_suffix("$$")) {
+                            Some(latex) => (latex, Style::Display),
+                            None if raw.len() >= 2 => (&raw[1..raw.len() - 1], Style::Inline),
+                            None => continue,
+                        };
+                    let _ = s.typeset.get(self.math_job(latex, style, self.size(i)));
+                }
+                "FencedCode" => {
+                    let typst = self.child(i, "CodeInfo").is_some_and(|info| {
+                        let info = self.text(info).split_whitespace().next();
+                        info.is_some_and(|lang| lang.eq_ignore_ascii_case("typst") || lang == "typ")
+                    });
+                    let closed = self.kids[i]
+                        .iter()
+                        .filter(|&&k| self.kind(k) == "CodeMark")
+                        .count()
+                        == 2;
+                    if !typst || !closed {
+                        continue;
+                    }
+                    let Some(tool) = compiler_for(s, file, Engine::Typst) else {
+                        continue;
+                    };
+                    let source: String = self.kids[i]
+                        .iter()
+                        .filter(|&&k| self.kind(k) == "CodeText")
+                        .map(|&k| self.text(k))
+                        .collect();
+                    let _ = s.typeset.get(Job::External {
+                        engine: Engine::Typst,
+                        source,
+                        snippet: Some(Snippet {
+                            math: false,
+                            ink: rgb(self.theme.ink),
+                            size: EM as u32,
+                        }),
+                        project: project_for(s, file),
+                        program: tool.path,
+                        revision: s.typeset.revision.get(),
+                    });
+                }
+                _ => {}
+            }
+        }
     }
 }
 

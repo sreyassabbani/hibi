@@ -47,6 +47,10 @@ const HEADING_HEIGHT: f32 = 30.0;
 const NOTE_GAP: f32 = 6.0;
 /// How far around a line its note is shown, in bytes. The preview is drawn whole.
 const AROUND: usize = 6 * 1024;
+/// How many neighbor excerpts stay parsed for instant stepping between backlinks.
+const CACHE_CAP: usize = 8;
+/// How many lines ahead (and one behind) to pre-parse and warm math/Typst jobs for.
+const LOOKAHEAD: usize = 2;
 /// The most lines listed at once. The count beside the filter says how many there are.
 const MAX_LINES: usize = 500;
 /// How many characters a row keeps before its link.
@@ -71,6 +75,9 @@ pub struct Peek {
     /// An index into `matches`.
     selected: usize,
     excerpt: Option<Excerpt>,
+    cache: Vec<Excerpt>,
+    /// Tracks `cx.system_dark()` so lookahead math uses the active appearance's ink color.
+    dark: std::cell::Cell<bool>,
     notice: Option<(String, Option<f64>)>,
 }
 
@@ -406,30 +413,114 @@ fn choose(s: &mut State, at: usize, tx: &mut Tx) {
         return;
     };
     let source = &peek.sources[line.source];
-    let near = |range: &Range<usize>| {
+    let near = |e: &Excerpt, source_idx: usize, range: &Range<usize>| {
         // Enough of the note shows on both sides, or all there is.
+        let src = &peek.sources[source_idx];
         let room = AROUND / 4;
-        range.start <= line.range.start
-            && line.range.end <= range.end
-            && (range.start + room <= line.range.start
-                || range.start <= crate::frontmatter::end(&source.nodes))
-            && (line.range.end + room <= range.end || range.end == source.text.len())
+        e.source == source_idx
+            && e.range.start <= range.start
+            && range.end <= e.range.end
+            && (e.range.start + room <= range.start
+                || e.range.start <= crate::frontmatter::end(&src.nodes))
+            && (range.end + room <= e.range.end || e.range.end == src.text.len())
     };
-    let same = (peek.excerpt.as_ref()).is_some_and(|e| e.source == line.source && near(&e.range));
+    let source_idx = line.source;
+    let line_range = line.range.clone();
+    let same = (peek.excerpt.as_ref()).is_some_and(|e| near(e, source_idx, &line_range));
     if !same {
-        let range = around(source, &line.range);
-        let text = &source.text[range.clone()];
-        peek.excerpt = Some(Excerpt {
-            source: line.source,
-            nodes: s.parser.parse(text).unwrap_or_default(),
-            edit: TextEdit::new(text),
-            range,
-        });
+        let next = if let Some(pos) = peek
+            .cache
+            .iter()
+            .position(|e| near(e, source_idx, &line_range))
+        {
+            peek.cache.remove(pos)
+        } else {
+            let range = around(source, &line_range);
+            let text = &source.text[range.clone()];
+            Excerpt {
+                source: source_idx,
+                nodes: s.parser.parse(text).unwrap_or_default(),
+                edit: TextEdit::new(text),
+                range,
+            }
+        };
+        if let Some(old) = peek.excerpt.replace(next) {
+            peek.cache.push(old);
+            if peek.cache.len() > CACHE_CAP {
+                peek.cache.remove(0);
+            }
+        }
     }
+    warm_neighbors(s, at);
     if same {
         tx.scroll_center_highlight_in(PAGE, NOTE, LINK);
     } else {
         tx.scroll_center_highlight_in_instant(PAGE, NOTE, LINK);
+    }
+}
+
+/// Pre-parses neighboring backlink excerpts and submits their math/Typst jobs so stepping
+/// through the list shows typeset formulas immediately.
+fn warm_neighbors(s: &mut State, at: usize) {
+    let count = s.peek.matches.len();
+    let mut neighbors = Vec::with_capacity(LOOKAHEAD + 1);
+    for step in 1..=LOOKAHEAD {
+        if at + step < count {
+            neighbors.push(at + step);
+        }
+    }
+    if let Some(prev) = at.checked_sub(1) {
+        neighbors.push(prev);
+    }
+    let theme = &s.ui.scheme(s.peek.dark.get()).colors;
+    let root = s.workspace.as_ref().map(|ws| ws.root.clone());
+    for idx in neighbors {
+        let line_idx = s.peek.matches[idx];
+        let (source_idx, line_range) = {
+            let line = &s.peek.lines[line_idx];
+            (line.source, line.range.clone())
+        };
+        let src = &s.peek.sources[source_idx];
+        let room = AROUND / 4;
+        let matches_excerpt = |e: &Excerpt| {
+            e.source == source_idx
+                && e.range.start <= line_range.start
+                && line_range.end <= e.range.end
+                && (e.range.start + room <= line_range.start
+                    || e.range.start <= crate::frontmatter::end(&src.nodes))
+                && (line_range.end + room <= e.range.end || e.range.end == src.text.len())
+        };
+        if s.peek.excerpt.as_ref().is_some_and(matches_excerpt) {
+            continue;
+        }
+        let pos = if let Some(pos) = s.peek.cache.iter().position(matches_excerpt) {
+            pos
+        } else {
+            let range = around(src, &line_range);
+            let text = &src.text[range.clone()];
+            let excerpt = Excerpt {
+                source: source_idx,
+                nodes: s.parser.parse(text).unwrap_or_default(),
+                edit: TextEdit::new(text),
+                range,
+            };
+            let file = root.as_ref().map(|r| r.join(&src.path));
+            Preview::warm_excerpt(
+                s,
+                &excerpt.edit.text,
+                &excerpt.nodes,
+                file.as_deref(),
+                theme,
+            );
+            s.peek.cache.push(excerpt);
+            if s.peek.cache.len() > CACHE_CAP {
+                s.peek.cache.remove(0);
+            }
+            s.peek.cache.len() - 1
+        };
+        // Keep recently warmed excerpts toward the back.
+        let last = s.peek.cache.len() - 1;
+        s.peek.cache.swap(pos, last);
     }
 }
 
@@ -610,8 +701,20 @@ fn page(s: &State, line: &Line, excerpt: &Excerpt, theme: &Colors) -> El {
         at(range.start) - excerpt.range.start..at(range.end) - excerpt.range.start
     };
     let (chosen, link) = (within(&line.range), within(&line.link));
-    let days = crate::daily::enabled(s);
-    let mut preview = Preview::excerpt(&excerpt.edit.text, &excerpt.nodes, days, theme);
+    let file = s
+        .workspace
+        .as_ref()
+        .map(|ws| ws.root.join(&s.peek.sources[line.source].path));
+    let mut images = s.images.share();
+    let mut preview = Preview::excerpt(
+        s,
+        &excerpt.edit.text,
+        &excerpt.nodes,
+        file.as_deref(),
+        chosen.clone(),
+        &mut images,
+        theme,
+    );
     preview.fills.push(
         LineFill::new(chosen.start, chosen.end)
             .bg(color(theme.active))
@@ -637,6 +740,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
     if !peek.shown {
         return;
     }
+    peek.dark.set(cx.system_dark());
     let lower = s.ui.prefs.lowercase_ui;
     let muted = color(theme.muted);
     let field = query_field(
@@ -776,10 +880,12 @@ pub fn scene(s: &mut State) {
     let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
         return;
     };
+    let image = r##"<svg xmlns="http://www.w3.org/2000/svg" width="280" height="80"><rect width="280" height="80" rx="8" fill="#8caaee"/></svg>"##;
+    let _ = std::fs::write(root.join("sample.svg"), image);
     for (path, text) in [
         (
             "Carding everything.md",
-            "# Biology\n\n- manatees\n- octopuses\n\n### Vitamins\n\n- Vitamin A\n- Vitamin C\n\n# Chemistry\n\n- methane\n- Haber-Bosch\n\n## Elements\n\n- hydrogen\n- mercury, from the [[Reading list]]\n- lithium, also [on the list](/Reading%20list.md)\n- sodium\n- **magnesium**, see [[Reading list|my reading]]\n\n## Groups\n\n- aldehydes\n- ketones\n\n> [!tip] Remember\n> Ten cards a day is plenty.\n\n## Physical chemistry\n\n- critical point\n- triple point\n- phase diagrams\n",
+            "# Biology\n\n- manatees\n- octopuses\n\n### Vitamins\n\n- Vitamin A\n- Vitamin C\n\n# Chemistry\n\n- methane\n- Haber-Bosch\n\n## Elements\n\n- hydrogen\n- mercury, from the [[Reading list]]\n- lithium, also [on the list](/Reading%20list.md)\n- sodium, where $e^{i\\pi} + 1 = 0$\n- **magnesium**, see [[Reading list|my reading]]\n\n| Symbol | Name |\n| :--- | :--- |\n| Hg | Mercury |\n| Li | Lithium |\n\n$$\n\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$\n\n![Sample card](sample.svg)\n\n## Groups\n\n- aldehydes\n- ketones\n\n> [!tip] Remember\n> Ten cards a day is plenty.\n\n## Physical chemistry\n\n- critical point\n- triple point\n- phase diagrams\n",
         ),
         (
             "Journal/2026-12-19.md",

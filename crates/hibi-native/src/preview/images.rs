@@ -11,13 +11,15 @@ use rune::{Image, ImageCache, ImageError, Tx, Waker, col, el, text};
 
 use super::{Ctx, Widget, reveal_source};
 use crate::links::{decode_percent, unescape};
-use crate::session::{Origin, State};
+use crate::session::State;
 use crate::{BODY, color};
 
 #[derive(Default)]
 pub struct Images {
     cache: Option<ImageCache>,
     entries: RefCell<HashMap<LocalImage, Load>>,
+    /// Handles from the previous frame, kept until the next `begin()` so overlays can share them.
+    previous: RefCell<HashMap<LocalImage, Load>>,
 }
 
 struct Load {
@@ -42,10 +44,13 @@ impl Images {
     }
 
     pub fn begin(&self) -> ImageView<'_> {
-        ImageView {
-            images: self,
-            previous: self.entries.take(),
-        }
+        self.previous.replace(self.entries.take());
+        ImageView { images: self }
+    }
+
+    /// Borrow the current frame's image view without dropping handles already loaded this frame.
+    pub fn share(&self) -> ImageView<'_> {
+        ImageView { images: self }
     }
 }
 
@@ -53,7 +58,6 @@ impl Images {
 /// Dropping unused handles lets Rune release their pixels and cancel queued decode work.
 pub struct ImageView<'a> {
     images: &'a Images,
-    previous: HashMap<LocalImage, Load>,
 }
 
 impl ImageView<'_> {
@@ -61,21 +65,26 @@ impl ImageView<'_> {
         let cache = self.images.cache.as_ref()?;
         let mut entries = self.images.entries.borrow_mut();
         let load = entries.entry(path.clone()).or_insert_with(|| {
-            self.previous.remove(&path).unwrap_or_else(|| {
-                static NEXT: AtomicU64 = AtomicU64::new(0);
-                let mut key = [0; 32];
-                key[..10].copy_from_slice(b"hibi-local");
-                key[10..18].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-                let image = cache.fetch_keyed(key, move |limit| {
-                    path.read(limit)
-                        .map(Into::into)
-                        .map_err(|err| ImageError(err.to_string()))
-                });
-                Load {
-                    image,
-                    pending: true,
-                }
-            })
+            self.images
+                .previous
+                .borrow_mut()
+                .remove(&path)
+                .unwrap_or_else(|| {
+                    static NEXT: AtomicU64 = AtomicU64::new(0);
+                    let mut key = [0; 32];
+                    key[..10].copy_from_slice(b"hibi-local");
+                    key[10..18]
+                        .copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
+                    let image = cache.fetch_keyed(key, move |limit| {
+                        path.read(limit)
+                            .map(Into::into)
+                            .map_err(|err| ImageError(err.to_string()))
+                    });
+                    Load {
+                        image,
+                        pending: true,
+                    }
+                })
         });
         Some(load.image.clone())
     }
@@ -216,7 +225,7 @@ impl Ctx<'_> {
         &mut self,
         i: usize,
         s: &State,
-        index: usize,
+        target: super::Target<'_>,
         images: &mut ImageView<'_>,
     ) -> bool {
         let Some(url) = self.child(i, "URL") else {
@@ -234,10 +243,7 @@ impl Ctx<'_> {
             .strip_prefix('<')
             .and_then(|s| s.strip_suffix('>'))
             .unwrap_or(source);
-        let note = match &s.notes[index].origin {
-            Origin::File(path) => Some(path.as_path()),
-            _ => None,
-        };
+        let note = target.file(s);
         let workspace = note.and_then(|note| {
             s.workspace
                 .as_ref()
@@ -291,9 +297,11 @@ impl Ctx<'_> {
             element = element.role("img").label(alt);
         }
         let at = label.start;
-        element = element.on_press(move |s: &mut State, tx: &mut Tx| {
-            reveal_source(s, index, at, tx);
-        });
+        if let Some(index) = target.note() {
+            element = element.on_press(move |s: &mut State, tx: &mut Tx| {
+                reveal_source(s, index, at, tx);
+            });
+        }
         if self.touched(&range) {
             self.marker(range.start..label.start, super::EM);
             self.marker(label.end..range.end, super::EM);

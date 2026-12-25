@@ -306,6 +306,54 @@ fn a_day_lists_the_lines_that_mention_it() {
     );
 }
 
+#[test]
+fn the_peek_renders_tables_images_and_math_like_a_tab() {
+    let dir = fixture();
+    dir.file(
+        "workspace/bed.svg",
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="60"><rect width="160" height="60" fill="#8caaee"/></svg>"##,
+    );
+    dir.file(
+        "workspace/Rich.md",
+        "# Rich\n\nSee [[Alpha]] with $e^{i\\pi} + 1 = 0$.\n\n| Key | Value |\n| :--- | :--- |\n| a | 1 |\n\n$$\n\\sqrt{2}\n$$\n\n![Blue bed](bed.svg)\n",
+    );
+    dir.file(
+        "workspace/Next.md",
+        "# Next\n\nAlso [[Alpha]].\n\n$$\n\\frac{1}{2}\n$$\n",
+    );
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    command(&mut rt, '/');
+    settle(&mut rt);
+    peek(&mut rt);
+    type_text(&mut rt, "Next");
+    settle(&mut rt);
+    assert_eq!(chosen(&rt), "Also Alpha.");
+    // Clear filter so Rich.md is next after Next.md, or select Rich.md directly.
+    press(&mut rt, Key::Escape, Mods::NONE);
+    peek(&mut rt);
+    type_text(&mut rt, "Rich");
+    settle(&mut rt);
+    wait_for(&mut rt, "rich preview widgets", |rt| {
+        let elements = rt.elements();
+        let has_table = elements.iter().any(|el| el.role == "table");
+        let has_image = elements
+            .iter()
+            .any(|el| el.label.as_deref() == Some("Blue bed"));
+        let has_block_math = elements.iter().any(|el| {
+            (el.key.as_deref().is_some_and(|k| k.starts_with("math-")) && el.role == "img")
+                || el.label.as_deref().is_some_and(|l| l.contains("\\sqrt{2}"))
+        });
+        let has_inline_math = elements.iter().any(|el| {
+            el.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("math-line-"))
+        });
+        has_table && has_image && has_block_math && has_inline_math
+    });
+}
+
 fn has_text(rt: &Runtime<State>, text: &str) -> bool {
     let elements = rt.elements();
     elements.iter().any(|el| el.text.as_deref() == Some(text))
