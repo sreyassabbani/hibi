@@ -13,7 +13,7 @@ use crate::session::{State, Tab};
 use crate::{color, ui};
 
 /// Critically damped, so nothing overshoots. Leaving is a little quicker than arriving.
-const ENTER: Spring = Spring::new(0.25, 0.0);
+pub const ENTER: Spring = Spring::new(0.25, 0.0);
 const EXIT: Spring = Spring::new(0.2, 0.0);
 /// The line under a tab opened behind is there to be noticed, so it takes its time.
 const SWEEP: Spring = Spring::new(0.4, 0.0);
@@ -99,6 +99,7 @@ fn follow_parent(s: &mut State, tab: Tab, parent: Tab) {
     }
     s.tabs.insert(to, tab);
     s.motion.parents.push((tab, parent));
+    s.follow_group(tab, parent);
     s.order_pinned();
 }
 
@@ -152,6 +153,17 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     });
     changed || lines != motion.lines.len()
+}
+
+/// Marks `tabs` as already arrived so expanding a folded group animates them as one unit
+/// instead of running separate staggered arrival transitions.
+pub fn mark_arrived(s: &mut State, tabs: &[Tab]) {
+    for &tab in tabs {
+        if !s.motion.arrived.contains(&tab) {
+            s.motion.arrived.push(tab);
+        }
+        s.motion.arriving.retain(|(t, _)| *t != tab);
+    }
 }
 
 /// A tab of the strip, after the strip and the page have styled it. `corners` are its own.

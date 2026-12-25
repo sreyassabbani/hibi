@@ -258,6 +258,7 @@ fn tab_menus_close_the_right_tabs() {
             "close-left",
             "split-right",
             "pin",
+            "group",
             "copy-wikilinks",
             "save-tabs",
             "reopen"

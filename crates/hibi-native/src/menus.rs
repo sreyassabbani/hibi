@@ -6,7 +6,7 @@ use std::{ops::Range, path::PathBuf};
 
 use hibi_theme::metrics;
 use rune::{El, PointerPress, TextEdit, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuItem, TextInput, context_menu};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, MenuEntry, MenuItem, TextInput, context_menu};
 
 use crate::moves::{Queue, leaf, selected_roots};
 use crate::session::{Origin, State, Tab};
@@ -25,6 +25,7 @@ pub enum Target {
     /// The empty space below the workspace tree.
     Root,
     Tab(Tab),
+    TabGroup(usize),
     /// Several tabs, selected together.
     Tabs(Vec<Tab>),
     /// Several session notes, selected together.
@@ -69,6 +70,8 @@ pub struct Menus {
     menu: Option<(Target, PointerPress)>,
     prompt: Option<Prompt>,
     danger_hovered: bool,
+    /// The list of groups in a tab's menu is out.
+    submenu: bool,
 }
 
 impl Menus {
@@ -80,6 +83,7 @@ impl Menus {
 pub fn open(s: &mut State, target: Target, at: PointerPress) {
     s.menus.menu = Some((target, at));
     s.menus.danger_hovered = false;
+    s.menus.submenu = false;
 }
 
 pub fn format_link(s: &mut State, image: bool, tx: &mut Tx) {
@@ -176,6 +180,16 @@ struct Item {
     /// Starts a new group.
     separated: bool,
     run: Action,
+    /// Shown beside it instead of running it.
+    choices: Vec<Choice>,
+}
+
+/// One of the places a tab can go.
+struct Choice {
+    key: String,
+    label: String,
+    mark: Option<crate::tab_groups::Tint>,
+    run: Action,
 }
 
 fn item(
@@ -190,6 +204,7 @@ fn item(
         danger: false,
         separated: false,
         run: Box::new(run),
+        choices: Vec::new(),
     }
 }
 
@@ -436,6 +451,9 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
         item("save-tabs", "Save tabs as note…", State::save_tabs_as_note)
             .disabled(s.workspace.is_none()),
     ];
+    let after = items.iter().position(|item| item.key == "pin");
+    let after = after.map_or(items.len(), |at| at + 1);
+    items.splice(after..after, grouping_items(s, &[tab]));
     if let Tab::Note(i) = tab {
         let links = |s: &State, from: &str| {
             from.parse()
@@ -445,6 +463,99 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
     }
     items.push(reopen_item(s));
     items
+}
+
+/// Putting tabs in a group and taking them out.
+fn grouping_items(s: &State, tabs: &[Tab]) -> Vec<Item> {
+    let tabs = s.unpinned(tabs);
+    if tabs.is_empty() {
+        return Vec::new();
+    }
+    let own = |run: fn(&mut State, &[Tab], &mut Tx)| {
+        let tabs = tabs.clone();
+        move |s: &mut State, tx: &mut Tx| run(s, &tabs, tx)
+    };
+    let mut choices: Vec<Choice> = s
+        .tab_groups()
+        .into_iter()
+        .filter(|group| !tabs.iter().all(|tab| group.tabs.contains(tab)))
+        .map(|group| {
+            let (id, tabs) = (group.look.id, tabs.clone());
+            Choice {
+                key: format!("group-{id}"),
+                label: s.group_label(group),
+                mark: Some(group.look.tint),
+                run: Box::new(move |s, _| s.add_to_group(&tabs, id)),
+            }
+        })
+        .collect();
+    let mut items = Vec::new();
+    if choices.is_empty() {
+        let label = if tabs.len() == 1 {
+            "Group tab"
+        } else {
+            "Group tabs"
+        };
+        items.push(item("group", label, own(State::group_tabs_together)));
+    } else {
+        let new = Choice {
+            key: "group-new".into(),
+            label: "New group".into(),
+            mark: None,
+            run: Box::new(own(State::group_tabs_together)),
+        };
+        choices.insert(0, new);
+        items.push(Item {
+            choices,
+            ..item("group", "Add to group", |_, _| {})
+        });
+    }
+    if tabs.iter().any(|&tab| s.group_of(tab).is_some()) {
+        items.push(item(
+            "ungroup",
+            "Remove from group",
+            own(|s, tabs, _| s.remove_from_group(tabs)),
+        ));
+    }
+    items
+}
+
+fn tab_group_items(s: &State, id: usize) -> Vec<Item> {
+    let Some(group) = s.group(id) else {
+        return Vec::new();
+    };
+    let tabs = s.group_tabs(id);
+    let others: Vec<Tab> = s
+        .tabs
+        .iter()
+        .copied()
+        .filter(|&tab| !tabs.contains(&tab) && !s.is_pinned(tab))
+        .collect();
+    let fold = if group.look.collapsed {
+        "Expand group"
+    } else {
+        "Collapse group"
+    };
+    vec![
+        item("rename", "Rename group", move |s, tx| s.name_group(id, tx)).separated(),
+        item("fold", fold, move |s, tx| s.toggle_group(id, tx)),
+        item("new-tab", "New tab in group", move |s, tx| {
+            s.new_tab_in_group(id, tx)
+        }),
+        wikilinks_item(s.wikilinks(&tabs)).separated(),
+        item("ungroup", "Ungroup tabs", move |s, _| s.ungroup(id)).separated(),
+        item("close", "Close group", move |s, tx| {
+            s.close_tabs(&s.group_tabs(id), tx)
+        }),
+        {
+            let none = others.is_empty();
+            item("close-others", "Close other tabs", move |s, tx| {
+                s.close_tabs(&others, tx)
+            })
+            .disabled(none)
+        },
+        reopen_item(s),
+    ]
 }
 
 fn reopen_item(s: &State) -> Item {
@@ -492,6 +603,7 @@ fn tabs_items(s: &State, tabs: &[Tab]) -> Vec<Item> {
         )
         .separated(),
     );
+    items.extend(grouping_items(s, tabs));
     items.push(wikilinks_item(s.wikilinks(tabs)).separated());
     // The selection is what the menu is about, and it is what gets saved.
     items.push(
@@ -631,6 +743,7 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
             )
             .collect(),
         ),
+        Target::TabGroup(id) => ("Tab group actions".into(), tab_group_items(s, *id)),
         Target::Tab(tab) => ("Tab actions".into(), tab_items(s, *tab)),
         Target::Tabs(tabs) => (
             format!("Actions for {} tabs", tabs.len()),
@@ -669,7 +782,7 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
 }
 
 /// Pushes the open menu or dialog into `overlays`.
-pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
+pub fn overlay(s: &State, theme: &hibi_theme::Colors, k: &Kit, overlays: &mut Vec<El>) {
     let lower = s.ui.prefs.lowercase_ui;
     if let Some((target, at)) = &s.menus.menu {
         let (label, items) = items(s, target);
@@ -679,6 +792,9 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
             .max_width(320.0)
             .selected_fill(k.c.danger.bg)
             .on_close(|s: &mut State| s.menus.menu = None);
+        if let Target::TabGroup(id) = target {
+            menu = menu.custom(crate::tab_groups::swatches(s, *id, theme));
+        }
         for Item {
             key,
             label,
@@ -686,12 +802,13 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
             danger,
             separated,
             run,
+            choices,
         } in items
         {
             if separated {
                 menu = menu.separator_keyed(format!("{key}-separator"));
             }
-            let mut choice = MenuItem::new(ui::case(lower, label))
+            let mut choice = MenuItem::new(ui::case(lower, &*label))
                 .key(format!("menu-{key}"))
                 .danger(danger)
                 .aria_disabled(disabled)
@@ -703,6 +820,26 @@ pub fn overlay(s: &State, k: &Kit, overlays: &mut Vec<El>) {
                 choice = choice
                     .selected(s.menus.danger_hovered)
                     .on_hover(|s: &mut State, inside, _| s.menus.danger_hovered = inside);
+            }
+            if !choices.is_empty() {
+                let entries = choices.into_iter().map(|choice| {
+                    let run = choice.run;
+                    let mut entry = MenuItem::new(choice.label)
+                        .key(format!("menu-{}", choice.key))
+                        .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                            s.menus.menu = None;
+                            run(s, tx);
+                        });
+                    entry = match choice.mark {
+                        Some(tint) => entry.lead(crate::tab_groups::menu_mark(tint.color(theme))),
+                        None => entry.icon(&crate::icons::PLUS),
+                    };
+                    MenuEntry::item(entry)
+                });
+                choice = MenuItem::new(ui::case(lower, label))
+                    .key(format!("menu-{key}"))
+                    .submenu(entries.collect(), s.menus.submenu)
+                    .on_submenu(|s: &mut State, open| s.menus.submenu = open);
             }
             menu = menu.item(choice);
         }
@@ -987,6 +1124,13 @@ pub fn scene(s: &mut State) {
         Target::Entry("Projects/Hibi/Roadmap.md".into()),
         PointerPress { x: 120.0, y: 326.0 },
     );
+}
+
+/// A capture of the groups a tab can go to.
+pub fn add_to_group_scene(s: &mut State) {
+    let at = PointerPress { x: 300.0, y: 34.0 };
+    open(s, Target::Tab(Tab::Note(0)), at);
+    s.menus.submenu = true;
 }
 
 pub fn prompt_scene(s: &mut State) {

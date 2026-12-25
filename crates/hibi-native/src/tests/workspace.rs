@@ -2,6 +2,7 @@
 
 mod explorer;
 mod files;
+mod groups;
 mod history;
 mod indexes;
 mod links;

@@ -57,6 +57,19 @@ Pin a tab from its menu. Pinned tabs lead the strip as their initial, and ⌘W,
 10 or 20: past that, the saved tab used longest ago closes, and ⌘⇧T brings it
 back.
 
+**Group tab** in a tab's menu, or **Group tabs** for a selection, puts tabs
+together behind a colored header and asks for its name. It suggests the folder
+they share, and a group without a name shows a dot. Click the header to fold the
+group: the tab on screen stays beside it, and the header counts its tabs and marks
+unsaved text among those out of sight. Ctrl+Tab and ranges pass over folded tabs.
+
+Drag a tab between two tabs of a group to add it, or past the end to take it out;
+the colored line shows which before you let go. Drag the header to move the whole
+group. Its menu changes the color, renames, adds a tab, ungroups or closes it, and
+⌘⇧T brings a closed group back whole. A note opened from a link joins the group of
+the note it came from, both halves of a split stay in one group, and pinning a tab
+takes it out. Each workspace remembers its groups.
+
 ⌘-click or middle-click a search hit or backlink to open it behind the tab you
 are reading. With nothing typed, ⌘P lists open tabs from the last one used, so
 Return goes back to it, and ⌘W there closes the selected row's tab.

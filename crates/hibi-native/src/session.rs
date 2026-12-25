@@ -292,6 +292,7 @@ pub struct State {
     pub remote: crate::remote::Remote,
     /// Selections of several tabs or notes, and the tabs closed lately.
     pub multi: crate::tabs::Tabs,
+    pub groups: crate::tab_groups::Groups,
     /// How a file goes to the trash. Tests replace it to leave the real Trash alone.
     pub trash: fn(&Path) -> std::io::Result<()>,
 }
@@ -344,6 +345,7 @@ impl State {
             menus: Menus::default(),
             explorer: Default::default(),
             multi: Default::default(),
+            groups: Default::default(),
             open_tabs: Default::default(),
             remote: Default::default(),
             trash: hibi_workspace::ops::trash,
@@ -545,6 +547,7 @@ impl State {
             self.tabs.remove(index);
             if !self.tabs.contains(&tab) {
                 self.tabs.insert(index, tab);
+                self.follow_group(tab, blank);
             }
         } else if !self.tabs.contains(&tab) {
             self.tabs.push(tab);
@@ -676,9 +679,12 @@ impl State {
     }
 
     pub fn cycle(&mut self, delta: isize, tx: &mut Tx) {
-        if let Some(i) = self.tabs.iter().position(|t| Some(*t) == self.active) {
-            let next = (i as isize + delta).rem_euclid(self.tabs.len() as isize);
-            self.active = Some(self.tabs[next as usize]);
+        // Tabs folded away in a group are passed over.
+        let tabs = self.visible_tabs();
+        if let Some(i) = tabs.iter().position(|t| Some(*t) == self.active) {
+            let next = (i as isize + delta).rem_euclid(tabs.len() as isize);
+            self.active = Some(tabs[next as usize]);
+            tx.animated();
             self.focus_active(tx);
         }
     }

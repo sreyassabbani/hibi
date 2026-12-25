@@ -45,6 +45,7 @@ struct Strip {
     active: Option<Tab>,
     split: Option<crate::panes::Split>,
     pinned: Vec<Tab>,
+    groups: Vec<crate::tab_groups::Group>,
 }
 
 struct Arrival {
@@ -314,6 +315,7 @@ impl State {
                 .copied()
                 .filter(|&t| self.is_pinned(t))
                 .collect(),
+            groups: self.groups_snapshot(),
         };
         let closes = self.closes();
         self.open_request(&resolved, request.add)?;
@@ -393,6 +395,7 @@ impl State {
         self.forget_closes_after(closes);
         self.tabs = before.tabs;
         self.set_pins(before.pinned);
+        self.restore_groups(before.groups);
         self.panes.split = before.split;
         self.active = before.active;
         self.focus_active(tx);
@@ -412,6 +415,7 @@ pub fn scene(s: &mut State) {
             active: None,
             split: None,
             pinned: Vec::new(),
+            groups: Vec::new(),
         },
         from: None,
         closes: 0,

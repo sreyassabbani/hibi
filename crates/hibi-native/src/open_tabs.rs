@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use crate::panes::{Side, Split, View};
 use crate::prefs::workspace_key;
 use crate::session::{Origin, State, Tab};
+use crate::tab_groups::Tint;
 
 const VERSION: u64 = 1;
 /// Past this much the file isn't one Hibi wrote.
@@ -34,6 +35,8 @@ struct Layout {
     used: Vec<usize>,
     /// Pairs shown side by side, as positions in `tabs`, and the side in use.
     splits: Vec<([usize; 2], Side)>,
+    /// Each group's name, colour, whether it is folded, and the positions of its tabs.
+    groups: Vec<(String, Tint, bool, Vec<usize>)>,
     views: [View; 2],
 }
 
@@ -121,8 +124,19 @@ impl State {
             .enumerate()
             .filter_map(|(i, (tab, _))| self.is_pinned(*tab).then_some(i))
             .collect();
+        let groups = self
+            .tab_groups()
+            .into_iter()
+            .map(|group| {
+                let tabs = group.tabs.iter().filter_map(|&tab| position(tab)).collect();
+                let look = &group.look;
+                (look.name.clone(), look.tint, look.collapsed, tabs)
+            })
+            .filter(|(_, _, _, tabs): &(_, _, _, Vec<usize>)| !tabs.is_empty())
+            .collect();
         Some(Layout {
             pinned,
+            groups,
             active: self.active.and_then(position),
             tabs: shown.into_iter().map(|(_, path)| path).collect(),
             used,
@@ -196,6 +210,13 @@ impl State {
                 json!({"left": left, "right": right, "onRight": side == Side::Right})
             })
             .collect();
+        let groups: Vec<Value> = layout
+            .groups
+            .iter()
+            .map(|(name, tint, collapsed, tabs)| {
+                json!({"name": name, "color": tint.id(), "collapsed": collapsed, "tabs": tabs})
+            })
+            .collect();
         let value = json!({
             "version": VERSION,
             "workspace": layout.root.to_string_lossy(),
@@ -205,6 +226,7 @@ impl State {
             "used": layout.used,
             "places": self.places(),
             "splits": splits,
+            "groups": groups,
             "views": layout.views.map(View::id),
             "folders": self.expanded_folders(),
         });
@@ -318,6 +340,14 @@ impl State {
         }
         let pinned: Vec<Tab> = list("pinned").iter().filter_map(at).collect();
         self.set_pinned(&pinned, true);
+        for group in list("groups") {
+            let tabs = group["tabs"].as_array().into_iter().flatten();
+            let tabs: Vec<Tab> = tabs.filter_map(at).collect();
+            let name = group["name"].as_str().unwrap_or_default().to_owned();
+            let tint = group["color"].as_str().and_then(Tint::from_id);
+            let collapsed = group["collapsed"].as_bool().unwrap_or(false);
+            self.add_group(name, tint.unwrap_or_default(), collapsed, &tabs);
+        }
         let used: Vec<Tab> = list("used").iter().filter_map(at).collect();
         self.restore_use_order(&used);
         let views = [0, 1].map(|i| saved["views"][i].as_str().and_then(View::from_id));

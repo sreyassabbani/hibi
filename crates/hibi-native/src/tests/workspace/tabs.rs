@@ -5,7 +5,7 @@ use crate::panes::View;
 use rune::PhysicalInput;
 
 /// A workspace with four notes, each open in a tab, with `Alpha.md` shown.
-fn four(dir: &Dir) -> Runtime<State> {
+pub(super) fn four(dir: &Dir) -> Runtime<State> {
     for name in ["Bravo", "Charlie", "Delta"] {
         dir.file(&format!("workspace/{name}.md"), name);
     }
@@ -26,7 +26,7 @@ fn click_with(rt: &mut Runtime<State>, key: &str, mods: Mods) {
     settle(rt);
 }
 
-fn tab(rt: &mut Runtime<State>, key: &str, mods: Mods) {
+pub(super) fn tab(rt: &mut Runtime<State>, key: &str, mods: Mods) {
     click_with(rt, &format!("t-{key}"), mods);
 }
 
@@ -34,12 +34,12 @@ pub(super) fn plain(rt: &mut Runtime<State>, key: &str) {
     tab(rt, key, Mods::NONE);
 }
 
-fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+pub(super) fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     settle(rt);
 }
 
-fn right_click(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn right_click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element {key}"));
     rt.secondary_down(x, y);
@@ -47,7 +47,7 @@ fn right_click(rt: &mut Runtime<State>, key: &str) {
     settle(rt);
 }
 
-fn choose(rt: &mut Runtime<State>, item: &str) {
+pub(super) fn choose(rt: &mut Runtime<State>, item: &str) {
     rt.click(&format!("menu-{item}"));
     settle(rt);
 }
@@ -207,7 +207,7 @@ fn session_notes_take_the_same_clicks() {
 }
 
 /// Opens `dir`'s workspace in a new app that keeps its tabs, as after a relaunch.
-fn launch(dir: &Dir) -> Runtime<State> {
+pub(super) fn launch(dir: &Dir) -> Runtime<State> {
     let mut state = State::load(None).unwrap();
     state.use_recents(Recents::new(&dir.support()));
     state.use_open_tabs(dir.support().join("tabs"));
@@ -215,7 +215,7 @@ fn launch(dir: &Dir) -> Runtime<State> {
     runtime(state)
 }
 
-fn quit(mut rt: Runtime<State>) {
+pub(super) fn quit(mut rt: Runtime<State>) {
     assert_eq!(rt.request_close(), CloseResponse::Close);
 }
 

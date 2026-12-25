@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use rune::{Mods, Tx};
-use rune_kit::shell::TabReorder;
 
 use crate::picked::Picked;
 use crate::session::{Origin, State, Tab};
+use crate::tab_groups::Look;
 
 /// How many closes can be taken back.
 const CLOSED_LIMIT: usize = 50;
@@ -26,11 +26,13 @@ pub struct Tabs {
     used: Vec<Tab>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Closed {
     at: usize,
     tab: Tab,
     pinned: bool,
+    /// The group it was in.
+    group: Option<Look>,
 }
 
 fn note_ids(s: &State) -> Vec<String> {
@@ -38,8 +40,9 @@ fn note_ids(s: &State) -> Vec<String> {
 }
 
 impl State {
+    /// The tabs a click can reach, by key.
     fn tab_keys(&self) -> Vec<String> {
-        self.tabs.iter().map(|tab| tab.key()).collect()
+        self.visible_tabs().iter().map(|tab| tab.key()).collect()
     }
 
     /// The file a tab shows. A new tab and a note never saved have none.
@@ -95,10 +98,11 @@ impl State {
         self.set_pinned(&tabs, pinned);
     }
 
-    /// Keeps pinned tabs ahead of the rest.
+    /// Keeps pinned tabs ahead of the rest, and the tabs of each group together.
     pub fn order_pinned(&mut self) {
         let pinned = &self.multi.pinned;
         self.tabs.sort_by_key(|tab| !pinned.contains(tab));
+        self.settle_groups();
     }
 
     /// Notes that `tab` was just opened or shown.
@@ -190,10 +194,12 @@ impl State {
                 at,
                 tab,
                 pinned: self.is_pinned(tab),
+                group: self.look_of(tab),
             })
             .collect();
         self.tabs.retain(|tab| !tabs.contains(tab));
         self.multi.pinned.retain(|tab| !tabs.contains(tab));
+        self.settle_groups();
         self.remember_closed(closed);
     }
 
@@ -263,7 +269,7 @@ impl State {
                 && let Some(next) = self.multi.picked.without(&ids, key)
                 && let Some(at) = ids.iter().position(|id| id == next)
             {
-                self.show_keeping_picked(self.tabs[at], tx);
+                self.show_keeping_picked(self.visible_tabs()[at], tx);
             }
             return;
         }
@@ -272,7 +278,7 @@ impl State {
             .picked
             .click(&ids, index, current.as_deref(), mods)
         {
-            self.active = Some(self.tabs[index]);
+            self.active = Some(self.visible_tabs()[index]);
             self.focus_active(tx);
         } else if !self.ui.open {
             // The press took the keyboard to the tab. Typing still belongs to the note.
@@ -304,11 +310,16 @@ impl State {
         }
         // The tab on screen gives way to the next one that stays, or the one before.
         let next = at.and_then(|at| {
-            let stays = |tab: &&Tab| !tabs.contains(tab);
-            let after = self.tabs[at..].iter().find(stays);
-            after.or_else(|| self.tabs[..at].iter().rev().find(stays))
+            let near = |of: &dyn Fn(&&Tab) -> bool| {
+                let after = self.tabs[at..].iter().find(|tab| of(tab));
+                after.or_else(|| self.tabs[..at].iter().rev().find(|tab| of(tab)))
+            };
+            // One folded away in a group only when there is no other.
+            let seen = self.visible_tabs();
+            near(&|tab| !tabs.contains(tab) && seen.contains(tab))
+                .or_else(|| near(&|tab| !tabs.contains(tab)))
+                .copied()
         });
-        let next = next.copied();
         self.take_tabs(tabs);
         if self.active.is_some_and(|active| tabs.contains(&active)) {
             self.active = next;
@@ -347,10 +358,19 @@ impl State {
             let Some(first) = closed.first().map(|closed| closed.tab) else {
                 continue;
             };
-            for Closed { at, tab, pinned } in closed {
+            for closed in closed {
+                let Closed {
+                    at,
+                    tab,
+                    pinned,
+                    group,
+                } = closed;
                 self.tabs.insert(at.min(self.tabs.len()), tab);
                 if pinned {
                     self.multi.pinned.push(tab);
+                }
+                if let Some(look) = group {
+                    self.rejoin_group(tab, look);
                 }
                 self.touch_tab(tab);
             }
@@ -366,37 +386,6 @@ impl State {
         self.active = Some(left);
         self.focus_active(tx);
         self.split_right(right, tx);
-    }
-
-    /// A tab dragged along the strip brings the rest of its selection with it.
-    pub fn reorder(&mut self, change: TabReorder, tx: &mut Tx) {
-        if self
-            .tabs
-            .get(change.from)
-            .is_none_or(|t| t.key() != change.id)
-            || change.to >= self.tabs.len()
-        {
-            return;
-        }
-        // In strip order, before the dragged one moves.
-        let group = self.picked_tabs();
-        let dragged = self.tabs.remove(change.from);
-        self.tabs.insert(change.to, dragged);
-        if !group.contains(&dragged) {
-            let past = self.tabs[change.from];
-            let swapped = change.from.abs_diff(change.to) == 1
-                && (self.split_of(dragged)).is_some_and(|(split, _)| split.tabs.contains(&past));
-            self.rejoin_splits(dragged, swapped, tx);
-            return;
-        }
-        let before = self.tabs[..change.to]
-            .iter()
-            .filter(|tab| !group.contains(tab))
-            .count();
-        self.tabs.retain(|tab| !group.contains(tab));
-        self.tabs.splice(before..before, group);
-        self.order_pinned();
-        self.rejoin_splits(dragged, false, tx);
     }
 
     /// A click on a session note: plain opens it, Cmd and Shift select.

@@ -13,6 +13,7 @@ use crate::{
     panes::Side,
     session::Tab,
     sidebar, status,
+    tab_groups::{self, Slot},
     ui::{self, tool},
     workspace::folder_name,
 };
@@ -215,7 +216,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let active = s.active.map(Tab::key);
     let hide_ext = s.ui.prefs.hide_md_extensions;
     let hide_icons = s.ui.prefs.hide_md_icons;
-    let titles: Vec<_> = s.tabs.iter().map(|&tab| (tab, s.tab_title(tab))).collect();
+    let slots = s.strip_items();
     let (idle, idle_hover) = ui::idle_tab(&s.ui.scheme(cx.system_dark()).colors);
     let together = ui::picked_tab(&s.ui.scheme(cx.system_dark()).colors);
     let theme = &s.ui.scheme(cx.system_dark()).colors;
@@ -223,23 +224,30 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     // are opaque and match the tab.
     let mut strip_kit = k.clone();
     strip_kit.c.hover = idle_hover;
-    let items = titles
+    let dragging = s.drag.dragging().and_then(|at| slots.get(at).copied());
+    let items: Vec<_> = slots
         .iter()
-        .enumerate()
-        .map(|(i, (tab, (raw_title, changed)))| {
-            let tab = *tab;
+        .map(|&slot| {
+            let tab = match slot {
+                Slot::Tab(tab) => tab,
+                Slot::Group(id) => return tab_groups::item(s, id, theme),
+            };
+            let (raw_title, changed) = &s.tab_title(tab);
+            let i = s.tabs.iter().position(|&t| t == tab).unwrap_or_default();
             // A pair comes apart while one of its tabs is dragged.
             let half = s.split_half(i).filter(|&(side, _)| {
                 let other = if side == Side::Left { i + 1 } else { i - 1 };
-                s.drag
-                    .dragging()
-                    .is_none_or(|dragged| dragged != i && dragged != other)
+                let half = [tab, s.tabs[other]].map(Slot::Tab);
+                dragging.is_none_or(|dragged| !half.contains(&dragged))
             });
             let is_note = matches!(tab, Tab::Note(_));
             let title = ui::display_name(raw_title, is_note && hide_ext).to_owned();
             let self_split = s
                 .split_of(tab)
                 .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
+            let (joins_left, joins_right) = tab_groups::tab_joins(s, &slots, tab);
+            let line = tab_groups::line(s, &slots, tab, tab_groups::JOIN_GAP, theme);
+            let in_group = line.is_some();
             let mut item = TabItem::new(tab.key(), title.clone())
                 .status(changed.then_some(TabItemStatus::Unread))
                 .close_label(format!("Close {title}"));
@@ -258,6 +266,9 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             }
             let is_selected = s.active == Some(tab);
             let picked = s.is_tab_picked(tab);
+            if ui_width(&title) < SHORT_TITLE {
+                item = item.width(MIN_TAB);
+            }
             let group = if picked { s.picked_tabs() } else { Vec::new() };
             item.decorate(move |el, density| {
                 let el = if bare && density != TabDensity::IconOnly {
@@ -271,12 +282,29 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 } else {
                     el.fill(idle).radius(metrics::RADIUS_CONTROL)
                 };
-                let el = match half {
-                    Some((side, _)) => join(el, side),
-                    None => el,
+                let group_round = if in_group {
+                    tab_groups::group_corners(joins_left, joins_right)
+                } else {
+                    [metrics::RADIUS_CONTROL; 4]
                 };
-                let round = half.map_or([metrics::RADIUS_CONTROL; 4], |(side, _)| corners(side));
+                let split_round =
+                    half.map_or([metrics::RADIUS_CONTROL; 4], |(side, _)| corners(side));
+                let round = [
+                    group_round[0].min(split_round[0]),
+                    group_round[1].min(split_round[1]),
+                    group_round[2].min(split_round[2]),
+                    group_round[3].min(split_round[3]),
+                ];
+                let tight_left = joins_left || matches!(half, Some((Side::Right, _)));
+                let el = join_with(el, round, tight_left);
                 let el = crate::tab_motion::tab(s, tab, el, theme, round);
+                let el = if in_group {
+                    let rest = if picked { together } else { idle };
+                    tab_groups::inset_tab(el, rest, idle_hover, picked, round)
+                } else {
+                    el
+                };
+                let el = el.children(line);
                 el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
                     // Outside the selection, the menu is that tab's alone, and the selection stays.
                     let target = if group.is_empty() {
@@ -287,7 +315,8 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                     menus::open(s, target, at);
                 })
             })
-        });
+        })
+        .collect();
     let plus = tool(
         "new-tab",
         &commands::with_shortcut(s, "New tab", "new-tab"),
@@ -317,12 +346,17 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .tab_radius(metrics::RADIUS_CONTROL)
         .gap(metrics::SPACE_1)
         .overflow(TabOverflow::Scroll { fade_width: fade })
-        .tab_min_width(72.0_f32.min(max_tab_width))
+        // A group's header is an item too, and shorter than a tab.
+        .tab_min_width(0.0)
         .tab_max_width(max_tab_width)
         .viewport_width(cx.layout_size("tabs").map(|size| size[0]))
         .drag_state(&s.drag, |s: &mut State| &mut s.drag)
-        .on_reorder(State::reorder)
-        .on_select(State::select_tab)
+        .groups(tab_groups::groups(s, &slots, theme))
+        .on_reorder(move |s: &mut State, change, tx| s.reorder(&slots, change, tx))
+        .on_group_reorder(State::reorder_group)
+        .on_group_press(tab_groups::select)
+        .on_hover(tab_groups::hover)
+        .on_select(tab_groups::select)
         .on_close(State::close_tab)
         .trailing_action(plus);
     // The layer carries a tab dragged off the strip.
@@ -331,6 +365,15 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     crate::split_drag::strip(strip)
         .build_layered(&strip_kit, overlays)
         .mount_whole()
+}
+
+/// The narrowest a tab gets, and the title that would leave one narrower: the rest of a tab, with
+/// its icon and close button, takes over 52 points.
+const MIN_TAB: f32 = 72.0;
+const SHORT_TITLE: f32 = 20.0;
+
+fn ui_width(title: &str) -> f32 {
+    rune::text::measure(title, &[], UI, None).0
 }
 
 /// A pinned tab's mark: the first character of its title.
@@ -388,11 +431,10 @@ fn corners(side: Side) -> [f32; 4] {
     }
 }
 
-/// Draws a tab as one half of a split: the halves stand closer than other tabs do, and the
-/// corners between them are tighter than the ones outside.
-fn join(mut tab: El, side: Side) -> El {
-    let corners = corners(side);
-    if side == Side::Right {
+/// Draws a tab joined to a split partner or tab group neighbor: tighter gap on the left and
+/// tighter inner corners so the unit reads together.
+fn join_with(mut tab: El, corners: [f32; 4], tight_left: bool) -> El {
+    if tight_left {
         tab = tab.ml(JOIN_GAP - metrics::SPACE_1);
     }
     for child in &mut tab.children {

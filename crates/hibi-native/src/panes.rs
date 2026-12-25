@@ -317,6 +317,7 @@ impl State {
         if left == right {
             return;
         }
+        self.follow_group(right, left);
         let Some(from) = self.tabs.iter().position(|&tab| tab == right) else {
             return;
         };
@@ -340,6 +341,7 @@ impl State {
     /// Switching to an unrelated tab parks the active split; switching back to either half of a
     /// parked split restores it. Closing either tab ends the split.
     pub fn settle_split(&mut self) {
+        self.settle_groups();
         let view = self.view_mode();
         let tabs = &self.tabs;
         self.panes
@@ -539,6 +541,8 @@ impl State {
                 if let Some(at) = self.tabs.iter().position(|&tab| tab == right) {
                     self.tabs.insert(at, left);
                 }
+                self.follow_group(left, right);
+                self.settle_groups();
             } else {
                 self.place_together(left, right);
             }

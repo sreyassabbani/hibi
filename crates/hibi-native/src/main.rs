@@ -49,6 +49,7 @@ mod snapshot;
 mod split_drag;
 mod status;
 mod suggest;
+mod tab_groups;
 mod tab_motion;
 mod tabs;
 #[cfg(test)]
@@ -166,7 +167,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         peek::overlay(s, cx, theme, &kit, &mut overlays);
         settings::offer::overlay(s, theme, &kit, &mut overlays);
-        menus::overlay(s, &kit, &mut overlays);
+        menus::overlay(s, theme, &kit, &mut overlays);
         remote::overlay(s, cx, theme, &kit, &mut overlays);
     }
     s.ui.window_height.set(cx.window_size().1);
@@ -376,6 +377,22 @@ fn app(state: State) -> App<State> {
             ("tabs-selected-light", |s| {
                 s.ui.forced = Some(DEFAULT_LIGHT);
                 tabs::scene(s);
+            }),
+            ("tabs-groups", tab_groups::scene),
+            ("tabs-groups-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                tab_groups::scene(s);
+            }),
+            ("tabs-group-menu", |s| {
+                tab_groups::scene(s);
+                let id = s.tab_groups()[0].look.id;
+                let at = rune::PointerPress { x: 380.0, y: 34.0 };
+                menus::open(s, menus::Target::TabGroup(id), at);
+            }),
+            ("tabs-group-name", tab_groups::naming_scene),
+            ("tabs-group-add", |s| {
+                tab_groups::scene(s);
+                menus::add_to_group_scene(s);
             }),
             ("tabs-pinned", |s| {
                 tabs::scene(s);
