@@ -388,3 +388,93 @@ fn groups_come_back_with_the_workspace() {
     let look = &rt.state.tab_groups()[0].look;
     assert_eq!(look.tint, tab_groups::Tint::Green);
 }
+
+#[test]
+fn closing_one_half_of_a_split_keeps_partner_and_animates_collapse() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    plain(&mut rt, "note-0");
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    settle(&mut rt);
+    // Right half (Bravo) is active, with Charlie after the split.
+    assert_eq!(shown(&rt), "Bravo");
+    command(&mut rt, 'w');
+    rt.frame(DT);
+    assert_eq!(
+        shown(&rt),
+        "Alpha",
+        "stays on the split partner, not Charlie"
+    );
+    assert!(
+        rt.find("closing-split").is_some(),
+        "collapsing half stays mounted to animate out"
+    );
+    // Let the poll clock finish the collapse.
+    for _ in 0..30 {
+        rt.frame(0.02);
+    }
+    assert!(
+        rt.find("closing-split").is_none(),
+        "collapsing half unmounts once finished"
+    );
+}
+
+#[test]
+fn expanding_a_group_reveals_tabs_one_at_a_time_with_one_underline() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    rt.update(|s: &mut State, tx| {
+        let id = s.add_group(
+            "Set".into(),
+            tab_groups::Tint::Green,
+            true,
+            &[Tab::Note(0), Tab::Note(1), Tab::Note(2)],
+        );
+        s.active = Some(Tab::Note(3));
+        s.focus_active(tx);
+        s.toggle_group(id, tx);
+    });
+    rt.frame(DT);
+    // Only the first tab of the group shows right after expanding, and per-tab lines are suppressed.
+    assert_eq!(drawn(&rt), ["[Set]", "Alpha", "Delta"]);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.path.ends_with("t-note-0/group-line")),
+        "per-tab underline stays hidden during the single header sweep"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.ends_with("/group-line") && !e.path.contains("t-note-")),
+        "header draws the single sweeping underline"
+    );
+    // Advance until all tabs finish staggering in and the sweep settles.
+    for _ in 0..30 {
+        rt.frame(0.02);
+    }
+    assert_eq!(drawn(&rt), ["[Set]", "Alpha", "Bravo", "Charlie", "Delta"]);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.path.ends_with("t-note-0/group-line")),
+        "static per-tab underline segments return once settled"
+    );
+}
+
+#[test]
+fn opening_settings_aligns_title_bar_with_settings_sidebar_immediately() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    // Hide the left sidebar first so `file-controls` starts narrow.
+    rt.click("files-toggle");
+    settle(&mut rt);
+    rt.click("open-settings");
+    rt.frame(DT);
+    let controls = rect(&rt, "file-controls");
+    let sidebar = rect(&rt, "settings-sidebar");
+    assert_eq!(
+        controls[2], sidebar[2],
+        "title bar matches settings sidebar width on the first frame"
+    );
+}

@@ -308,17 +308,52 @@ impl State {
         if !self.tabs.iter().any(|tab| tabs.contains(tab)) {
             return;
         }
-        // The tab on screen gives way to the next one that stays, or the one before.
-        let next = at.and_then(|at| {
-            let near = |of: &dyn Fn(&&Tab) -> bool| {
-                let after = self.tabs[at..].iter().find(|tab| of(tab));
-                after.or_else(|| self.tabs[..at].iter().rev().find(|tab| of(tab)))
+        // Closing one half of the split on screen stays on the other half instead of jumping past it.
+        let partner = self.panes.split.and_then(|split| {
+            let active = self.active?;
+            if !tabs.contains(&active) {
+                return None;
+            }
+            let other = if split.tabs[0] == active {
+                split.tabs[1]
+            } else if split.tabs[1] == active {
+                split.tabs[0]
+            } else {
+                return None;
             };
-            // One folded away in a group only when there is no other.
-            let seen = self.visible_tabs();
-            near(&|tab| !tabs.contains(tab) && seen.contains(tab))
-                .or_else(|| near(&|tab| !tabs.contains(tab)))
-                .copied()
+            (!tabs.contains(&other) && self.tabs.contains(&other)).then_some(other)
+        });
+        // If one half of the split closes while the other survives, animate the closed side away
+        // and carry the surviving side's view into slot 0.
+        if let Some(split) = self.panes.split {
+            let closed_left = tabs.contains(&split.tabs[0]);
+            let closed_right = tabs.contains(&split.tabs[1]);
+            if closed_left != closed_right {
+                let (drop_side, keep_side) = if closed_left {
+                    (crate::panes::Side::Left, crate::panes::Side::Right)
+                } else {
+                    (crate::panes::Side::Right, crate::panes::Side::Left)
+                };
+                let drop_tab = split.tabs[drop_side as usize];
+                self.start_closing_split(drop_side, drop_tab, tx);
+                let keep_view = self.panes.views()[keep_side as usize];
+                self.panes.split = None;
+                self.set_side_view(keep_view);
+            }
+        }
+        // The tab on screen gives way to the split partner, else the next one that stays, or the one before.
+        let next = partner.or_else(|| {
+            at.and_then(|at| {
+                let near = |of: &dyn Fn(&&Tab) -> bool| {
+                    let after = self.tabs[at..].iter().find(|tab| of(tab));
+                    after.or_else(|| self.tabs[..at].iter().rev().find(|tab| of(tab)))
+                };
+                // One folded away in a group only when there is no other.
+                let seen = self.visible_tabs();
+                near(&|tab| !tabs.contains(tab) && seen.contains(tab))
+                    .or_else(|| near(&|tab| !tabs.contains(tab)))
+                    .copied()
+            })
         });
         self.take_tabs(tabs);
         if self.active.is_some_and(|active| tabs.contains(&active)) {

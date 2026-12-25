@@ -5,10 +5,10 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use hibi_theme::{Colors, metrics};
+use hibi_theme::{Colors, metrics, motion};
 use rune::{
     CaretStyle, Cx, El, Key, Live, PointerEvent, ScrollPos, ScrollSource, ScrollSpec, Spring,
-    TextHighlight, TextStyle, Tx, col, el, row, text_input,
+    TextHighlight, TextStyle, Tx, WakeKey, col, el, row, text_input,
 };
 use rune_kit::Kit;
 
@@ -134,12 +134,26 @@ struct Place {
     shown: Cell<Option<usize>>,
 }
 
+const SPLIT_WAKE: WakeKey = WakeKey::new(0x4849_5350);
+
+/// A split half collapsing smoothly after a split ends or one of its tabs closes.
+pub struct ClosingSplit {
+    side: Side,
+    tab: Tab,
+    view: View,
+    width: f32,
+    /// Starts `false` for the mount frame so `animated_width` eases from `width` to `0.0`.
+    collapsing: bool,
+    until: Option<f64>,
+}
+
 #[derive(Default)]
 pub struct Panes {
     pub split: Option<Split>,
     /// Split pairs whose tabs are currently inactive, preserved so switching away doesn't pin one
     /// pane or destroy the pair.
     parked: Vec<Split>,
+    closing: Option<ClosingSplit>,
     /// The view of each side.
     views: [View; 2],
     /// Which editor of each side was last used.
@@ -253,6 +267,10 @@ impl State {
     /// Sets the view of every page, as the Default view setting does.
     pub fn set_views(&mut self, view: View) {
         self.panes.views = [view; 2];
+    }
+
+    pub(crate) fn set_side_view(&mut self, view: View) {
+        self.panes.views[0] = view;
     }
 
     /// Shows the active note in `view`.
@@ -421,6 +439,7 @@ impl State {
             .parked
             .retain(|s| !s.tabs.contains(&left) && !s.tabs.contains(&right));
         self.place_together(left, right);
+        self.panes.closing = None;
         self.panes.split = Some(Split {
             tabs: [left, right],
             side: Side::Right,
@@ -475,15 +494,45 @@ impl State {
         self.open_right(|s, tx| s.open_workspace_file(path, tx), tx);
     }
 
+    /// Records the collapsing side of a split so it animates out smoothly instead of cutting.
+    pub(crate) fn start_closing_split(&mut self, side: Side, tab: Tab, tx: &mut Tx) {
+        if self.panes.motion.reduced.get() {
+            return;
+        }
+        let width = self.panes.places[side as usize * 2].rect.get()[2];
+        if width <= 0.0 {
+            return;
+        }
+        self.panes.closing = Some(ClosingSplit {
+            side,
+            tab,
+            view: self.panes.views[side as usize],
+            width,
+            collapsing: false,
+            until: None,
+        });
+        tx.animated();
+        tx.wake_at_key(SPLIT_WAKE, 0.0);
+    }
+
     /// Ends the split on screen and leaves the side in use, in its own view.
     pub fn close_split(&mut self, tx: &mut Tx) {
-        if self.panes.split.is_some() {
-            let view = self.view_mode();
-            let part = self.pane().part;
+        if let Some(split) = self.panes.split {
+            let keep = split.side;
+            let drop_side = if keep == Side::Left {
+                Side::Right
+            } else {
+                Side::Left
+            };
+            let drop_tab = split.tabs[drop_side as usize];
+            let view = self.panes.views[keep as usize];
+            let part = self.panes.parts[keep as usize];
+            let lead = self.panes.leads[keep as usize];
+            self.start_closing_split(drop_side, drop_tab, tx);
             self.panes.split = None;
             self.panes.views[0] = view;
             self.panes.parts[0] = part;
-            self.panes.leads[0] = part;
+            self.panes.leads[0] = lead;
             self.focus_active(tx);
         }
     }
@@ -753,6 +802,29 @@ impl State {
     }
 }
 
+/// Advances a collapsing split animation and clears it once closed.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let Some(closing) = &mut s.panes.closing else {
+        return false;
+    };
+    if !closing.collapsing {
+        closing.collapsing = true;
+        let until = now + motion::PANE_MS as f64 / 1000.0 + 0.06;
+        closing.until = Some(until);
+        tx.animated();
+        tx.wake_at_key(SPLIT_WAKE, until);
+        return true;
+    }
+    if closing.until.is_some_and(|until| now >= until) {
+        s.panes.closing = None;
+        return true;
+    }
+    if let Some(until) = closing.until {
+        tx.wake_at_key(SPLIT_WAKE, until);
+    }
+    false
+}
+
 /// The page, or both pages of a split.
 pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     s.panes.window_focused.set(cx.window_focused());
@@ -762,6 +834,53 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     s.typeset.begin();
     let mut images = s.images.begin();
     let mut shown = row().key("pages").w_full().grow(1.0).min_h(0.0);
+    if s.panes.split.is_none()
+        && let Some(closing) = &s.panes.closing
+    {
+        let active_page = match s.tab_of(Side::Left) {
+            Some(Tab::Note(i)) => note(s, Side::Left, i, keeps_place, &mut images, theme, kit),
+            Some(Tab::Other(i)) => other_file::page(s, i, theme, kit),
+            Some(Tab::Blank(_)) | None => shell::welcome(s, theme, kit),
+        };
+        let active_col = col()
+            .key("left")
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0)
+            .h_full()
+            .child(active_page);
+        let dead_inner = match closing.tab {
+            Tab::Note(i) if i < s.notes.len() => note_with_view(
+                s,
+                Side::Right,
+                i,
+                closing.view,
+                true,
+                &mut images,
+                theme,
+                kit,
+            ),
+            Tab::Other(i) if i < s.others.len() => other_file::page(s, i, theme, kit),
+            _ => shell::welcome(s, theme, kit),
+        };
+        let dead_box = col()
+            .key("closing-inner")
+            .w(closing.width)
+            .h_full()
+            .child(dead_inner);
+        let dead_wrap = el().key("closing-split").h_full().clip_x().inert();
+        let dead_wrap = if closing.collapsing {
+            dead_wrap.animated_width(0.0, ui::ease_out(motion::PANE_MS))
+        } else {
+            dead_wrap.w(closing.width)
+        }
+        .child(dead_box);
+        let divider = line(s, theme).key("split-divider");
+        return match closing.side {
+            Side::Left => shown.child(dead_wrap).child(divider).child(active_col),
+            Side::Right => shown.child(active_col).child(divider).child(dead_wrap),
+        };
+    }
     let sides: &[Side] = match s.panes.split {
         // A narrow window has room for one side, as in Electron.
         Some(split) if cx.window_size().0 <= NARROW => match split.side {
@@ -833,6 +952,20 @@ fn note(
     kit: &Kit,
 ) -> El {
     let view = s.view_of(side, index);
+    note_with_view(s, side, index, view, keeps_place, images, theme, kit)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn note_with_view(
+    s: &State,
+    side: Side,
+    index: usize,
+    view: View,
+    keeps_place: bool,
+    images: &mut preview::ImageView<'_>,
+    theme: &Colors,
+    kit: &Kit,
+) -> El {
     let engine = s.notes[index].engine();
     let main = Pane {
         side,

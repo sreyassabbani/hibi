@@ -8,8 +8,10 @@
 //! items of the strip instead, in the same places. A tab can then be dragged into, out of and
 //! past groups, with the others stepping aside as usual.
 
-use hibi_theme::{Colors, metrics, type_scale};
-use rune::{Color, El, Key, TextEdit, TextStyle, Transition, Tx, el, row, text, text_input};
+use hibi_theme::{Colors, metrics, motion, type_scale};
+use rune::{
+    Color, Cx, El, Key, TextEdit, TextStyle, Transition, Tx, WakeKey, el, row, text, text_input,
+};
 use rune_kit::shell::{
     TabDragMode, TabDragPhase, TabGroup, TabGroupDragPhase, TabGroupReorder, TabItem, TabReorder,
 };
@@ -108,6 +110,24 @@ pub struct Group {
     pub tabs: Vec<Tab>,
 }
 
+const GROUP_WAKE: WakeKey = WakeKey::new(0x4849_5447);
+/// Delay between each tab appearing when expanding a folded group.
+const STAGGER_SECONDS: f64 = 0.045;
+/// Extra time after the last tab appears before switching from the single sweep bar to static lines.
+const SWEEP_SETTLE_SECONDS: f64 = 0.28;
+
+struct Expanding {
+    id: usize,
+    /// Tabs being revealed one at a time, in strip order.
+    tabs: Vec<Tab>,
+    /// Number of tabs from `tabs` currently shown.
+    shown: usize,
+    /// When the next tab should appear.
+    next_at: Option<f64>,
+    /// When the single uniform underline finishes drawing.
+    until: Option<f64>,
+}
+
 #[derive(Default)]
 pub struct Groups {
     list: Vec<Group>,
@@ -116,6 +136,8 @@ pub struct Groups {
     naming: Option<(usize, TextEdit)>,
     /// The pointer was last on a tab, not a header, so the headers are plain items.
     loose: bool,
+    /// A group currently expanding one tab at a time with one continuous underline draw.
+    expanding: Option<Expanding>,
 }
 
 /// One item along the strip.
@@ -194,9 +216,21 @@ impl State {
     fn is_folded(&self, tab: Tab) -> bool {
         let shown = self.active == Some(tab)
             || (self.panes.split).is_some_and(|split| split.tabs.contains(&tab));
-        !shown
-            && (self.group_of(tab).and_then(|id| self.group(id)))
-                .is_some_and(|group| group.look.collapsed)
+        if shown {
+            return false;
+        }
+        if let Some(exp) = &self.groups.expanding
+            && let Some(pos) = exp.tabs.iter().position(|&t| t == tab)
+            && pos >= exp.shown
+        {
+            return true;
+        }
+        (self.group_of(tab).and_then(|id| self.group(id))).is_some_and(|group| group.look.collapsed)
+    }
+
+    /// Whether group `id` is currently playing its staggered expand and single underline sweep.
+    pub fn is_expanding_group(&self, id: usize) -> bool {
+        self.groups.expanding.as_ref().is_some_and(|e| e.id == id)
     }
 
     /// The tabs the strip shows.
@@ -380,13 +414,35 @@ impl State {
     pub fn toggle_group(&mut self, id: usize, tx: &mut Tx) {
         self.clear_picked();
         let expanding = self.group(id).is_some_and(|group| group.look.collapsed);
-        if expanding {
-            let tabs = self.group_tabs(id);
-            crate::tab_motion::mark_arrived(self, &tabs);
-        }
         if let Some(group) = self.group_mut(id) {
             group.look.collapsed = !group.look.collapsed;
             tx.animated();
+        }
+        if expanding {
+            let tabs: Vec<Tab> = self
+                .group_tabs(id)
+                .into_iter()
+                .filter(|&tab| {
+                    self.active != Some(tab)
+                        && !self
+                            .panes
+                            .split
+                            .is_some_and(|split| split.tabs.contains(&tab))
+                })
+                .collect();
+            if !tabs.is_empty() {
+                crate::tab_motion::mark_arrived(self, &tabs);
+                self.groups.expanding = Some(Expanding {
+                    id,
+                    tabs,
+                    shown: 1,
+                    next_at: None,
+                    until: None,
+                });
+                tx.wake_at_key(GROUP_WAKE, 0.0);
+            }
+        } else if self.is_expanding_group(id) {
+            self.groups.expanding = None;
         }
     }
 
@@ -794,9 +850,96 @@ fn with_menu(header: El, id: usize) -> El {
         })
 }
 
-fn header_slot(s: &State, group: &Group, theme: &Colors) -> (El, f32) {
+/// Advances a staggered group expand and clears it once the single underline sweep settles.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let Some(exp) = &mut s.groups.expanding else {
+        return false;
+    };
+    if exp.shown < exp.tabs.len() {
+        match exp.next_at {
+            None => {
+                let next = now + STAGGER_SECONDS;
+                exp.next_at = Some(next);
+                tx.wake_at_key(GROUP_WAKE, next);
+                return false;
+            }
+            Some(next) if now >= next => {
+                exp.shown += 1;
+                if exp.shown < exp.tabs.len() {
+                    let after = now + STAGGER_SECONDS;
+                    exp.next_at = Some(after);
+                    tx.wake_at_key(GROUP_WAKE, after);
+                } else {
+                    let until = now + SWEEP_SETTLE_SECONDS;
+                    exp.next_at = None;
+                    exp.until = Some(until);
+                    tx.wake_at_key(GROUP_WAKE, until);
+                }
+                tx.animated();
+                return true;
+            }
+            Some(next) => {
+                tx.wake_at_key(GROUP_WAKE, next);
+                return false;
+            }
+        }
+    }
+    match exp.until {
+        None => {
+            let until = now + SWEEP_SETTLE_SECONDS;
+            exp.until = Some(until);
+            tx.wake_at_key(GROUP_WAKE, until);
+            false
+        }
+        Some(until) if now >= until => {
+            s.groups.expanding = None;
+            true
+        }
+        Some(until) => {
+            tx.wake_at_key(GROUP_WAKE, until);
+            false
+        }
+    }
+}
+
+fn expand_span(s: &State, cx: &Cx<State>, id: usize, header_width: f32) -> f32 {
+    let group_key = Slot::Group(id).key();
+    let header_rect = cx
+        .layout(&format!("g-{group_key}"))
+        .or_else(|| cx.layout(&format!("t-{group_key}")));
+    let last_tab = s
+        .group_tabs(id)
+        .into_iter()
+        .rev()
+        .find(|&t| !s.is_folded(t));
+    if let (Some(hr), Some(tab)) = (header_rect, last_tab)
+        && let Some(tr) = cx.layout(&format!("t-{}", tab.key()))
+    {
+        return (tr[0] + tr[2] - hr[0]).max(header_width);
+    }
+    header_width
+}
+
+fn header_slot(s: &State, cx: &Cx<State>, group: &Group, theme: &Colors) -> (El, f32) {
     let (chip, width) = header(s, group, theme);
-    let line = header_line(s, group.look.id, JOIN_GAP, group.look.tint.color(theme));
+    let id = group.look.id;
+    let ink = group.look.tint.color(theme);
+    let line = if s.is_expanding_group(id) {
+        let span = expand_span(s, cx, id, width);
+        Some(
+            el().key("group-line")
+                .pin(Some(0.0), None, None, Some(0.0))
+                .h(LINE_HEIGHT)
+                .radius(LINE_HEIGHT / 2.0)
+                .paint_order(2)
+                .fill(ink)
+                .animated_width(span, ui::ease_out(motion::PANE_MS))
+                .a11y_hidden()
+                .inert(),
+        )
+    } else {
+        header_line(s, id, JOIN_GAP, ink)
+    };
     let slot = el()
         .w(width)
         .h(metrics::CONTROL_HEIGHT)
@@ -806,9 +949,9 @@ fn header_slot(s: &State, group: &Group, theme: &Colors) -> (El, f32) {
 }
 
 /// The header of group `id` as an item among the tabs.
-pub fn item(s: &State, id: usize, theme: &Colors) -> TabItem<'static, State> {
+pub fn item(s: &State, cx: &Cx<State>, id: usize, theme: &Colors) -> TabItem<'static, State> {
     let (slot_body, width) = match s.group(id) {
-        Some(group) => header_slot(s, group, theme),
+        Some(group) => header_slot(s, cx, group, theme),
         None => (el(), 0.0),
     };
     let key = Slot::Group(id).key();
@@ -825,7 +968,7 @@ pub fn item(s: &State, id: usize, theme: &Colors) -> TabItem<'static, State> {
 }
 
 /// The groups as Rune's own, which drag whole. None while the headers are items.
-pub fn groups(s: &State, items: &[Slot], theme: &Colors) -> Vec<TabGroup> {
+pub fn groups(s: &State, cx: &Cx<State>, items: &[Slot], theme: &Colors) -> Vec<TabGroup> {
     if s.loose_headers() {
         return Vec::new();
     }
@@ -841,7 +984,7 @@ pub fn groups(s: &State, items: &[Slot], theme: &Colors) -> Vec<TabGroup> {
             let group = s.group(id)?;
             let member = |item: &&Slot| matches!(**item, Slot::Tab(t) if s.group_of(t) == Some(id));
             let count = items[at..].iter().take_while(member).count();
-            let (slot_body, width) = header_slot(s, group, theme);
+            let (slot_body, width) = header_slot(s, cx, group, theme);
             let ids = group.tabs.iter().map(|tab| tab.key());
             Some(
                 TabGroup::new(slot.key(), at..at + count, slot_body, width)
@@ -980,9 +1123,13 @@ fn header_line(s: &State, id: usize, gap: f32, ink: Color) -> Option<El> {
 }
 
 /// The line under a tab in its group's colour. It joins the header and adjacent tabs of the same
-/// group across the gap between them, forming one continuous bar.
+/// group across the gap between them, forming one continuous bar. Suppressed while the group
+/// expands so one header-owned bar draws uniformly from the left instead.
 pub fn line(s: &State, items: &[Slot], tab: Tab, gap: f32, theme: &Colors) -> Option<El> {
     let group = s.lined_group(items, tab)?;
+    if s.is_expanding_group(group.look.id) {
+        return None;
+    }
     let (joins_left, joins_right) = tab_joins(s, items, tab);
     Some(line_segment(
         group.look.tint.color(theme),

@@ -354,6 +354,8 @@ fn app(state: State) -> App<State> {
             let just = s.just.poll();
             let remote = s.poll_remote(now, tx);
             let tabs = tab_motion::poll(s, now, tx);
+            let groups = tab_groups::poll(s, now, tx);
+            let panes = panes::poll(s, now, tx);
             if just && let Some((_, Err(err))) = &s.just.last {
                 s.error = Some(err.clone());
             }
@@ -366,6 +368,8 @@ fn app(state: State) -> App<State> {
                 || exported
                 || remote
                 || tabs
+                || groups
+                || panes
                 || recovered
                 || logged
                 || just

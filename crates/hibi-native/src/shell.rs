@@ -73,8 +73,8 @@ pub fn header(
         leading + 36.0
     };
     let controls = row().key("file-controls");
-    let controls = if s.sidebar_resize.is_active(sidebar::resize::Side::Left) {
-        controls.w(width)
+    let controls = if s.sidebar_resize.is_active(sidebar::resize::Side::Left) || s.ui.open {
+        controls.animated_width(width, rune::Anim::INSTANT)
     } else {
         controls.animated_width(width, ui::ease_out(motion::PANE_MS))
     };
@@ -230,7 +230,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .map(|&slot| {
             let tab = match slot {
                 Slot::Tab(tab) => tab,
-                Slot::Group(id) => return tab_groups::item(s, id, theme),
+                Slot::Group(id) => return tab_groups::item(s, cx, id, theme),
             };
             let (raw_title, changed) = &s.tab_title(tab);
             let i = s.tabs.iter().position(|&t| t == tab).unwrap_or_default();
@@ -247,7 +247,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 .is_some_and(|(sp, _)| sp.tabs[0] == sp.tabs[1]);
             let (joins_left, joins_right) = tab_groups::tab_joins(s, &slots, tab);
             let line = tab_groups::line(s, &slots, tab, tab_groups::JOIN_GAP, theme);
-            let in_group = line.is_some();
+            let in_group = s.lined_group(&slots, tab).is_some();
             let mut item = TabItem::new(tab.key(), title.clone())
                 .status(changed.then_some(TabItemStatus::Unread))
                 .close_label(format!("Close {title}"));
@@ -351,7 +351,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .tab_max_width(max_tab_width)
         .viewport_width(cx.layout_size("tabs").map(|size| size[0]))
         .drag_state(&s.drag, |s: &mut State| &mut s.drag)
-        .groups(tab_groups::groups(s, &slots, theme))
+        .groups(tab_groups::groups(s, cx, &slots, theme))
         .on_reorder(move |s: &mut State, change, tx| s.reorder(&slots, change, tx))
         .on_group_reorder(State::reorder_group)
         .on_group_press(tab_groups::select)
