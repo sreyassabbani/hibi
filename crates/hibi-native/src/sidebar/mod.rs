@@ -1,7 +1,7 @@
 //! The left sidebar and the views it switches between, as in Electron's `AddonSidebar.tsx`:
 //! the workspace's files, known workspaces, the open note's headings, its backlinks and search.
 
-mod backlinks;
+pub(crate) mod backlinks;
 mod outline;
 pub mod resize;
 pub mod search;
@@ -177,7 +177,8 @@ pub fn show_right(s: &mut State, view: Option<View>, tx: &mut Tx) {
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let searched = search::poll(s, now, tx);
     let opened = crate::explorer::poll(s, now, tx);
-    backlinks::poll(s, now, tx) || searched || opened
+    let indexed = backlinks::poll(s, now, tx);
+    crate::peek::poll(s, now, tx) || indexed || searched || opened
 }
 
 /// The view buttons over the sidebar, in the title bar.

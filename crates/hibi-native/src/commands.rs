@@ -571,7 +571,7 @@ static COMMANDS: &[Command] = &{
             "view",
             "Toggle backlinks",
             "mod+;",
-            guarded!(sidebar::toggle_backlinks),
+            crate::peek::toggle,
         ),
         command(
             "toggle-sidebar",

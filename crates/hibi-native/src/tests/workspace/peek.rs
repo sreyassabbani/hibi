@@ -1,0 +1,312 @@
+//! ⌘; with the sidebar closed: the lines that link here, over the page.
+
+use super::*;
+
+const PAGE: &str = "peek-page";
+
+/// Alpha, with links to it from two notes, and the sidebar closed.
+fn linked() -> (Dir, Runtime<State>) {
+    let dir = fixture();
+    dir.file(
+        "workspace/Cards.md",
+        &format!(
+            "---\ntags: [x]\n---\n\n# Cards\n\n{}- mercury (**[[Alpha]]**)\n- lithium, [again](/Alpha.md) and [[Alpha]]\n- [ ] sodium [[Alpha#top|the first]]\n\n{}",
+            "Filler before.\n\n".repeat(40),
+            "Filler after.\n\n".repeat(40),
+        ),
+    );
+    dir.file(
+        "workspace/notes/Beta.md",
+        "See [[Alpha]] too.\n\n[[Cards]]\n",
+    );
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    command(&mut rt, '/');
+    settle(&mut rt);
+    assert!(!rt.state.sidebar);
+    (dir, rt)
+}
+
+fn peek(rt: &mut Runtime<State>) {
+    command(rt, ';');
+    wait_for(rt, "the peek", |rt| rt.find("peek-row-0").is_some());
+    settle(rt);
+}
+
+fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    // The preview glides to a line of the note it shows.
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    settle(rt);
+}
+
+fn rows(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter(|el| {
+            let key = el.key.as_deref();
+            key.is_some_and(|key| key.starts_with("peek-row-"))
+        })
+        .filter_map(|el| el.label)
+        .collect()
+}
+
+fn chosen(rt: &Runtime<State>) -> &str {
+    rt.state.peek.chosen_label().unwrap()
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let elements = rt.elements();
+    let found = elements.iter().find(|el| el.key.as_deref() == Some(key));
+    found.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+/// Where the line that holds `text` is in the preview, from its middle, in points.
+fn off_center(rt: &Runtime<State>, text: &str) -> f32 {
+    let at = rt.state.peek.previewed().unwrap().find(text).unwrap();
+    let line = rt.text_line("peek-note", at).unwrap().rect;
+    let [_, y, _, h] = rect(rt, PAGE);
+    line[1] + line[3] / 2.0 - (y + h / 2.0)
+}
+
+#[test]
+fn the_peek_lists_every_line_and_shows_it_in_its_note() {
+    let (_dir, mut rt) = linked();
+    peek(&mut rt);
+    assert!(!rt.state.sidebar, "the sidebar stays closed");
+    assert_eq!(
+        rows(&rt),
+        [
+            "mercury (Alpha), Cards.md, line 87",
+            "lithium, again and Alpha, Cards.md, line 88",
+            "sodium the first, Cards.md, line 89",
+            "See Alpha too., notes/Beta.md, line 1",
+        ]
+    );
+    assert_eq!(chosen(&rt), "mercury (Alpha)");
+    assert!(off_center(&rt, "mercury").abs() < 24.0);
+
+    press(&mut rt, Key::Down, Mods::NONE);
+    assert_eq!(chosen(&rt), "lithium, again and Alpha");
+    assert!(off_center(&rt, "lithium").abs() < 24.0);
+    press(&mut rt, Key::Up, Mods::NONE);
+    press(&mut rt, Key::Up, Mods::NONE);
+    assert_eq!(chosen(&rt), "See Alpha too.");
+    assert!(rt.state.peek.previewed().unwrap().starts_with("See "));
+
+    // Reading on in the preview moves nothing else.
+    press(&mut rt, Key::Home, Mods::NONE);
+    let before = off_center(&rt, "mercury");
+    press(&mut rt, Key::PageDown, Mods::NONE);
+    assert!(off_center(&rt, "mercury") < before - 50.0);
+    assert_eq!(chosen(&rt), "mercury (Alpha)");
+
+    // Escape and the shortcut both go back to writing.
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert!(rt.find(PAGE).is_none());
+    type_text(&mut rt, "x");
+    assert_eq!(rt.state.notes[0].edit.text.matches('x').count(), 1);
+    peek(&mut rt);
+    command(&mut rt, ';');
+    settle(&mut rt);
+    assert!(rt.find(PAGE).is_none() && !rt.state.sidebar);
+}
+
+#[test]
+fn choosing_a_line_opens_its_note_with_the_caret_at_the_link() {
+    let (dir, mut rt) = linked();
+    peek(&mut rt);
+    press(&mut rt, Key::Down, Mods::NONE);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    let cards = dir.read("workspace/Cards.md");
+    let note = rt.state.active_note().unwrap();
+    assert_eq!(rt.state.notes[note].title, "Cards.md");
+    let at = cards.find("[again]").unwrap();
+    assert_eq!(rt.state.notes[note].edit.range(), (at, at));
+    assert!(!rt.state.sidebar && rt.find(PAGE).is_none());
+    let line = rt.text_line(EDITOR, at).unwrap().rect;
+    let [_, y, _, h] = rect(&rt, "document");
+    assert!(line[1] >= y && line[1] + line[3] <= y + h, "in view");
+    type_text(&mut rt, "!");
+    assert!(rt.state.notes[note].edit.text.contains("lithium, ![again]"));
+
+    // The other way to open leaves the note that was asked about on the left.
+    peek(&mut rt);
+    assert_eq!(rows(&rt), ["Cards, notes/Beta.md, line 3"]);
+    press(&mut rt, Key::Enter, Mods::CMD);
+    let split = rt.state.panes.split.expect("a split");
+    let titles = split.tabs.map(|tab| rt.state.tab_title(tab).0);
+    assert_eq!(titles, ["Cards.md", "Beta.md"]);
+}
+
+#[test]
+fn the_filter_keeps_lines_in_order_and_the_pointer_opens_one() {
+    let (_dir, mut rt) = linked();
+    peek(&mut rt);
+    type_text(&mut rt, "CARDS u");
+    settle(&mut rt);
+    let left = rows(&rt);
+    assert_eq!(left.len(), 3, "{left:?}");
+    type_text(&mut rt, "m s");
+    settle(&mut rt);
+    assert_eq!(
+        rows(&rt),
+        [
+            "lithium, again and Alpha, Cards.md, line 88",
+            "sodium the first, Cards.md, line 89"
+        ]
+    );
+    assert!(has_text(&rt, "2 of 4"));
+    type_text(&mut rt, "zzz");
+    settle(&mut rt);
+    assert!(rows(&rt).is_empty() && rt.find(PAGE).is_none());
+    assert!(has_text(&rt, "No backlinks match."));
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert!(rt.find("peek-query").is_some(), "there is nothing to open");
+    press(&mut rt, Key::Escape, Mods::NONE);
+
+    peek(&mut rt);
+    rt.click("peek-row-3");
+    settle(&mut rt);
+    let note = rt.state.active_note().unwrap();
+    assert_eq!(rt.state.notes[note].title, "Beta.md");
+}
+
+#[test]
+fn unsaved_links_count_and_a_note_without_any_says_so() {
+    let (_dir, mut rt) = linked();
+    command(&mut rt, 'p');
+    type_text(&mut rt, "gamma");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    command(&mut rt, ';');
+    wait_for(&mut rt, "the notice", |rt| rt.find("peek-notice").is_some());
+    assert!(has_text(&rt, "No notes link here"));
+    assert!(rt.find("peek-query").is_none() && !rt.state.sidebar);
+    // It takes nothing from the page, and goes by itself.
+    type_text(&mut rt, "[[Alpha]] ");
+    let note = rt.state.active_note().unwrap();
+    assert!(rt.state.notes[note].edit.text.contains("[[Alpha]] "));
+    for _ in 0..240 {
+        rt.frame(DT);
+    }
+    assert!(rt.find("peek-notice").is_none());
+
+    command(&mut rt, 'p');
+    type_text(&mut rt, "beta");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    press(&mut rt, Key::Up, Mods::CMD);
+    type_text(&mut rt, "Now [[Alpha]] twice. ");
+    command(&mut rt, 'p');
+    type_text(&mut rt, "alpha");
+    press(&mut rt, Key::Enter, Mods::NONE);
+    peek(&mut rt);
+    assert!(
+        rows(&rt).contains(&"Now Alpha twice. See Alpha too., notes/Beta.md, line 1".to_owned()),
+        "{:?}",
+        rows(&rt)
+    );
+}
+
+#[test]
+fn an_open_sidebar_still_shows_backlinks_and_zen_stays() {
+    let (_dir, mut rt) = linked();
+    command(&mut rt, '/');
+    settle(&mut rt);
+    command(&mut rt, ';');
+    wait_for(&mut rt, "the view", |rt| {
+        rt.find("backlink-Cards.md").is_some()
+    });
+    assert!(rt.find("peek-query").is_none());
+    command(&mut rt, ';');
+    settle(&mut rt);
+    assert_eq!(rt.state.view, crate::sidebar::View::Workspace);
+    rt.update(|s: &mut State, tx| s.toggle_zen(tx));
+    settle(&mut rt);
+    peek(&mut rt);
+    assert!(rt.state.zen);
+}
+
+#[test]
+fn only_the_part_of_a_long_note_around_the_line_is_drawn() {
+    let (dir, mut rt) = linked();
+    let body = |i: usize| format!("Paragraph {i} of a long note.\n\n");
+    let long: String = (0..4000)
+        .map(|i| {
+            if i % 1000 == 500 {
+                "- one\n- the [[Alpha]] line\n\n".into()
+            } else {
+                body(i)
+            }
+        })
+        .collect();
+    dir.file("workspace/Long.md", &long);
+    dir.file(
+        "workspace/List.md",
+        &format!(
+            "- first\n{}- to [[Alpha]]\n{}",
+            "- item\n  - nested\n".repeat(2000),
+            "- more\n".repeat(4000)
+        ),
+    );
+    wait_for(&mut rt, "the files", |rt| {
+        rt.state
+            .workspace_files()
+            .iter()
+            .filter(|f| f.starts_with('L'))
+            .count()
+            == 2
+    });
+    peek(&mut rt);
+    type_text(&mut rt, "l the alpha");
+    settle(&mut rt);
+    for _ in 0..4 {
+        let text = rt.state.peek.previewed().unwrap();
+        assert!(text.len() < 13 * 1024, "{}", text.len());
+        assert!(text.contains("line"));
+        assert!(off_center(&rt, "the [[Alpha]] line").abs() < 24.0);
+        press(&mut rt, Key::Down, Mods::NONE);
+    }
+    press(&mut rt, Key::Escape, Mods::NONE);
+    peek(&mut rt);
+    type_text(&mut rt, "list.md");
+    settle(&mut rt);
+    assert!(off_center(&rt, "to [[Alpha]]").abs() < 24.0);
+}
+
+#[test]
+fn a_day_lists_the_lines_that_mention_it() {
+    let dir = fixture();
+    dir.file("workspace/2026/12/06.md", "The moon.\n");
+    dir.file(
+        "workspace/Cards.md",
+        "# Chemistry\n\n- hydrogen (@2026.12.13)\n- mercury (@2026.12.06)\n",
+    );
+    dir.file(
+        "workspace/2026/11/30.md",
+        "**Goals (@2026.11.30 to @2026.12.06):**\n",
+    );
+    let mut rt = open(&dir, false);
+    let root = rt.state.workspace.as_ref().unwrap().root.clone();
+    rt.update(move |s: &mut State, tx| {
+        s.ui.prefs.edit_workspace(&root, |w| w.daily_notes = true);
+        s.open_workspace_file("2026/12/06.md", tx);
+        s.sidebar = false;
+    });
+    settle(&mut rt);
+    peek(&mut rt);
+    assert_eq!(
+        rows(&rt),
+        [
+            "Goals (2026.11.30 to 2026.12.06):, 2026/11/30.md, line 1",
+            "mercury (2026.12.06), Cards.md, line 4",
+        ]
+    );
+}
+
+fn has_text(rt: &Runtime<State>, text: &str) -> bool {
+    let elements = rt.elements();
+    elements.iter().any(|el| el.text.as_deref() == Some(text))
+}

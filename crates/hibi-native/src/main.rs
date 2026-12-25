@@ -32,6 +32,7 @@ mod open_tabs;
 mod other_file;
 mod palette;
 mod panes;
+mod peek;
 mod picked;
 mod prefs;
 mod preview;
@@ -163,6 +164,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         slash::overlay(s, cx, theme, &kit, &mut overlays);
         daily::menu::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
+        peek::overlay(s, cx, theme, &kit, &mut overlays);
         settings::offer::overlay(s, theme, &kit, &mut overlays);
         menus::overlay(s, &kit, &mut overlays);
         remote::overlay(s, cx, theme, &kit, &mut overlays);
@@ -429,6 +431,11 @@ fn app(state: State) -> App<State> {
             ("outline", sidebar::outline_scene),
             ("right-sidebar", sidebar::right_scene),
             ("backlinks", sidebar::backlinks_scene),
+            ("backlinks-peek", peek::scene),
+            ("backlinks-peek-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                peek::scene(s);
+            }),
             ("search", sidebar::search::scene),
             ("tags", sidebar::search::tags_scene),
             ("file-menu", menus::scene),

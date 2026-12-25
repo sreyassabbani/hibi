@@ -21,6 +21,14 @@ file against the last saved copy before writing. Change shortcuts in
 **Settings → Hotkeys**. In Settings, ⌘F or `/` moves to the search field. Quitting with edits asks for confirmation, including
 edits in closed tabs.
 
+⌘; shows the backlinks of the open note. With the sidebar open they are its
+Backlinks view. With it closed, or in zen, they come up over the page instead:
+every line that links here, under its note, beside a preview of that note with
+the line in the middle. Type to filter, ↑ and ↓ to move, Page Up and Page Down
+to read on, ↵ to open the note at the link and ⌘↵ to open it to the right. The
+preview shows tables, pictures and math as written. When nothing links to the
+note, a short message says so and nothing opens.
+
 ## Tabs
 
 ⌘-click a link to open its note in a tab next to the one you are reading, or

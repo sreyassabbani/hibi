@@ -324,6 +324,22 @@ impl Preview {
         cx.out
     }
 
+    /// The preview of a part of a note, to read outside its editor. All syntax is hidden, and
+    /// tables, pictures and math show as written. `days` is whether `@2026.12.20` is a link.
+    pub fn excerpt(source: &str, nodes: &[Node], days: bool, theme: &Colors) -> Self {
+        let tree = Tree::new(nodes);
+        let mut cx = Ctx::new(source, nodes, &tree, usize::MAX..usize::MAX, theme);
+        for i in 0..nodes.len() {
+            cx.node(i);
+        }
+        if days {
+            cx.days();
+        }
+        cx.gaps();
+        cx.daily_log();
+        cx.out
+    }
+
     /// The preview of an open note, with its tables and local images drawn as widgets. They
     /// decorate the same input, which keeps owning the selection, edits and undo history.
     /// `caret` is whether the syntax around the caret shows.
@@ -394,11 +410,7 @@ impl Preview {
         }
         cx.inline_math(s, index);
         if crate::daily::enabled(s) {
-            for (range, _) in crate::daily::mentions(cx.src, cx.nodes) {
-                let revealed = cx.touched(&range);
-                cx.link_text(range.start + 1..range.end);
-                cx.syntax(range.start..range.start + 1, EM, revealed);
-            }
+            cx.days();
         }
         cx.gaps();
         cx.daily_log();
@@ -564,6 +576,15 @@ fn reveal_source(s: &mut State, index: usize, at: usize, tx: &mut Tx) {
 }
 
 impl Ctx<'_> {
+    /// Draws each `@2026.12.20` as a link.
+    fn days(&mut self) {
+        for (range, _) in crate::daily::mentions(self.src, self.nodes) {
+            let revealed = self.touched(&range);
+            self.link_text(range.start + 1..range.end);
+            self.syntax(range.start..range.start + 1, EM, revealed);
+        }
+    }
+
     /// The YAML is editable as soon as the caret or selection enters it.
     fn frontmatter_widget(&mut self, s: &State, index: usize, caret: bool, node: usize) {
         use crate::{UI, icons};

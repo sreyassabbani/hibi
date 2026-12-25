@@ -285,6 +285,7 @@ pub struct State {
     /// Registers, prompts and macros of the modal keybindings.
     pub modes: crate::modes::Shared,
     pub backlinks: Backlinks,
+    pub peek: crate::peek::Peek,
     pub menus: Menus,
     pub explorer: crate::explorer::Explorer,
     pub open_tabs: crate::open_tabs::OpenTabs,
@@ -339,6 +340,7 @@ impl State {
             properties: None,
             modes: Default::default(),
             backlinks: Backlinks::default(),
+            peek: Default::default(),
             menus: Menus::default(),
             explorer: Default::default(),
             multi: Default::default(),
@@ -396,6 +398,7 @@ impl State {
         self.confirm_quit
             || self.ui.confirm_hotkey_reset
             || self.palette.is_open()
+            || self.peek.is_open()
             || self.menus.is_open()
             || self.history.open()
             || self.recovery.offering()

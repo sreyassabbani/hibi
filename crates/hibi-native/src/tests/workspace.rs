@@ -6,6 +6,7 @@ mod history;
 mod indexes;
 mod links;
 mod navigation;
+mod peek;
 mod remote;
 mod resize;
 mod settings;

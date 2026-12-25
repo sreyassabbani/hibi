@@ -1,6 +1,7 @@
 //! The headings and links in a note, read from its parsed Markdown.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use hibi_lezer_md::Span;
 use hibi_semantics::{OutlinePart, outline_label};
@@ -42,7 +43,7 @@ pub(crate) fn descendants(nodes: &[Span], index: usize) -> &[Span] {
     &tail[..tail.partition_point(|child| child.from < node.to)]
 }
 
-fn children(nodes: &[Span]) -> impl Iterator<Item = (&Span, &[Span])> {
+pub(crate) fn children(nodes: &[Span]) -> impl Iterator<Item = (&Span, &[Span])> {
     let mut index = 0;
     std::iter::from_fn(move || {
         let node = nodes.get(index)?;
@@ -102,6 +103,14 @@ pub enum Reference {
 }
 
 pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
+    references_at(source, nodes)
+        .into_iter()
+        .map(|(_, reference)| reference)
+        .collect()
+}
+
+/// [`references`] with the bytes each one takes up.
+pub fn references_at(source: &str, nodes: &[Span]) -> Vec<(Range<usize>, Reference)> {
     let mut definitions = HashMap::new();
     for (index, span) in nodes.iter().enumerate() {
         if span.kind == "LinkReference" {
@@ -113,10 +122,8 @@ pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
             }
         }
     }
-    nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(index, span)| match span.kind {
+    let target = |index: usize, span: &Span| -> Option<Reference> {
+        match span.kind {
             "WikiLink" | "WikiEmbed" => {
                 let target = find(descendants(nodes, index), "WikiTarget")?;
                 Some(Reference::Wiki(source[target.from..target.to].to_owned()))
@@ -142,9 +149,66 @@ pub fn references(source: &str, nodes: &[Span]) -> Vec<Reference> {
                     .map(Reference::Local)
             }
             _ => None,
-        })
-        .chain(crate::daily::mentions(source, nodes).map(|(_, day)| Reference::Day(day)))
+        }
+    };
+    nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| Some((span.from..span.to, target(index, span)?)))
+        .chain(
+            crate::daily::mentions(source, nodes).map(|(range, day)| (range, Reference::Day(day))),
+        )
         .collect()
+}
+
+/// How `line` reads without its Markdown, for a list of lines, and where in that the link at
+/// `link` starts. `hidden` are bytes the note doesn't show, in order: the `@` of its days.
+pub fn line_label(
+    source: &str,
+    nodes: &[Span],
+    line: Range<usize>,
+    link: Range<usize>,
+    hidden: &[usize],
+) -> (String, usize) {
+    let link = link.start..link.end.min(line.end);
+    // A bullet, number or checkbox says nothing about the line.
+    let start = nodes
+        .iter()
+        .filter(|n| matches!(n.kind, "ListMark" | "TaskMarker"))
+        .filter(|n| line.start <= n.from && n.to <= link.start)
+        .map(|n| n.to)
+        .max()
+        .unwrap_or(line.start);
+    let plain = |range: Range<usize>, label: &mut String| {
+        let whole = Span {
+            kind: "",
+            from: range.start,
+            to: range.end,
+        };
+        // Nodes that go on past the range, such as the paragraph, only hold others.
+        let inside: Vec<Span> = nodes
+            .iter()
+            .filter(|n| n.kind != "Document" && range.start <= n.from && n.to <= range.end)
+            .cloned()
+            .collect();
+        visible_text(source, &whole, &inside, label);
+    };
+    let read = |range: Range<usize>, label: &mut String| {
+        let mut from = range.start;
+        for &at in hidden.iter().filter(|at| range.contains(at)) {
+            plain(from..at, label);
+            from = at + 1;
+        }
+        plain(from..range.end, label);
+    };
+    let mut label = String::new();
+    read(start..link.start, &mut label);
+    label.drain(..label.len() - label.trim_start().len());
+    let at = label.len();
+    read(link.clone(), &mut label);
+    read(link.end..line.end, &mut label);
+    label.truncate(label.trim_end().len());
+    (label, at)
 }
 
 fn label_key(label: &str) -> String {

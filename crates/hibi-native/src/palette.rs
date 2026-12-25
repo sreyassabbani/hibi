@@ -511,7 +511,7 @@ fn split_path(path: &str) -> (&str, &str) {
     }
 }
 
-fn marked(
+pub fn marked(
     label: &str,
     marks: &[Range<usize>],
     style: TextStyle,
@@ -710,30 +710,46 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
         }
         _ => placeholder.to_owned(),
     };
-    let placeholder = ui::case(lower, placeholder);
-    let muted = color(theme.muted);
-    let field = text_input(
-        &s.palette.query,
+    let field = query_field(&s.palette.query, label, ui::case(lower, placeholder), theme)
+        .key(QUERY)
+        .on_edit(|s: &mut State| &mut s.palette.query)
+        .on_input_change(|s: &mut State, _| s.palette.refilter())
+        .on_input_key(on_key)
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if let Some(index) = s.palette.selected {
+                accept(s, index, false, tx);
+            }
+        });
+    search_bar(field, None, close_label, close, theme, k)
+}
+
+/// The field at the top of a palette, for the caller to key and wire up.
+pub fn query_field(query: &TextEdit, label: &str, placeholder: String, theme: &Colors) -> El {
+    text_input(
+        query,
         TextStyle::new(type_scale::HEADING, 400.0)
             .family(SANS)
             .lh(26.0),
     )
-    .key(QUERY)
     .label(label)
     .single_line()
     .grow(1.0)
     .color(color(theme.ink))
     .caret_color(color(theme.caret))
     .selection_color(color(theme.selection))
-    .placeholder(placeholder, muted)
-    .on_edit(|s: &mut State| &mut s.palette.query)
-    .on_input_change(|s: &mut State, _| s.palette.refilter())
-    .on_input_key(on_key)
-    .on_submit(|s: &mut State, tx: &mut Tx| {
-        if let Some(index) = s.palette.selected {
-            accept(s, index, false, tx);
-        }
-    });
+    .placeholder(placeholder, color(theme.muted))
+}
+
+/// The top row of a palette: its field, what the field found, and the way out.
+pub fn search_bar(
+    field: El,
+    found: Option<El>,
+    close_label: &'static str,
+    close: fn(&mut State, &mut Tx),
+    theme: &Colors,
+    k: &Kit,
+) -> El {
+    let muted = color(theme.muted);
     row()
         .key("palette-search")
         .w_full()
@@ -748,6 +764,7 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
                 .a11y_hidden(),
         )
         .child(field)
+        .children(found)
         .child(
             IconButton::new(k.glyph.close)
                 .variant(IconButtonVariant::GhostMuted)
@@ -760,24 +777,26 @@ fn search_row(s: &State, theme: &Colors, k: &Kit) -> El {
         )
 }
 
-fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
+/// What a key does, for the bar at the bottom of a palette.
+pub fn hint(s: &State, keys: &[&str], label: &str, theme: &Colors, k: &Kit) -> El {
     let small = TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0);
-    let lower = s.ui.prefs.lowercase_ui;
-    let hint = |keys: &[&str], label: &str| {
-        row()
-            .gap(metrics::SPACE_1)
-            .center_y()
-            .child(
-                row()
-                    .gap(3.0)
-                    .children(keys.iter().map(|key| keycaps(&[*key], k))),
-            )
-            .child(
-                text(ui::case(lower, label))
-                    .font(small)
-                    .color(color(theme.muted)),
-            )
-    };
+    row()
+        .gap(metrics::SPACE_1)
+        .center_y()
+        .child(
+            row()
+                .gap(3.0)
+                .children(keys.iter().map(|key| keycaps(&[*key], k))),
+        )
+        .child(
+            text(ui::case(s.ui.prefs.lowercase_ui, label))
+                .font(small)
+                .color(color(theme.muted)),
+        )
+}
+
+/// The bar at the bottom of a palette, to fill with [`hint`]s.
+pub fn hint_bar(theme: &Colors) -> El {
     row()
         .key("palette-footer")
         .w_full()
@@ -786,6 +805,11 @@ fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
         .gap(metrics::SPACE_4)
         .center_y()
         .border_sides([1.0, 0.0, 0.0, 0.0], color(theme.border))
+}
+
+fn footer(s: &State, theme: &Colors, k: &Kit) -> El {
+    let hint = |keys: &[&str], label: &str| hint(s, keys, label, theme, k);
+    hint_bar(theme)
         .child(hint(&["↑", "↓"], "Navigate"))
         .child(hint(
             &["↵"],
@@ -828,22 +852,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         list = list.child(result_row(s, position, theme, k));
     }
     if let Some((top, height)) = marker {
-        list = list.child(
-            el().key("palette-selection")
-                .pin(
-                    Some(metrics::MENU_PADDING),
-                    Some(top),
-                    Some(metrics::MENU_PADDING),
-                    None,
-                )
-                .h(height)
-                .paint_order(-1)
-                .radius(metrics::RADIUS_CONTROL)
-                .fill(color(theme.active))
-                .frame_motion(ui::glide())
-                .a11y_hidden()
-                .inert(),
-        );
+        list = list.child(selection(top, height, theme));
     }
     let results = col()
         .key(RESULTS)
@@ -884,9 +893,49 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         .pb(16.0)
     });
 
-    let mut panel = col()
+    let parts = [Some(search_row(s, theme, k)), Some(results), empty];
+    let parts = parts.into_iter().flatten().chain([footer(s, theme, k)]);
+    let label = if mode == Mode::Commands {
+        "Command palette"
+    } else {
+        "Quick open"
+    };
+    dialog(label, WIDTH, parts, close, cx, theme, k, overlays);
+}
+
+/// The highlight behind the selected row of a palette's list, `top` points down it.
+pub fn selection(top: f32, height: f32, theme: &Colors) -> El {
+    el().key("palette-selection")
+        .pin(
+            Some(metrics::MENU_PADDING),
+            Some(top),
+            Some(metrics::MENU_PADDING),
+            None,
+        )
+        .h(height)
+        .paint_order(-1)
+        .radius(metrics::RADIUS_CONTROL)
+        .fill(color(theme.active))
+        .frame_motion(ui::glide())
+        .a11y_hidden()
+        .inert()
+}
+
+/// Puts a palette over the window, its `parts` stacked in a panel up to `width` wide.
+#[allow(clippy::too_many_arguments)]
+pub fn dialog(
+    label: &'static str,
+    width: f32,
+    parts: impl IntoIterator<Item = El>,
+    close: fn(&mut State, &mut Tx),
+    cx: &Cx<State>,
+    theme: &Colors,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) {
+    let panel = col()
         .w_full()
-        .max_w(WIDTH)
+        .max_w(width)
         .shrink()
         .min_h(0.0)
         .radius(metrics::RADIUS_POPOVER)
@@ -894,23 +943,15 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         .fill(color(theme.background))
         .border(1.0, color(theme.border))
         .token_motion(k.motion.overlay)
-        .child(search_row(s, theme, k))
-        .child(results);
-    if let Some(empty) = empty {
-        panel = panel.child(empty);
-    }
-    let panel = k.elevate(panel.child(footer(s, theme, k)), &k.elevation.overlay);
+        .children(parts);
+    let panel = k.elevate(panel, &k.elevation.overlay);
 
     // Electron anchors the palette at max(48px, 12vh) from the top, so the field stays put as the
     // list grows and shrinks.
     let top = (cx.window_size().1 * 0.12).max(48.0);
     headless::Dialog::new("palette")
         .open(true)
-        .label(if mode == Mode::Commands {
-            "Command palette"
-        } else {
-            "Quick open"
-        })
+        .label(label)
         .scrim(el().fill(k.c.scrim).token_motion(k.motion.overlay))
         .layer_box(col().px(16.0).pt(top).items_center())
         .content(panel)

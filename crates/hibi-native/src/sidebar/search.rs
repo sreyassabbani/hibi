@@ -32,7 +32,7 @@ const QUERY: &str = "workspace-search-query";
 const RESULTS: &str = "workspace-search-results";
 const DEBOUNCE: f64 = 0.06;
 const SEARCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x4849_4254);
-const LINE_NUMBER: TextStyle =
+pub(crate) const LINE_NUMBER: TextStyle =
     TextStyle::new(type_scale::XS, 400.0).family(Family::Named(type_scale::FONT_MONO));
 const MAX_HITS: usize = 500;
 const MAX_LINE_BYTES: u64 = 2 * 1024 * 1024;
@@ -293,7 +293,7 @@ fn fold_char(c: char) -> char {
     if c == 'ς' { 'σ' } else { c }
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
@@ -305,7 +305,7 @@ fn fold(text: &str) -> String {
 
 /// Where `needle`, already folded, is in `line`. `lower` is room to fold an ASCII line in, so
 /// that most lines cost no allocation.
-fn match_range(line: &str, needle: &str, lower: &mut String) -> Option<Range<usize>> {
+pub(crate) fn match_range(line: &str, needle: &str, lower: &mut String) -> Option<Range<usize>> {
     if line.is_ascii() {
         lower.clear();
         lower.push_str(line);

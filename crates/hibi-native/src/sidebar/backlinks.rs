@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -14,7 +15,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use hibi_lezer_md::Parser;
+use hibi_lezer_md::{Parser, Span};
 use hibi_theme::metrics;
 use hibi_workspace::{Changes, daily::Layout};
 use rune::{El, Tx, WakeKey, Waker, col};
@@ -24,7 +25,7 @@ use super::search::{Stamp, checked_file, open_checked};
 use super::{View, message};
 use crate::icons;
 use crate::links::Paths;
-use crate::note_index::{Reference, references};
+use crate::note_index::{Reference, references, references_at};
 use crate::session::{Origin, State};
 
 const WAKE: WakeKey = WakeKey::new(0x4849_424c);
@@ -78,7 +79,7 @@ pub struct Backlinks {
 }
 
 impl Backlinks {
-    fn loading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         self.inventory_stale || self.busy()
     }
 
@@ -86,7 +87,7 @@ impl Backlinks {
         !self.pending.is_empty() || !self.unread.is_empty() || !self.reading.is_empty()
     }
 
-    fn sources(&self, target: &str) -> impl Iterator<Item = &str> {
+    pub(crate) fn sources(&self, target: &str) -> impl Iterator<Item = &str> {
         self.incoming
             .get(target)
             .filter(|_| !self.inventory_stale)
@@ -95,7 +96,7 @@ impl Backlinks {
             .map(String::as_str)
     }
 
-    fn incomplete(&self, target: &str) -> bool {
+    pub(crate) fn incomplete(&self, target: &str) -> bool {
         self.unreadable.len() > usize::from(self.unreadable.contains(target))
     }
 
@@ -178,6 +179,28 @@ impl Backlinks {
         }
     }
 
+    /// Whether days are links.
+    pub(crate) fn days_on(&self) -> bool {
+        self.days.is_some()
+    }
+
+    /// The note that `reference` opens from the note at `source`.
+    pub(crate) fn leads_to(
+        &self,
+        source: &str,
+        reference: &Reference,
+        paths: &Paths,
+    ) -> Option<String> {
+        match reference {
+            Reference::Local(href) => paths.local(source, href).map(str::to_owned),
+            Reference::Wiki(name) => paths.wiki(source, name).map(str::to_owned),
+            Reference::Day(day) => {
+                let path = self.days.as_ref()?.path(*day);
+                paths.files.contains(&path).then_some(path)
+            }
+        }
+    }
+
     /// Records where `source` leads: by `buffer`'s links, or else by those read from its file.
     fn resolve(&mut self, source: String, buffer: Option<Vec<Reference>>, paths: &Paths) {
         let refs = buffer
@@ -190,14 +213,7 @@ impl Backlinks {
         };
         let targets = refs
             .iter()
-            .filter_map(|reference| match reference {
-                Reference::Local(href) => paths.local(&source, href).map(str::to_owned),
-                Reference::Wiki(name) => paths.wiki(&source, name).map(str::to_owned),
-                Reference::Day(day) => {
-                    let path = self.days.as_ref()?.path(*day);
-                    paths.files.contains(&path).then_some(path)
-                }
-            })
+            .filter_map(|reference| self.leads_to(&source, reference, paths))
             .filter(|target| *target != source)
             .collect::<HashSet<_>>();
         self.unreadable.remove(&source);
@@ -243,7 +259,7 @@ impl Backlinks {
 }
 
 pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    if !s.showing(View::Backlinks) {
+    if !s.showing(View::Backlinks) && !s.peek.needs_index() {
         s.backlinks.stop();
         tx.cancel_wake(WAKE);
         return false;
@@ -397,7 +413,7 @@ fn read(root: &Path, rel: &str, known: Option<Stamp>, parser: &Parser) -> Outcom
     Outcome::Read(Some(stamp), read_references(&path, parser).ok())
 }
 
-fn read_references(path: &Path, parser: &Parser) -> io::Result<Vec<Reference>> {
+fn read_source(path: &Path) -> io::Result<String> {
     let mut source = String::new();
     open_checked(path)?
         .take(MAX_BYTES + 1)
@@ -405,10 +421,48 @@ fn read_references(path: &Path, parser: &Parser) -> io::Result<Vec<Reference>> {
     if source.len() as u64 > MAX_BYTES {
         return Err(io::Error::other("The note exceeds the supported size."));
     }
+    Ok(source)
+}
+
+fn read_references(path: &Path, parser: &Parser) -> io::Result<Vec<Reference>> {
+    let source = read_source(path)?;
     let nodes = parser
         .parse(&source)
         .map_err(|err| io::Error::other(err.to_string()))?;
     Ok(references(&source, &nodes))
+}
+
+/// A note that links somewhere, read whole to show the lines that do.
+pub(crate) struct Source {
+    pub path: String,
+    pub text: String,
+    pub nodes: Vec<Span>,
+    pub refs: Vec<(Range<usize>, Reference)>,
+}
+
+/// Reads and parses `notes`, each by its path and its buffer's text if it is open, off the UI
+/// thread. One that can't be read is left out.
+pub(crate) fn read_sources(root: &Path, notes: Vec<(String, Option<String>)>) -> Vec<Source> {
+    let Ok(parser) = Parser::new() else {
+        return Vec::new();
+    };
+    notes
+        .into_iter()
+        .filter_map(|(path, buffer)| {
+            let text = match buffer {
+                Some(text) => text,
+                None => read_source(&checked_file(root, &path).ok()?.0).ok()?,
+            };
+            let nodes = parser.parse(&text).ok()?;
+            let refs = references_at(&text, &nodes);
+            Some(Source {
+                path,
+                text,
+                nodes,
+                refs,
+            })
+        })
+        .collect()
 }
 
 pub(super) fn view(s: &State, k: &Kit) -> El {

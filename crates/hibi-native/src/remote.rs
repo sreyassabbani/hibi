@@ -489,7 +489,11 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         .build()
         .transition(Transition::move_edge(Edge::Bottom))
         .motion(Spring::new(0.28, 0.0));
-    // Centred under the writing, not under the window.
+    overlays.push(under_page(s, cx, toast, k));
+}
+
+/// Puts a toast at the bottom, centred under the writing and not under the window.
+pub fn under_page(s: &State, cx: &Cx<State>, toast: El, k: &Kit) -> El {
     let beside = |open: bool, side| {
         if open && !s.zen && !s.ui.open {
             resize::width(s, cx, side)
@@ -497,15 +501,13 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
             0.0
         }
     };
-    overlays.push(
-        ToastRegion::new()
-            .pin(
-                Some(beside(s.sidebar, Side::Left)),
-                None,
-                Some(beside(s.right_sidebar, Side::Right)),
-                Some(metrics::SPACE_4 * 2.0),
-            )
-            .toast(row().w_full().justify_center().child(toast))
-            .build(k),
-    );
+    ToastRegion::new()
+        .pin(
+            Some(beside(s.sidebar, Side::Left)),
+            None,
+            Some(beside(s.right_sidebar, Side::Right)),
+            Some(metrics::SPACE_4 * 2.0),
+        )
+        .toast(row().w_full().justify_center().child(toast))
+        .build(k)
 }
