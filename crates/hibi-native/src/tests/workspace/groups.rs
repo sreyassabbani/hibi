@@ -406,15 +406,27 @@ fn closing_one_half_of_a_split_keeps_partner_and_animates_collapse() {
         "stays on the split partner, not Charlie"
     );
     assert!(
-        rt.find("closing-split").is_some(),
+        rt.find("closing-inner").is_some(),
         "collapsing half stays mounted to animate out"
     );
     // Let the poll clock finish the collapse.
+    let mut xs = Vec::new();
     for _ in 0..30 {
         rt.frame(0.02);
+        if let Some(d) = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.ends_with("/split-divider"))
+        {
+            xs.push(d.rect[0]);
+        }
     }
     assert!(
-        rt.find("closing-split").is_none(),
+        xs.windows(2).any(|w| w[1] > w[0] + 1.0),
+        "divider glides smoothly right while closing the right half: {xs:?}"
+    );
+    assert!(
+        rt.find("closing-inner").is_none(),
         "collapsing half unmounts once finished"
     );
 }

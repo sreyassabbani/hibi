@@ -338,7 +338,9 @@ impl State {
                 self.start_closing_split(drop_side, drop_tab, tx);
                 let keep_view = self.panes.views()[keep_side as usize];
                 self.panes.split = None;
-                self.set_side_view(keep_view);
+                if !self.has_closing_split() {
+                    self.set_side_view(keep_view);
+                }
             }
         }
         // The tab on screen gives way to the split partner, else the next one that stays, or the one before.

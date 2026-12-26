@@ -138,13 +138,28 @@ const SPLIT_WAKE: WakeKey = WakeKey::new(0x4849_5350);
 
 /// A split half collapsing smoothly after a split ends or one of its tabs closes.
 pub struct ClosingSplit {
+    /// The side collapsing away. Keeps its original pane key during the animation.
     side: Side,
+    /// The side staying open. Keeps its original pane key during the animation.
+    keep_side: Side,
     tab: Tab,
     view: View,
+    part: Part,
+    lead: Part,
     width: f32,
-    /// Starts `false` for the mount frame so `animated_width` eases from `width` to `0.0`.
+    /// Set once `pages()` has actually rendered the mount frame at `width`, so `poll()` never
+    /// jumps straight to `0.0` before the initial `animated_width` binding exists.
+    shown: Cell<bool>,
     collapsing: bool,
     until: Option<f64>,
+}
+
+struct SideRects([Live<[f32; 4]>; 2]);
+
+impl Default for SideRects {
+    fn default() -> Self {
+        Self([Live::new([0.0; 4]), Live::new([0.0; 4])])
+    }
 }
 
 #[derive(Default)]
@@ -154,6 +169,8 @@ pub struct Panes {
     /// pane or destroy the pair.
     parked: Vec<Split>,
     closing: Option<ClosingSplit>,
+    /// Last drawn rect of each split side column, covering Normal, Source, and Side-by-side views.
+    side_rects: SideRects,
     /// The view of each side.
     views: [View; 2],
     /// Which editor of each side was last used.
@@ -208,7 +225,13 @@ impl Panes {
 impl State {
     /// The side in use.
     pub fn side(&self) -> Side {
-        self.panes.split.map_or(Side::Left, |split| split.side)
+        if let Some(split) = self.panes.split {
+            split.side
+        } else if let Some(closing) = &self.panes.closing {
+            closing.keep_side
+        } else {
+            Side::Left
+        }
     }
 
     /// The view chosen for the side in use.
@@ -271,6 +294,10 @@ impl State {
 
     pub(crate) fn set_side_view(&mut self, view: View) {
         self.panes.views[0] = view;
+    }
+
+    pub(crate) fn has_closing_split(&self) -> bool {
+        self.panes.closing.is_some()
     }
 
     /// Shows the active note in `view`.
@@ -495,19 +522,34 @@ impl State {
     }
 
     /// Records the collapsing side of a split so it animates out smoothly instead of cutting.
+    /// Both sides keep their original `"left"`/`"right"` keys until the animation finishes.
     pub(crate) fn start_closing_split(&mut self, side: Side, tab: Tab, tx: &mut Tx) {
         if self.panes.motion.reduced.get() {
             return;
         }
-        let width = self.panes.places[side as usize * 2].rect.get()[2];
+        let width = self.panes.side_rects.0[side as usize].get()[2];
+        let width = if width > 0.0 {
+            width
+        } else {
+            self.panes.places[side as usize * 2].rect.get()[2]
+        };
         if width <= 0.0 {
             return;
         }
+        let keep_side = if side == Side::Left {
+            Side::Right
+        } else {
+            Side::Left
+        };
         self.panes.closing = Some(ClosingSplit {
             side,
+            keep_side,
             tab,
             view: self.panes.views[side as usize],
+            part: self.panes.parts[keep_side as usize],
+            lead: self.panes.leads[keep_side as usize],
             width,
+            shown: Cell::new(false),
             collapsing: false,
             until: None,
         });
@@ -530,9 +572,11 @@ impl State {
             let lead = self.panes.leads[keep as usize];
             self.start_closing_split(drop_side, drop_tab, tx);
             self.panes.split = None;
-            self.panes.views[0] = view;
-            self.panes.parts[0] = part;
-            self.panes.leads[0] = lead;
+            if self.panes.closing.is_none() {
+                self.panes.views[0] = view;
+                self.panes.parts[0] = part;
+                self.panes.leads[0] = lead;
+            }
             self.focus_active(tx);
         }
     }
@@ -808,15 +852,27 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return false;
     };
     if !closing.collapsing {
+        // Wait until `pages()` has actually mounted the element at `closing.width`.
+        if !closing.shown.get() {
+            tx.wake_at_key(SPLIT_WAKE, now + 0.01);
+            return false;
+        }
         closing.collapsing = true;
-        let until = now + motion::PANE_MS as f64 / 1000.0 + 0.06;
+        let until = now + motion::PANE_MS as f64 / 1000.0 + 0.08;
         closing.until = Some(until);
         tx.animated();
         tx.wake_at_key(SPLIT_WAKE, until);
         return true;
     }
     if closing.until.is_some_and(|until| now >= until) {
-        s.panes.closing = None;
+        let closing = s.panes.closing.take().unwrap();
+        let keep = closing.keep_side as usize;
+        if keep != 0 {
+            s.panes.views[0] = s.panes.views[keep];
+            s.panes.parts[0] = closing.part;
+            s.panes.leads[0] = closing.lead;
+            s.focus_active(tx);
+        }
         return true;
     }
     if let Some(until) = closing.until {
@@ -837,29 +893,29 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     if s.panes.split.is_none()
         && let Some(closing) = &s.panes.closing
     {
-        let active_page = match s.tab_of(Side::Left) {
-            Some(Tab::Note(i)) => note(s, Side::Left, i, keeps_place, &mut images, theme, kit),
+        closing.shown.set(true);
+        let keep = closing.keep_side;
+        let drop = closing.side;
+        let keep_key = if keep == Side::Left { "left" } else { "right" };
+        let drop_key = if drop == Side::Left { "left" } else { "right" };
+        let active_page = match s.tab_of(keep) {
+            Some(Tab::Note(i)) => note(s, keep, i, keeps_place, &mut images, theme, kit),
             Some(Tab::Other(i)) => other_file::page(s, i, theme, kit),
             Some(Tab::Blank(_)) | None => shell::welcome(s, theme, kit),
         };
         let active_col = col()
-            .key("left")
+            .key(keep_key)
+            .motion(Spring::NONE)
+            .drawn_rect_into(&s.panes.side_rects.0[keep as usize])
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
             .h_full()
             .child(active_page);
         let dead_inner = match closing.tab {
-            Tab::Note(i) if i < s.notes.len() => note_with_view(
-                s,
-                Side::Right,
-                i,
-                closing.view,
-                true,
-                &mut images,
-                theme,
-                kit,
-            ),
+            Tab::Note(i) if i < s.notes.len() => {
+                note_with_view(s, drop, i, closing.view, true, &mut images, theme, kit)
+            }
             Tab::Other(i) if i < s.others.len() => other_file::page(s, i, theme, kit),
             _ => shell::welcome(s, theme, kit),
         };
@@ -868,15 +924,20 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
             .w(closing.width)
             .h_full()
             .child(dead_inner);
-        let dead_wrap = el().key("closing-split").h_full().clip_x().inert();
+        let dead_wrap = el()
+            .key(drop_key)
+            .motion(Spring::NONE)
+            .h_full()
+            .clip_x()
+            .inert();
         let dead_wrap = if closing.collapsing {
             dead_wrap.animated_width(0.0, ui::ease_out(motion::PANE_MS))
         } else {
-            dead_wrap.w(closing.width)
+            dead_wrap.animated_width(closing.width, rune::Anim::INSTANT)
         }
         .child(dead_box);
-        let divider = line(s, theme).key("split-divider");
-        return match closing.side {
+        let divider = line(s, theme).key("split-divider").motion(Spring::NONE);
+        return match drop {
             Side::Left => shown.child(dead_wrap).child(divider).child(active_col),
             Side::Right => shown.child(active_col).child(divider).child(dead_wrap),
         };
@@ -898,6 +959,8 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
         };
         let mut column = col()
             .key(if side == Side::Left { "left" } else { "right" })
+            .motion(Spring::NONE)
+            .drawn_rect_into(&s.panes.side_rects.0[side as usize])
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
