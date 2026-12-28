@@ -798,3 +798,145 @@ fn a_narrow_window_shows_only_the_side_in_use() {
     rt.frame(DT);
     assert!(rt.find("note-editor").is_some() && rt.find("note-editor-right").is_none());
 }
+
+#[test]
+fn split_divider_drag_keyboard_and_focus() {
+    let mut rt = paired();
+    let (x, y) = rt.find("split-resizer").expect("split handle");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_move(x + 120.0, y);
+    rt.frame(DT);
+    rt.pointer_up(x + 120.0, y);
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    let ratio = rt.state.panes.split.unwrap().ratio;
+    assert!(ratio > 500, "dragged ratio: {ratio}");
+    let left_width = rt.state.panes.side_rects.0[0].get()[2];
+    let right_width = rt.state.panes.side_rects.0[1].get()[2];
+    assert!(left_width > right_width);
+
+    rt.update(|_: &mut State, tx| tx.focus("split-resizer", false));
+    rt.frame(DT);
+    key(&mut rt, Key::Home, Mods::NONE);
+    assert!(rt.state.panes.split.unwrap().ratio < 500);
+    key(&mut rt, Key::End, Mods::NONE);
+    assert!(rt.state.panes.split.unwrap().ratio > 500);
+    key(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.panes.split.unwrap().ratio, 500);
+
+    key(&mut rt, Key::Left, Mods::CMD | Mods::CTRL);
+    rt.ime(Ime::Commit("left typed ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[0].edit.text.contains("left typed "));
+    key(&mut rt, Key::Right, Mods::CMD | Mods::CTRL);
+    rt.ime(Ime::Commit("right typed ".into()));
+    rt.frame(DT);
+    assert!(rt.state.notes[1].edit.text.contains("right typed "));
+}
+
+#[test]
+fn divider_handle_accepts_drags_on_both_sides_of_the_line() {
+    for offset in [-4.0, 4.0] {
+        let mut rt = paired();
+        let (x, y) = rt.find("split-resizer").expect("split handle");
+        rt.pointer_down(x + offset, y);
+        rt.frame(DT);
+        rt.pointer_move(x + offset + 80.0, y);
+        rt.frame(DT);
+        rt.pointer_up(x + offset + 80.0, y);
+        rt.frame(DT);
+        assert!(rt.state.panes.split.unwrap().ratio > 500, "offset {offset}");
+    }
+}
+
+#[test]
+fn split_ratio_survives_workspace_reload_and_legacy_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    let data = dir.path().join("tabs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.md"), "Alpha").unwrap();
+    std::fs::write(root.join("b.md"), "Bravo").unwrap();
+    let launch = || {
+        let mut state = State::load(None).unwrap();
+        state.use_open_tabs(data.clone());
+        state.open_workspace(&root).unwrap();
+        let mut rt = app(state).headless_runtime(SIZE, Env::new(true, 2.0));
+        for _ in 0..5 {
+            rt.frame(DT);
+        }
+        rt
+    };
+    let mut rt = launch();
+    rt.state.open_file(&root.join("a.md")).unwrap();
+    rt.state.open_file(&root.join("b.md")).unwrap();
+    rt.state.open_tab(Tab::Note(0));
+    rt.update(|s: &mut State, tx| s.split_right(Tab::Note(1), tx));
+    rt.state.remember_tabs(true);
+    rt.state.open_tabs.writer.flush();
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    let (x, y) = rt.find("split-resizer").expect("split handle");
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.pointer_move(x + 120.0, y);
+    rt.frame(DT);
+    let ratio = rt.state.panes.split.unwrap().ratio;
+    assert!(ratio > 500);
+    rt.pointer_up(x + 120.0, y);
+    rt.frame(DT);
+    rt.state.open_tabs.writer.flush();
+    drop(rt);
+    let rt = launch();
+    assert_eq!(rt.state.panes.split.unwrap().ratio, ratio);
+    drop(rt);
+
+    let file = std::fs::read_dir(&data)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    saved["splits"][0].as_object_mut().unwrap().remove("ratio");
+    std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let rt = launch();
+    assert_eq!(rt.state.panes.split.unwrap().ratio, 500);
+    drop(rt);
+    saved["splits"][0]["ratio"] = serde_json::json!("bad");
+    std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let rt = launch();
+    assert_eq!(rt.state.panes.split.unwrap().ratio, 500);
+}
+
+#[test]
+fn uneven_split_closes_either_side_from_its_drawn_width() {
+    for side in [Side::Left, Side::Right] {
+        let mut rt = paired();
+        rt.state.panes.split.as_mut().unwrap().ratio = 700;
+        for _ in 0..5 {
+            rt.frame(DT);
+        }
+        let drop_side = if side == Side::Left {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        let width = rt.state.panes.side_rects.0[drop_side as usize].get()[2];
+        rt.update(move |s: &mut State, tx| {
+            s.focus_split_side(side, tx);
+            s.close_split(tx);
+        });
+        assert!((rt.state.panes.closing.as_ref().unwrap().width - width).abs() < 1.0);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        assert!(rt.state.panes.closing.is_none());
+        assert!(rt.state.panes.split.is_none());
+    }
+}

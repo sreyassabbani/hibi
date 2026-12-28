@@ -60,8 +60,8 @@ back.
 **Group tab** in a tab's menu, or **Group tabs** for a selection, puts tabs
 together behind a colored header and asks for its name. It suggests the folder
 they share, and a group without a name shows a dot. Click the header to fold the
-group: the tab on screen stays beside it, and the header counts its tabs and marks
-unsaved text among those out of sight. Ctrl+Tab and ranges pass over folded tabs.
+group. The tab on screen stays beside it and the header marks unsaved text
+among the hidden tabs. Ctrl+Tab and ranges pass over folded tabs.
 
 Drag a tab between two tabs of a group to add it, or past the end to take it out;
 the colored line shows which before you let go. Drag the header to move the whole
@@ -164,11 +164,13 @@ a tab onto the right half of the page show a second tab beside the first, and
 each side keeps its own view. The two tabs of a split stand joined in the strip,
 in the order of their pages. Dragging one brings the other along, and dragging
 it past the other swaps the pages. **Close split** in a tab's menu or the View
-menu leaves the side in use. A narrow window shows only the side in use. As in
-Electron, the divider stays in the middle, no command moves between the sides,
-and a file dragged from the sidebar doesn't open on the page. Compared with
-Electron, a dragged tab leaves the strip while it is off it, and a note shown
-on both sides has one caret and selection between them.
+menu leaves the side in use. A narrow window shows only the side in use.
+A note shown on both sides shares one caret and selection.
+
+Drag the divider between two tabs to resize the split. Double-click to reset it.
+With the divider focused, use ← and → for small steps, hold ⇧ for larger steps,
+use Home or End to move to a limit, and press ↵ to reset. Each workspace remembers
+the proportions of each pair. ⌃⌘← and ⌃⌘→ focus the left and right editors.
 
 ## The formatted view
 

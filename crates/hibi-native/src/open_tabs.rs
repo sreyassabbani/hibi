@@ -34,7 +34,7 @@ struct Layout {
     /// Positions in `tabs` in the order they were last used, the latest last.
     used: Vec<usize>,
     /// Pairs shown side by side, as positions in `tabs`, and the side in use.
-    splits: Vec<([usize; 2], Side)>,
+    splits: Vec<([usize; 2], Side, u16)>,
     /// Each group's name, colour, whether it is folded, and the positions of its tabs.
     groups: Vec<(String, Tint, bool, Vec<usize>)>,
     views: [View; 2],
@@ -111,7 +111,7 @@ impl State {
             .splits()
             .filter_map(|split| {
                 let [left, right] = split.tabs;
-                Some(([position(left)?, position(right)?], split.side))
+                Some(([position(left)?, position(right)?], split.side, split.ratio))
             })
             .collect();
         let used = self
@@ -190,6 +190,9 @@ impl State {
 
     /// Saves the open workspace's tabs if they changed, or whatever the case with `anyway`.
     pub fn remember_tabs(&mut self, anyway: bool) {
+        if self.panes.resizing && self.panes.split.is_some() && !anyway {
+            return;
+        }
         let Some(folder) = &self.open_tabs.folder else {
             return;
         };
@@ -206,8 +209,8 @@ impl State {
         let splits: Vec<Value> = layout
             .splits
             .iter()
-            .map(|&([left, right], side)| {
-                json!({"left": left, "right": right, "onRight": side == Side::Right})
+            .map(|&([left, right], side, ratio)| {
+                json!({"left": left, "right": right, "onRight": side == Side::Right, "ratio": ratio})
             })
             .collect();
         let groups: Vec<Value> = layout
@@ -323,6 +326,10 @@ impl State {
         let splits = pairs.iter().filter_map(|split| {
             Some(Split {
                 tabs: [at(&split["left"])?, at(&split["right"])?],
+                ratio: split["ratio"]
+                    .as_u64()
+                    .filter(|v| (1..1000).contains(v))
+                    .map_or(500, |v| v as u16),
                 side: if split["onRight"].as_bool()? {
                     Side::Right
                 } else {

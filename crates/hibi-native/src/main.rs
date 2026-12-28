@@ -440,6 +440,7 @@ fn app(state: State) -> App<State> {
             ("history-steps", history::steps_scene),
             ("recovery", recovery::scene),
             ("split", panes::split_scene),
+            ("split-resized", panes::resized_scene),
             ("workspace", |s| s.workspace_scene(false)),
             ("sidebar-resize", |s| {
                 s.workspace_scene(false);

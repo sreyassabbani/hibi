@@ -123,6 +123,8 @@ impl Pane {
 pub struct Split {
     pub tabs: [Tab; 2],
     pub side: Side,
+    /// Left-hand share in thousandths.
+    pub ratio: u16,
 }
 
 /// Where a pane is drawn and scrolled to, which lining up its neighbor needs.
@@ -169,6 +171,9 @@ pub struct Panes {
     /// pane or destroy the pair.
     parked: Vec<Split>,
     closing: Option<ClosingSplit>,
+    pub(crate) resizing: bool,
+    resize_hovered: bool,
+    resize_focused: bool,
     /// Last drawn rect of each split side column, covering Normal, Source, and Side-by-side views.
     side_rects: SideRects,
     /// The view of each side.
@@ -342,6 +347,16 @@ impl State {
         }
     }
 
+    pub fn focus_split_side(&mut self, side: Side, tx: &mut Tx) {
+        if self.panes.split.is_none() {
+            return;
+        }
+        let part = self.panes.parts[side as usize];
+        self.activate(Pane { side, part }, tx);
+        self.panes.keeps_place.set(true);
+        tx.focus_when_shown(self.editor(), false);
+    }
+
     /// The split pair (active or parked) that contains `tab`, if any.
     pub fn split_of(&self, tab: Tab) -> Option<(Split, bool)> {
         if let Some(split) = self.panes.split
@@ -393,12 +408,14 @@ impl State {
             .parked
             .retain(|split| split.tabs.iter().all(|tab| tabs.contains(tab)));
         let Some(active) = self.active else {
+            self.panes.resizing = false;
             self.panes.split = None;
             return;
         };
         if let Some(mut split) = self.panes.split {
             let open = split.tabs.iter().all(|tab| self.tabs.contains(tab));
             if !open {
+                self.panes.resizing = false;
                 self.panes.split = None;
                 self.panes.views[0] = view;
                 return;
@@ -417,6 +434,7 @@ impl State {
                 return;
             }
             // Active moved to an unrelated tab: park this split cleanly.
+            self.panes.resizing = false;
             self.panes.parked.push(split);
             self.panes.split = None;
         }
@@ -467,9 +485,11 @@ impl State {
             .retain(|s| !s.tabs.contains(&left) && !s.tabs.contains(&right));
         self.place_together(left, right);
         self.panes.closing = None;
+        self.panes.resizing = false;
         self.panes.split = Some(Split {
             tabs: [left, right],
             side: Side::Right,
+            ratio: split.map_or(500, |s| s.ratio),
         });
         self.focus_active(tx);
     }
@@ -559,6 +579,7 @@ impl State {
 
     /// Ends the split on screen and leaves the side in use, in its own view.
     pub fn close_split(&mut self, tx: &mut Tx) {
+        self.panes.resizing = false;
         if let Some(split) = self.panes.split {
             let keep = split.side;
             let drop_side = if keep == Side::Left {
@@ -961,13 +982,29 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
             .key(if side == Side::Left { "left" } else { "right" })
             .motion(Spring::NONE)
             .drawn_rect_into(&s.panes.side_rects.0[side as usize])
-            .grow(1.0)
+            .grow(if sides.len() == 2 {
+                let ratio = s.panes.split.unwrap().ratio as f32 / 1000.0;
+                let width = cx.layout("pages").map_or(0.0, |[_, _, w, _]| w - 1.0);
+                let ratio = if width > 0.0 {
+                    let (min, max) = resize::bounds(width);
+                    ratio.clamp(min, max)
+                } else {
+                    ratio
+                };
+                if side == Side::Left {
+                    ratio
+                } else {
+                    1.0 - ratio
+                }
+            } else {
+                1.0
+            })
             .flex_basis(0.0)
             .min_w(0.0)
             .h_full();
         if s.panes.split.is_some() {
             if side == Side::Right && sides.len() > 1 {
-                shown = shown.child(line(s, theme).key("split-divider"));
+                shown = shown.child(resize::handle(s, theme));
             }
             column = column.on_any_press(move |s: &mut State, _, point, tx: &mut Tx| {
                 if inside(&point) && s.side() != side && !s.modal() {
@@ -1540,8 +1577,20 @@ pub fn split_scene(s: &mut State) {
     s.panes.split = Some(Split {
         tabs: [Tab::Note(0), Tab::Note(1)],
         side: Side::Left,
+        ratio: 500,
     });
 }
+
+/// A resized split for visual checks.
+pub fn resized_scene(s: &mut State) {
+    split_scene(s);
+    if let Some(split) = &mut s.panes.split {
+        split.ratio = 650;
+    }
+}
+
+#[path = "panes/resize.rs"]
+mod resize;
 
 #[cfg(test)]
 #[path = "panes_tests.rs"]

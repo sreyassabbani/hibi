@@ -18,7 +18,7 @@ hibi is a desktop editor for local notes and documents. this branch is hibi rebu
 
 - [open any note by name](docs/media/writing.webp) with ⌘P
 - [insert blocks with `/`](docs/media/blocks.webp) and drag them into place
-- [drag a tab to the right](docs/media/split.webp) for two notes at once
+- [drag a tab to the right](docs/media/split.webp) for two notes at once, then drag the divider to resize them
 
 ## why this branch exists
 

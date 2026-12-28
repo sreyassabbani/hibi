@@ -116,8 +116,12 @@ def split(c):
     c.wait(0.15)
     c.drag((880, 330), seconds=1.2)
     c.wait(0.8)
+    c.move("split-resizer")
+    c.wait(0.2)
+    c.drag((548, 365), seconds=0.85)
+    c.wait(0.35)
     c.click((711.5, 203))
-    c.wait(2.2)
+    c.wait(1.5)
 
 
 def as_it_is(c):
