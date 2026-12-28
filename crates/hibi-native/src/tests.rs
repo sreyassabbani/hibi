@@ -1361,7 +1361,7 @@ fn follow(rt: &mut Runtime<State>, target: &str, shift: bool) {
     let target = target.to_owned();
     rt.update(move |s: &mut State, tx| {
         s.motion.click = Some(shift);
-        crate::tab_motion::open_link(s, &target, tx);
+        s.open_link(&target, tx);
     });
     for _ in 0..3 {
         rt.frame(DT);

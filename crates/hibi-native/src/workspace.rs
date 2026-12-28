@@ -106,6 +106,7 @@ impl State {
             self.recent = recents.list();
         }
         let unreadable = self.read_workspace_prefs(&root);
+        self.wiki_preview = Default::default();
         self.workspace = Some(Workspace {
             tree: build_tree(&entries),
             entries,
@@ -332,6 +333,7 @@ impl State {
         }
         ws.entries = entries;
         ws.documents.take();
+        self.wiki_preview = Default::default();
         ws.listed.take();
         self.backlinks.invalidate_inventory();
         self.search.invalidate();
@@ -650,6 +652,7 @@ impl State {
         }
         self.search.invalidate();
         self.daily.changed_on_disk();
+        self.wiki_preview = Default::default();
         // The search view refreshes its results on the next poll.
         let mut visible = self.showing(View::Search) || self.showing(View::Tags);
         if changes.rescan {

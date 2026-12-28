@@ -5,6 +5,7 @@ mod commands;
 #[cfg(target_os = "macos")]
 mod control_tab;
 mod daily;
+mod destinations;
 mod disk;
 mod editing;
 mod editor_find;
@@ -27,6 +28,7 @@ mod links;
 mod menus;
 mod modes;
 mod moves;
+mod navigation;
 mod note_index;
 mod open_tabs;
 mod other_file;
@@ -59,6 +61,7 @@ mod undo_history;
 mod undo_tree;
 mod view_motion;
 mod vim;
+mod wiki_menu;
 mod workspace;
 mod workspace_prefs;
 
@@ -164,6 +167,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         helix::overlay(s, cx, theme, &kit, &mut overlays);
         slash::overlay(s, cx, theme, &kit, &mut overlays);
+        wiki_menu::overlay(s, cx, theme, &kit, &mut overlays);
         daily::menu::overlay(s, cx, theme, &kit, &mut overlays);
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         peek::overlay(s, cx, theme, &kit, &mut overlays);
@@ -324,7 +328,8 @@ fn settings_workspace_scene(s: &mut State, section: settings::Section) {
     s.ui.section = section;
 }
 
-fn app(state: State) -> App<State> {
+fn app(mut state: State) -> App<State> {
+    state.visit();
     let menu = commands::menu(&state.ui.keymap, false, daily::enabled(&state));
     let slot = state.ui.menu_slot.clone();
     let spec = AppSpec::<State> {
@@ -349,6 +354,7 @@ fn app(state: State) -> App<State> {
             let workspace = s.poll(now, tx);
             let exported = export::poll(s, now, tx);
             let recovered = recovery::poll(s, now);
+            let wiki = wiki_menu::poll(s, now, tx);
             let logged = daily::poll(s, now, tx);
             let just = s.just.poll();
             let remote = s.poll_remote(now, tx);
@@ -370,6 +376,7 @@ fn app(state: State) -> App<State> {
                 || groups
                 || panes
                 || recovered
+                || wiki
                 || logged
                 || just
         }),
@@ -441,6 +448,8 @@ fn app(state: State) -> App<State> {
             ("recovery", recovery::scene),
             ("split", panes::split_scene),
             ("split-resized", panes::resized_scene),
+            ("wiki-menu", wiki_menu::scene),
+            ("create-link", menus::create_link_scene),
             ("workspace", |s| s.workspace_scene(false)),
             ("sidebar-resize", |s| {
                 s.workspace_scene(false);

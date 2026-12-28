@@ -798,11 +798,13 @@ pub fn activate(s: &mut State, index: usize, offset: usize, command: bool, tx: &
     match hit.action {
         Action::Toggle(at) if !command => toggle(s, index, at, tx),
         Action::Url(url) if command => {
-            if let Err(err) = tx.open_url(&url) {
+            if !s.open_local_link(&url, tx)
+                && let Err(err) = tx.open_url(&url)
+            {
                 s.error = Some(format!("Couldn\u{2019}t open {url}. {err}"));
             }
         }
-        Action::Wiki(target) if command => crate::tab_motion::open_link(s, &target, tx),
+        Action::Wiki(target) if command => s.open_link(&target, tx),
         Action::Day(day) if command => crate::daily::open_day(s, day, tx),
         _ => {}
     }
@@ -836,8 +838,20 @@ pub fn follow(s: &mut State, index: usize, tx: &mut Tx) -> bool {
     });
     if linked {
         activate(s, index, at, true, tx);
+        return true;
     }
-    linked
+    // A pointer only hits the visible alias. The keyboard can also be in its
+    // revealed target, including in Source view.
+    if let Some(target) = note
+        .nodes()
+        .iter()
+        .find(|n| n.kind == "WikiTarget" && n.from <= at && at <= n.to)
+    {
+        let name = note.edit.text[target.from..target.to].to_owned();
+        s.open_link(&name, tx);
+        return true;
+    }
+    false
 }
 
 /// Flip the `[ ]` or `[x]` that starts at `at` as one edit, apart from the typing around it.

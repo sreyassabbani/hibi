@@ -1,5 +1,6 @@
 //! Workspace interactions, driven through `Runtime` over temporary folders.
 
+mod destinations;
 mod explorer;
 mod files;
 mod groups;

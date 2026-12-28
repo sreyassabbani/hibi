@@ -31,7 +31,9 @@ note, a short message says so and nothing opens.
 ## Tabs
 
 ⌘-click a link to open its note in a tab next to the one you are reading, or
-⌘⇧-click it to open it there without leaving.
+⌘⇧-click it to open it there without leaving. ⌘[ and ⌘] go back and forward
+through open tabs and jumps within a note, restoring the selection and scroll
+position. A new jump after going back replaces the forward history.
 
 ⌘-click a tab to add it to a selection and ⇧-click to select a range. ⌘⇧-click
 adds a range, and ⌘⌥⇧← and ⌘⌥⇧→ grow or shrink one from the keyboard. The tab
@@ -184,8 +186,14 @@ Markers such as `**` hide until the caret is on their line.
 - **Lists.** A plain click flips a checkbox as one undo step. ⌘L turns a line
   into an open task, then a done one, then a plain line. Enter continues a list
   or quote and Tab nests items.
-- **Links.** ⌘-click opens a link or wikilink, and so does ⇧↵ with the caret in
-  one.
+- **Links.** ⌘-click or press ⇧↵ inside a link. Hibi follows relative Markdown
+  links to workspace notes and jumps to headings such as `[[Garden#Soil]]`
+  and `[[#Soil]]`. An alias such as `[[Garden#Soil|read more]]` changes the label.
+- **Wikilink suggestions.** Type `[[` and part of a name or folder. Use ↑ and ↓
+  to preview matches, ↵ or Tab to insert one, and Escape to dismiss. Hibi includes
+  enough of the folder path to identify the note. Following a missing wikilink
+  asks before creating a Markdown note. New notes go in the workspace root unless
+  you name an existing folder or use `./` for the current note’s folder.
 - **Blank lines.** Every blank line in the file is a line you can click, select
   and type on. Moving the caret or selecting never shifts other text.
 - **Quotes.** The `>` marks stay hidden and the text wraps clear of the bar.

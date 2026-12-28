@@ -248,10 +248,7 @@ pub struct State {
     pub active: Option<Tab>,
     pub drag: TabDragState,
     pub motion: crate::tab_motion::Motion,
-    /// The tabs shown before this one, oldest first, and the one shown now.
-    visited: Vec<Tab>,
-    /// Where [`Self::travel`] is in `visited`.
-    here: usize,
+    pub navigation: crate::navigation::Navigation,
     next_blank: usize,
     pub sidebar: bool,
     pub right_sidebar: bool,
@@ -261,6 +258,7 @@ pub struct State {
     pub view: View,
     pub panes: crate::panes::Panes,
     pub suggest: crate::suggest::Menu,
+    pub wiki_preview: crate::wiki_menu::Preview,
     pub daily: crate::daily::Daily,
     pub block_drag: crate::block_drag::Ui,
     /// Only the note shows: no sidebar, tabs or status bar.
@@ -312,8 +310,7 @@ impl State {
             next_blank: 0,
             drag: TabDragState::new(),
             motion: Default::default(),
-            visited: Vec::new(),
-            here: 0,
+            navigation: Default::default(),
             sidebar: true,
             right_sidebar: false,
             right_view: None,
@@ -322,6 +319,7 @@ impl State {
             panes: Default::default(),
             block_drag: Default::default(),
             suggest: Default::default(),
+            wiki_preview: Default::default(),
             daily: Default::default(),
             zen: false,
             ui: Ui::new(Prefs::default()),
@@ -569,76 +567,12 @@ impl State {
         self.read_known_workspace_prefs();
     }
 
-    /// Opens the note a `[[wikilink]]` in the active note names. The workspace comes first, by
-    /// the rules in [`crate::links`]. Then a session note outside it with that title. A missing
-    /// or ambiguous note opens nothing.
-    pub fn open_link(&mut self, target: &str, tx: &mut Tx) {
-        let target = target.split('|').next().unwrap_or("").trim();
-        let from = self.active_relative().unwrap_or_default();
-        let found = self
-            .document_paths()
-            .and_then(|paths| paths.wiki(&from, target))
-            .filter(|rel| *rel != from)
-            .map(str::to_owned);
-        if let Some(rel) = found {
-            self.open_workspace_file(&rel, tx);
-            return;
-        }
-        let name = |title: &str| {
-            let title = title.to_lowercase();
-            title.strip_suffix(".md").unwrap_or(&title).to_owned()
-        };
-        // Session notes have no folders, so only the link's last component can match.
-        let link = name(target.split('#').next().unwrap_or("").trim());
-        let leaf = link.rsplit('/').next().unwrap_or("");
-        if let Some(i) = self.notes.iter().position(|n| name(&n.title) == leaf) {
-            self.open_note(i);
-            self.focus_active(tx);
-        }
-    }
-
-    /// Runs `open` without leaving the current tab or adding to the Back history.
-    pub fn quietly(&mut self, tx: &mut Tx, open: impl FnOnce(&mut Self, &mut Tx)) {
-        let (active, visited, here) = (self.active, self.visited.clone(), self.here);
-        open(self, tx);
-        (self.active, self.visited, self.here) = (active, visited, here);
-        self.focus_active(tx);
-    }
-
-    /// Adds the shown tab to the Back history, dropping what was ahead of it, as a browser does.
-    fn visit(&mut self) {
-        let Some(tab) = self.active else { return };
-        self.touch_tab(tab);
-        if self.visited.get(self.here) == Some(&tab) {
-            return;
-        }
-        self.visited.truncate(self.here + 1);
-        self.visited.push(tab);
-        self.here = self.visited.len() - 1;
-    }
-
-    /// Goes back (-1) or forward (1) through the tabs shown. Closed tabs are skipped.
-    pub fn travel(&mut self, step: isize, tx: &mut Tx) {
-        let mut at = self.here;
-        while let Some(next) = at.checked_add_signed(step) {
-            let Some(&tab) = self.visited.get(next) else {
-                return;
-            };
-            at = next;
-            if self.tabs.contains(&tab) && self.active != Some(tab) {
-                self.here = at;
-                self.active = Some(tab);
-                self.focus_active(tx);
-                return;
-            }
-        }
-    }
-
     pub fn focus_active(&mut self, tx: &mut Tx) {
         self.open_tabs.as_left = false;
         self.clear_picked();
         self.settle_split();
         self.trim_tabs();
+        self.side_changed(tx);
         let mut remaining = crate::snapshot::BUDGET;
         for (i, note) in self.notes.iter_mut().enumerate() {
             let tab = Tab::Note(i);
@@ -654,7 +588,6 @@ impl State {
         if !std::mem::take(&mut self.keep_error) {
             self.error = None;
         }
-        self.side_changed(tx);
         let focus_find = crate::editor_find::reset_on_tab_change(self, self.active_note(), tx);
         if self.active_note().is_none() {
             tx.blur();

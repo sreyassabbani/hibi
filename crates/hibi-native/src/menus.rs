@@ -41,6 +41,7 @@ pub enum Target {
 /// A question an action asks before it runs.
 enum Prompt {
     Link(Box<LinkPrompt>),
+    CreateLink(crate::destinations::NewNote),
     Place {
         /// The entry, or the selected entries of a group.
         paths: Vec<String>,
@@ -848,6 +849,32 @@ pub fn overlay(s: &State, theme: &hibi_theme::Colors, k: &Kit, overlays: &mut Ve
     }
     match &s.menus.prompt {
         Some(Prompt::Link(prompt)) => link_dialog(prompt, k, overlays),
+        Some(Prompt::CreateLink(request)) => {
+            let confirm = Button::new("Create note")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if let Some(Prompt::CreateLink(request)) = s.menus.prompt.take() {
+                        request.create(s, tx);
+                    }
+                })
+                .build(k)
+                .key("prompt-confirm")
+                .default_button();
+            let path = ui::path(
+                text(request.rel.clone()).font(UI),
+                0..request.rel.len(),
+                theme,
+            );
+            Dialog::new("prompt", "Create this note?")
+                .open(true)
+                .width(400.0)
+                .fit()
+                .close_button(false)
+                .on_close_tx(dismiss)
+                .child(path.px(metrics::SPACE_4).w_full())
+                .child(footer(confirm, k))
+                .build(k, overlays);
+        }
         Some(Prompt::Place {
             paths,
             copy,
@@ -857,6 +884,21 @@ pub fn overlay(s: &State, theme: &hibi_theme::Colors, k: &Kit, overlays: &mut Ve
         Some(Prompt::Trash { paths }) => trash_dialog(s, paths, k, overlays),
         Some(Prompt::Links(_)) => links_dialog(k, overlays),
         None => {}
+    }
+}
+
+pub fn ask_create_link(s: &mut State, request: crate::destinations::NewNote, tx: &mut Tx) {
+    s.menus.prompt = Some(Prompt::CreateLink(request));
+    tx.focus_when_shown("prompt-confirm", false);
+}
+
+pub fn create_link_scene(s: &mut State) {
+    s.workspace_scene(false);
+    if let Some(ws) = &s.workspace
+        && let Ok(request) =
+            crate::destinations::NewNote::new(&ws.root, "", "Projects/Hibi/Reading notes", false)
+    {
+        s.menus.prompt = Some(Prompt::CreateLink(request));
     }
 }
 

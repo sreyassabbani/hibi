@@ -16,6 +16,14 @@ pub struct Paths {
     basenames: HashMap<String, Vec<(String, String)>>,
 }
 
+/// When following a link, only a genuine miss may offer to create a note.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WikiError {
+    Missing,
+    Ambiguous,
+    Invalid,
+}
+
 impl Paths {
     pub fn new(files: Vec<String>) -> Self {
         let mut basenames: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -47,21 +55,25 @@ impl Paths {
     /// The note a `[[wikilink]]` opens from the note at `from`. A name that fits several notes
     /// equally well opens none, as in Electron.
     pub fn wiki<'a>(&'a self, from: &'a str, target: &str) -> Option<&'a str> {
-        let name = target.split('#').next()?.trim();
+        self.resolve_wiki(from, target).ok()
+    }
+
+    pub fn resolve_wiki<'a>(&'a self, from: &'a str, target: &str) -> Result<&'a str, WikiError> {
+        let name = target.split('#').next().unwrap_or_default().trim();
         if name.is_empty() {
-            return Some(from);
+            return Ok(from);
         }
         if name.contains(['\\', '\0']) {
-            return None;
+            return Err(WikiError::Invalid);
         }
         let relative = ["./", "../", "/"]
             .iter()
             .any(|prefix| name.starts_with(prefix));
         let name = if relative {
-            local_path(from, name)?
+            local_path(from, name).ok_or(WikiError::Invalid)?
         } else {
             if name.split('/').any(|part| part == "..") {
-                return None;
+                return Err(WikiError::Invalid);
             }
             name.to_owned()
         };
@@ -79,7 +91,7 @@ impl Paths {
             .flat_map(|candidate| std::iter::once((*candidate).to_owned()).chain(beside(candidate)))
             .collect();
         if let Some(exact) = locations.iter().find_map(|path| self.files.get(path)) {
-            return Some(exact);
+            return Ok(exact);
         }
 
         let possible: Vec<_> = candidates
@@ -95,11 +107,15 @@ impl Paths {
                 .filter(|(_, folded)| *folded == key)
                 .map(|(path, _)| *path);
             if let Some(first) = matches.next() {
-                return matches.next().is_none().then_some(first);
+                return matches
+                    .next()
+                    .is_none()
+                    .then_some(first)
+                    .ok_or(WikiError::Ambiguous);
             }
         }
         if relative {
-            return None;
+            return Err(WikiError::Missing);
         }
         if name.contains('/') {
             let suffixes: Vec<_> = candidates
@@ -118,22 +134,30 @@ impl Paths {
             .map(|(path, _)| *path)
             .filter(|path| candidates.contains(&basename(path)));
         if let Some(first) = exact.next() {
-            return exact.next().is_none().then_some(first);
+            return exact
+                .next()
+                .is_none()
+                .then_some(first)
+                .ok_or(WikiError::Ambiguous);
         }
         unique(possible.into_iter().map(|(path, _)| path))
     }
 }
 
-fn unique<'a>(mut paths: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let first = paths.next()?;
-    paths.next().is_none().then_some(first)
+fn unique<'a>(mut paths: impl Iterator<Item = &'a str>) -> Result<&'a str, WikiError> {
+    let first = paths.next().ok_or(WikiError::Missing)?;
+    paths
+        .next()
+        .is_none()
+        .then_some(first)
+        .ok_or(WikiError::Ambiguous)
 }
 
 fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap()
 }
 
-fn fold(path: &str) -> String {
+pub(crate) fn fold(path: &str) -> String {
     if path.is_ascii() {
         return path.to_ascii_lowercase();
     }

@@ -254,7 +254,7 @@ fn drafts(s: &State, root: &Path) -> HashMap<PathBuf, String> {
 
 /// What tells one version of a file from the next without reading it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Stamp {
+pub(crate) struct Stamp {
     inode: u64,
     len: u64,
     modified: (i64, i64),
@@ -262,7 +262,7 @@ pub(super) struct Stamp {
 }
 
 /// Revalidate entries at use time in case a file or parent has since been replaced.
-pub(super) fn checked_file(root: &Path, path: &str) -> io::Result<(PathBuf, Stamp)> {
+pub(crate) fn checked_file(root: &Path, path: &str) -> io::Result<(PathBuf, Stamp)> {
     let expected = root.join(path);
     let actual = expected.canonicalize()?;
     let meta = actual.symlink_metadata()?;
@@ -282,7 +282,7 @@ pub(super) fn checked_file(root: &Path, path: &str) -> io::Result<(PathBuf, Stam
 }
 
 /// Opens a checked file, refusing a link put in its place since.
-pub(super) fn open_checked(path: &Path) -> io::Result<File> {
+pub(crate) fn open_checked(path: &Path) -> io::Result<File> {
     File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)

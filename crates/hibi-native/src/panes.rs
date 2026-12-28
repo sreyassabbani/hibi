@@ -830,6 +830,41 @@ impl State {
         }
     }
 
+    /// When the same editor key keeps focus through a jump, Rune gets no new
+    /// focus event to reveal the caret. A nested read waits for the next layout,
+    /// so the line belongs to the new note even when we just switched tabs.
+    pub(crate) fn reveal_destination(&self, at: usize, tx: &mut Tx) {
+        let pane = self.pane();
+        let tab = self.active;
+        tx.read_layout(pane.scroller(), move |_: &mut State, _, tx| {
+            tx.text_line(pane.editor(), at, move |s: &mut State, line, tx| {
+                let Some(line) = line else { return };
+                if s.active != tab
+                    || s.pane() != pane
+                    || s.active_note().is_none_or(|i| s.notes[i].edit.focus != at)
+                {
+                    return;
+                }
+                let place = &s.panes.places[pane.index()];
+                let ([_, y, _, height], scroll) = (place.rect.get(), place.scroll.get());
+                let shift = if pane.part == Part::Main {
+                    s.viewports.get(pane.index()).shift(at)
+                } else {
+                    0.0
+                };
+                let top = line.rect[1] + shift - y;
+                if top < 0.0 || top + line.rect[3] > height {
+                    let to = scroll.offset[1] + top - height * 0.25;
+                    tx.scroll_to_instant(
+                        pane.scroller(),
+                        0.0,
+                        to.clamp(0.0, scroll.max[1].max(0.0)),
+                    );
+                }
+            });
+        });
+    }
+
     /// Runs `open`, which goes on to put the caret somewhere in the note it shows.
     pub fn jump(&mut self, open: impl FnOnce(&mut State)) {
         self.panes.jumping = true;

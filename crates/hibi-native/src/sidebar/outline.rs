@@ -49,7 +49,10 @@ pub(super) fn view(s: &State, theme: &Colors, k: &Kit) -> El {
             .selected(selected)
             .on_select(move |s: &mut State, tx: &mut Tx| {
                 if s.active_note() == Some(index) {
-                    s.notes[index].edit.set_caret(offset);
+                    if s.notes[index].edit.range() != (offset, offset) {
+                        s.mark_location();
+                        s.notes[index].edit.set_caret(offset);
+                    }
                     tx.focus(s.editor(), false);
                 }
             })

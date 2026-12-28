@@ -26,6 +26,20 @@ backlinks and autosave, whether the edit came from typing or a command.
 Notes over 12 KB draw full decorations only around the viewport, caret and
 selection, with spacers of known height elsewhere.
 
+## Links and navigation
+
+`links::Paths` resolves names for following links, suggestions and backlinks.
+`wiki_menu` ranks the workspace paths while a suggestion list is open and
+reads a short excerpt of the selected file off the UI thread. `destinations`
+resolves a heading against the same parsed labels as the outline. A missing
+wikilink asks for confirmation, validates the destination again and uses
+exclusive creation to avoid overwriting a file that arrived in the meantime.
+
+`navigation` keeps up to 512 tab visits with byte offsets and scroll positions.
+It records the place before parking a tab and before a jump in the same note.
+Back and Forward skip closed tabs and clamp offsets to UTF-8 boundaries after
+an edit.
+
 ## Memory
 
 The undo cursor and saved text share an immutable snapshot until an edit.

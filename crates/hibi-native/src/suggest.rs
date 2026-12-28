@@ -1,4 +1,4 @@
-//! The list of suggestions under the caret that typing `/` or `@` opens: its drawing, its keys
+//! The list of suggestions under the caret that typing `/`, `@` or `[[` opens: its drawing, its keys
 //! and its place. The note field keeps keyboard focus throughout.
 
 use std::rc::Rc;
@@ -97,6 +97,21 @@ pub fn overlay(
     accept: impl Fn(&mut State, usize, &mut Tx) + 'static,
     overlays: &mut Vec<El>,
 ) {
+    overlay_with_preview(s, cx, theme, kit, look, items, None, accept, overlays);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn overlay_with_preview(
+    s: &State,
+    cx: &Cx<State>,
+    theme: &Colors,
+    kit: &Kit,
+    look: &Look,
+    items: Vec<Item>,
+    preview: Option<String>,
+    accept: impl Fn(&mut State, usize, &mut Tx) + 'static,
+    overlays: &mut Vec<El>,
+) {
     if items.is_empty() {
         return;
     }
@@ -125,13 +140,29 @@ pub fn overlay(
             .hover(kit.c.hover)
             .preserve_focus_on_press(true)
             .on_press(move |s: &mut State, tx: &mut Tx| accept(s, position, tx))
-            .child(text(item.label).font(UI).color(color(theme.ink)))
+            .child(
+                text(item.label)
+                    .font(UI)
+                    .color(color(theme.ink))
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0),
+            )
             .children(item.detail.map(|detail| {
                 row()
                     .grow(1.0)
+                    .min_w(0.0)
                     .gap(metrics::SPACE_2)
                     .child(spacer())
-                    .child(text(detail).font(UI).color(color(theme.muted)))
+                    .child(if look.row == "wiki" {
+                        let len = detail.len();
+                        ui::path(text(detail).font(UI), 0..len, theme)
+                            .elide_head()
+                            .shrink()
+                            .min_w(0.0)
+                    } else {
+                        text(detail).font(UI).color(color(theme.muted))
+                    })
             }));
         if position == selected {
             ui::selected(row, look.highlight, kit.c.pressed, metrics::RADIUS_CONTROL)
@@ -157,7 +188,25 @@ pub fn overlay(
                     stick_bottom: false,
                 })
                 .children(rows),
-        );
+        )
+        .children(preview.filter(|p| !p.is_empty()).map(|excerpt| {
+            col()
+                .w_full()
+                .shrink_by(0.0)
+                .mt(metrics::SPACE_1)
+                .border_sides([1.0, 0.0, 0.0, 0.0], color(theme.border))
+                .px(metrics::SPACE_2)
+                .py(metrics::SPACE_2)
+                .child(
+                    text(excerpt)
+                        .key("wiki-preview")
+                        .font(UI)
+                        .w_full()
+                        .wrap()
+                        .max_lines(2)
+                        .color(color(theme.muted)),
+                )
+        }));
     let menu = popover::raised(kit, menu, metrics::RADIUS_POPOVER);
     overlays.push(popover::anchored_rect(
         kit,

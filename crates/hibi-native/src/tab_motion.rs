@@ -9,6 +9,7 @@
 use hibi_theme::Colors;
 use rune::{Edge, El, Spring, SpringPair, Transition, Tx, WakeKey, el};
 
+use crate::destinations::Link;
 use crate::session::{State, Tab};
 use crate::{color, ui};
 
@@ -29,7 +30,7 @@ pub struct Motion {
     /// Set while a ⌘ click on a link is being handled: whether ⇧ was held too.
     pub click: Option<bool>,
     /// A clicked link waiting for the frame after its press, whether it opens behind, and when.
-    pending: Option<(String, bool, Option<f64>)>,
+    pending: Option<(Link, bool, Option<f64>)>,
     /// Which tab each tab from a link came from.
     parents: Vec<(Tab, Tab)>,
     /// Tabs that have finished arriving.
@@ -46,26 +47,22 @@ pub struct Motion {
 ///
 /// A clicked one waits a frame. Rune shows the whole frame of a press that focuses the editor at
 /// once, so a tab opened in it would jump into place.
-pub fn open_link(s: &mut State, target: &str, tx: &mut Tx) {
+pub fn open_link(s: &mut State, target: Link, tx: &mut Tx) {
     match s.motion.click.take() {
         Some(behind) => {
             // The press's clock reads zero, so the poll sets the time.
-            s.motion.pending = Some((target.to_owned(), behind, None));
+            s.motion.pending = Some((target, behind, None));
             tx.wake_at_key(WAKE, 0.0);
         }
         None => open(s, target, false, tx),
     }
 }
 
-fn open(s: &mut State, target: &str, behind: bool, tx: &mut Tx) {
+pub(crate) fn open(s: &mut State, target: Link, behind: bool, tx: &mut Tx) {
     tx.animated();
     let parent = s.active;
     let before = s.tabs.clone();
-    if behind {
-        s.quietly(tx, |s, tx| s.open_link(target, tx));
-    } else {
-        s.open_link(target, tx);
-    }
+    target.follow(s, behind, tx);
     let Some(tab) = s.tabs.iter().copied().find(|tab| !before.contains(tab)) else {
         return;
     };
@@ -110,9 +107,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         *due = Some(now + NEXT_FRAME_SECONDS);
         tx.wake_at_key(WAKE, now + NEXT_FRAME_SECONDS);
     }
-    let ready = |(_, _, due): &mut (String, bool, Option<f64>)| due.is_some_and(|due| now >= due);
+    let ready = |(_, _, due): &mut (Link, bool, Option<f64>)| due.is_some_and(|due| now >= due);
     if let Some((target, behind, _)) = s.motion.pending.take_if(ready) {
-        open(s, &target, behind, tx);
+        open(s, target, behind, tx);
         changed = true;
     }
     let motion = &mut s.motion;
