@@ -92,6 +92,7 @@ fn color(value: Rgba8) -> Color {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.default_transition(rune::Transition::none());
     // Follow the system live: `system_dark` changes mark the view dirty, so this reruns.
     let scheme = s.ui.scheme(cx.system_dark());
     let theme = &scheme.colors;
@@ -171,9 +172,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         remote::overlay(s, cx, theme, &kit, &mut overlays);
     }
     s.ui.window_height.set(cx.window_size().1);
-    let mut root = rune_kit::root(base, overlays);
-    ui::no_default_fades(&mut root);
-    root
+    rune_kit::root(base, overlays)
 }
 
 fn main() -> ExitCode {

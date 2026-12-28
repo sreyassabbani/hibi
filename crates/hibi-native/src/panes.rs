@@ -1121,13 +1121,6 @@ fn editor(
         }
         None => Preview::default(),
     };
-    // Rune keeps which field has the keyboard in the buffer, so of two fields over one buffer
-    // only the one in use may say it does.
-    let unfocused = (!in_use && note.edit.focused).then(|| {
-        let mut edit = note.edit.clone();
-        edit.focused = false;
-        edit
-    });
     let syntax_lang = (!formatted)
         .then(|| {
             note.engine()
@@ -1135,7 +1128,7 @@ fn editor(
         })
         .flatten();
     let style = if syntax_lang.is_some() { MONO } else { BODY };
-    let field = text_input(unfocused.as_ref().unwrap_or(&note.edit), style)
+    let field = shared_field(&note.edit, style, in_use)
         .key(pane.editor())
         .label(if pane.part == Part::Source {
             "Source"
@@ -1385,17 +1378,22 @@ impl State {
     }
 }
 
+/// Rune honors explicit focus when both fields mount together. A sibling mounted later
+/// can still steal focus during a view change. Give it a display-only snapshot, without
+/// copying the undo tree or asking Rune to copy the text again.
+fn shared_field(edit: &rune::TextEdit, style: TextStyle, in_use: bool) -> El {
+    if in_use || !edit.focused {
+        return text_input(edit, style);
+    }
+    let mut snapshot = edit.view_snapshot();
+    snapshot.focused = false;
+    El::text_input_owned(snapshot, style)
+}
+
 /// Seamless, borderless single-line title buffer rendered above a note's body text.
 fn inline_title(s: &State, pane: Pane, index: usize, theme: &Colors) -> El {
     let note = &s.notes[index];
-    // As for the body: of two fields over one buffer, only the one in use may say it has the
-    // keyboard.
-    let unfocused = (s.pane() != pane && note.title_edit.focused).then(|| {
-        let mut edit = note.title_edit.clone();
-        edit.focused = false;
-        edit
-    });
-    let field = text_input(unfocused.as_ref().unwrap_or(&note.title_edit), PAGE_TITLE)
+    let field = shared_field(&note.title_edit, PAGE_TITLE, s.pane() == pane)
         .key(pane.title_key())
         .label("Page title")
         .placeholder("Untitled", color(theme.muted))

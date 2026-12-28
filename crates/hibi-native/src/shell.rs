@@ -264,7 +264,6 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             } else {
                 item = item.icon(icons::for_file(raw_title));
             }
-            let is_selected = s.active == Some(tab);
             let picked = s.is_tab_picked(tab);
             if ui_width(&title) < SHORT_TITLE {
                 item = item.width(MIN_TAB);

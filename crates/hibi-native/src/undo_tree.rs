@@ -18,9 +18,6 @@ const MAX_STEPS: usize = 512;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const JOIN_OPERATIONS: u32 = 256;
 const JOIN_BYTES: usize = 128 * 1024;
-/// Rune trims its history past this, so its length stops saying whether an edit started a step.
-const RUNE_BYTES: usize = 256 * 1024;
-
 /// One replacement: the bytes at `at` that were `removed` are now `inserted`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -311,6 +308,7 @@ pub struct Tree {
     pub revision: u64,
     /// Rune's undo and redo counts when last seen.
     depth: (usize, usize),
+    group_id: u64,
     version: Option<(u64, u64)>,
     /// Whether the current step may still take more typing.
     open: bool,
@@ -400,6 +398,7 @@ impl Tree {
             .version
             .replace((edit.model_id(), edit.content_revision()));
         let (undid, redid) = std::mem::replace(&mut self.depth, (undo, redo));
+        let group_id = std::mem::replace(&mut self.group_id, edit.history_group_id());
         // Neither the text nor the history moved, so there is nothing to compare.
         if previous == self.version && (undid, redid) == (undo, redo) {
             return None;
@@ -425,20 +424,10 @@ impl Tree {
             let new_step = redid > 0
                 || undo > undid
                 || self.emptied == Some(false)
-                || self.left_a_step_behind(edit, undid);
+                || group_id != self.group_id;
             return self.record_change(text, change, new_step, now);
         }
         None
-    }
-
-    /// Whether Rune started a step for the edit just made, though its count didn't grow.
-    fn left_a_step_behind(&self, edit: &TextEdit, undid: usize) -> bool {
-        if !self.open || (undid < TextEdit::MAX_HISTORY_STEPS && self.bytes() < RUNE_BYTES) {
-            return false;
-        }
-        let mut probe = edit.clone();
-        probe.undo();
-        probe.text == *self.text
     }
 
     /// The state `groups` Rune steps back or ahead, if its text is `expect`.
@@ -760,6 +749,7 @@ impl Tree {
     /// Takes Rune's counts as they are, after its history was set from outside.
     pub fn seen(&mut self, edit: &TextEdit) {
         self.depth = edit.history_len();
+        self.group_id = edit.history_group_id();
         self.version = Some((edit.model_id(), edit.content_revision()));
         self.open = false;
     }
@@ -1158,6 +1148,50 @@ mod change_tests {
         tree.trim_to(2, MAX_BYTES);
         assert_eq!(tree.steps.len(), 2);
         assert_eq!(tree.text_of(Some(1)).unwrap(), "ab");
+    }
+
+    #[test]
+    fn rune_groups_survive_history_trimming_and_branching() {
+        let mut edit = TextEdit::new("");
+        let mut tree = Tree::new("");
+        tree.seen(&edit);
+        edit.focused = true;
+        for (now, c) in ["a", "b"].into_iter().enumerate() {
+            edit.key(
+                &rune::KeyEvent {
+                    key: rune::Key::Text(c.into()),
+                    mods: rune::Mods::NONE,
+                },
+                None,
+            );
+            tree.observe(&edit, now as u64);
+        }
+        assert_eq!(tree.steps.len(), 1, "typing coalesces");
+        for i in 0..TextEdit::MAX_HISTORY_STEPS + 2 {
+            edit.break_history_group();
+            edit.insert("x");
+            tree.observe(&edit, 2 + i as u64);
+        }
+        assert_eq!(edit.history_len().0, TextEdit::MAX_HISTORY_STEPS);
+        let last = tree.current.unwrap();
+        assert!(
+            !tree.steps[last].joined,
+            "a group after trimming is distinct"
+        );
+        edit.undo();
+        tree.observe(&edit, 1000);
+        let fork = tree.current;
+        edit.insert("y");
+        tree.observe(&edit, 1001);
+        assert_ne!(tree.current, Some(last));
+        assert_eq!(tree.steps[tree.current.unwrap()].parent, fork);
+        assert!(tree.go(&mut edit, Some(last)));
+        tree.seen(&edit);
+        edit.break_history_group();
+        edit.insert("z");
+        tree.observe(&edit, 1002);
+        assert_eq!(tree.steps[tree.current.unwrap()].parent, Some(last));
+        assert!(!tree.steps[tree.current.unwrap()].joined);
     }
 
     #[test]

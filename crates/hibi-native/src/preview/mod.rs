@@ -32,7 +32,8 @@ use std::ops::Range;
 use hibi_lezer_md::Span as Node;
 use hibi_theme::Colors;
 use rune::{
-    Color, El, LineFill, LineLayout, PointerButton, PointerEvent, Span, SpanStyle, Tx, col, el,
+    Color, El, LineFill, LineLayout, LineWidgetHeight, PointerButton, PointerEvent, Span,
+    SpanStyle, Tx, col, el,
 };
 
 use crate::color;
@@ -478,20 +479,23 @@ impl Preview {
             }
             layouts[line] = layout;
         }
-        // Widgets go on first. Each one makes Rune map every span and concealed range already on
-        // the field again, so hundreds of block gaps added last take 100 ms in a long note.
+        // Add widgets together before the remaining decorations, rebuilding the map once.
         editor = match view {
             Some((pane, view)) if !self.window.is_everything() => {
                 self.spaced(editor, theme, pane, view)
             }
             _ => {
-                for widget in std::mem::take(&mut self.widgets) {
-                    editor = editor.line_widget_auto(widget.at, widget.child);
-                }
-                for gap in std::mem::take(&mut self.gaps) {
-                    editor = editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme));
-                }
-                editor
+                let widgets = std::mem::take(&mut self.widgets)
+                    .into_iter()
+                    .map(|widget| (widget.at, LineWidgetHeight::Auto, widget.child));
+                let gaps = std::mem::take(&mut self.gaps).into_iter().map(|gap| {
+                    (
+                        gap.at,
+                        LineWidgetHeight::Fixed(gap.height),
+                        gap_widget(&gap, theme),
+                    )
+                });
+                editor.line_widgets(widgets.chain(gaps))
             }
         };
         // Every one of these calls makes Rune map everything the field already holds again, so the
@@ -508,13 +512,7 @@ impl Preview {
 
     /// Adds the widgets and gaps in the window, and a spacer for each run of those outside it
     /// whose heights are known. A widget that has never been laid out is added once to measure.
-    fn spaced(
-        &mut self,
-        mut editor: El,
-        theme: &Colors,
-        pane: usize,
-        view: &RefCell<Viewport>,
-    ) -> El {
+    fn spaced(&mut self, editor: El, theme: &Colors, pane: usize, view: &RefCell<Viewport>) -> El {
         /// Limits on one spacer, which bound how far a line outside the window can be from its
         /// true place.
         const ITEMS: usize = 96;
@@ -537,14 +535,15 @@ impl Preview {
         let mut spacers: Vec<Vec<(usize, f32)>> = Vec::new();
         let mut run: Vec<(usize, f32)> = Vec::new();
         let mut total = 0.0;
-        let mut close = |editor: El, run: &mut Vec<(usize, f32)>, total: &mut f32| -> El {
+        let mut widgets = Vec::new();
+        let mut close = |widgets: &mut Vec<_>, run: &mut Vec<(usize, f32)>, total: &mut f32| {
             let height = std::mem::take(total);
             if run.is_empty() {
-                return editor;
+                return;
             }
             let at = run[0].0;
             spacers.push(std::mem::take(run));
-            editor.line_widget(at, height, el())
+            widgets.push((at, LineWidgetHeight::Fixed(height), el()));
         };
         for (at, piece) in pieces {
             let height = match &piece {
@@ -554,15 +553,19 @@ impl Preview {
             };
             if let Some(height) = height {
                 if run.len() >= ITEMS || total + height > HEIGHT {
-                    editor = close(editor, &mut run, &mut total);
+                    close(&mut widgets, &mut run, &mut total);
                 }
                 run.push((at, height));
                 total += height;
                 continue;
             }
-            editor = close(editor, &mut run, &mut total);
-            editor = match piece {
-                Piece::Gap(gap) => editor.line_widget(gap.at, gap.height, gap_widget(&gap, theme)),
+            close(&mut widgets, &mut run, &mut total);
+            let widget = match piece {
+                Piece::Gap(gap) => (
+                    gap.at,
+                    LineWidgetHeight::Fixed(gap.height),
+                    gap_widget(&gap, theme),
+                ),
                 Piece::Widget(Widget { child, drawn, .. }) => {
                     let known = view.borrow().fixed(drawn).filter(|_| self.window.typed());
                     let child =
@@ -576,15 +579,20 @@ impl Preview {
                         });
                     match known {
                         // The column keeps the widget's own height to measure.
-                        Some(height) => editor.line_widget(at, height, col().w_full().child(child)),
-                        None => editor.line_widget_auto(at, child),
+                        Some(height) => (
+                            at,
+                            LineWidgetHeight::Fixed(height),
+                            col().w_full().child(child),
+                        ),
+                        None => (at, LineWidgetHeight::Auto, child),
                     }
                 }
             };
+            widgets.push(widget);
         }
-        editor = close(editor, &mut run, &mut total);
+        close(&mut widgets, &mut run, &mut total);
         view.borrow_mut().set_spacers(spacers);
-        editor
+        editor.line_widgets(widgets)
     }
 }
 

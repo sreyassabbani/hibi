@@ -1,6 +1,6 @@
 # Hibi-Only Performance Optimization Plan (12 Items)
 
-> **Scope:** All 12 Hibi-only items from the audit (zero Rune edits). The 3 Rune-dependent items (`#1` `text_input` focused override, `#4` batch `line_widgets`, `#3` `left_a_step_behind` history-group ID) are deferred and tracked as upstream `anomalyco/rune` issues.
+> **Scope:** All 12 Hibi-only items from the audit (zero Rune edits). The three Rune-dependent items were deferred during these waves. See [the Rune follow-up](#rune-follow-up) for their current status.
 >
 > **Execution:** Two disjoint waves of `claude-sonnet-5-6` (`effort: "medium"`) subagents via `delegate_task` (`isolation: "worktree"`). Every test and benchmark runs headlessly (`rune-headless`) — zero screen usage.
 
@@ -208,3 +208,29 @@ Typing time per edit, median of three alternating runs of `typing_cpu_sample`, a
 Not done: formatting only what shows (design first), a text search index, background version history,
 compact `Span`, `incremental.rs`'s tail shift, `helix/engine/insert.rs`'s clone, the RaTeX SVG round trip,
 and the three Rune items (anomalyco/rune#11910, #11911, #11912).
+
+
+## Rune follow-up
+
+Rune `ed58a17d` lets Hibi batch line widgets, set the default transition once
+per view, and track undo groups directly. Rune also skips sorting concealed
+ranges that are already in order. Explicit focus now works for fields mounted
+together. When another field appears during a view change, Hibi still has to
+suppress its focus request. The inactive field now takes a display snapshot
+without cloning the undo history.
+
+These headless release measurements compare the previous local test binary
+with the integrated build. Each value is the median of three runs of
+`typing_cpu_sample`, alternating the order of the two binaries. Each run
+inserts and removes one letter 31 times in the middle of the same note.
+Times include input and CPU frame work and exclude GPU presentation.
+
+| Note and view | Previous p50 | New p50 | Previous p95 | New p95 |
+| --- | ---: | ---: | ---: | ---: |
+| m64, formatted | 4.59 ms | 3.44 ms | 6.96 ms | 5.88 ms |
+| m256, formatted | 15.07 ms | 10.55 ms | 24.71 ms | 21.20 ms |
+| n1024, formatted | 40.77 ms | 19.83 ms | 43.13 ms | 22.09 ms |
+| m256, side by side | 82.55 ms | 80.68 ms | 89.91 ms | 86.87 ms |
+
+Only m64 reached the 8.3 ms target. The next profiling target is the source
+pane in side-by-side view on m256.

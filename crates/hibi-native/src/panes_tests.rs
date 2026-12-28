@@ -68,6 +68,32 @@ fn press(rt: &mut Runtime<State>, editor: &str, at: usize) {
 }
 
 #[test]
+fn shared_fields_keep_keyboard_focus_through_composition_and_title_editing() {
+    let mut rt = runtime(&[("Alpha.md", "Body")], View::Beside);
+    press(&mut rt, "note-source", 0);
+    rt.state.notes[0].edit.set_caret(0);
+    rt.ime(Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+    rt.frame(DT);
+    rt.ime(Ime::Commit("你".into()));
+    rt.frame(DT);
+    assert_eq!(rt.state.notes[0].edit.text, "你Body");
+    press(&mut rt, "note-editor", 0);
+    rt.state.notes[0].edit.set_caret("你".len());
+    rt.ime(Ime::Commit("好".into()));
+    rt.frame(DT);
+    assert_eq!(rt.state.notes[0].edit.text, "你好Body");
+    assert!(rt.find("note-source").is_some() && rt.find("note-editor").is_some());
+    rt.click("note-title-source");
+    rt.frame(DT);
+    rt.update(|s: &mut State, _| s.notes[0].title_edit.set_selection(0, 5));
+    rt.ime(Ime::Commit("Renamed".into()));
+    rt.frame(DT);
+    key(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.notes[0].title, "Renamed.md");
+    assert_eq!(rt.state.editor(), "note-source");
+}
+
+#[test]
 fn both_panes_edit_one_note_and_only_the_one_in_use_shows_syntax() {
     let mut rt = runtime(&[("a.md", "# One\n\ntwo **three**\n")], View::Beside);
     assert!(rt.find("note-source").is_some() && rt.find("note-editor").is_some());

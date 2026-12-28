@@ -85,8 +85,8 @@ building buttons out of rows.
 - The title bar keeps even spacing around the macOS traffic lights.
 - Nothing flashes the window background during motion. Keep panes mounted
   and animate their size or clip.
-- Nothing fades unless it names a transition; `ui::no_default_fades` turns Rune's default off.
-  Rows a virtual list builds later need it in their own hook, as `workspace::tree` does.
+- Nothing fades unless it names a transition. The app view sets
+  `cx.default_transition(rune::Transition::none())` for the whole tree, including virtual rows.
 - Use the system file and folder pickers for opening files and folders.
 - Moving the caret or selecting text never moves other text. Revealed syntax goes
   in space that is already there.

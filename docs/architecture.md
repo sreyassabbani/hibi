@@ -30,6 +30,8 @@ selection, with spacers of known height elsewhere.
 
 The undo cursor and saved text share an immutable snapshot until an edit.
 Rune supplies splice coordinates for consecutive edits on the same model.
+Its history group ID distinguishes a new step from continued typing even when
+trimming keeps the number of undo steps unchanged.
 Grouped edits and history transitions can require a text comparison.
 
 When a file leaves both visible panes, Hibi drops derived Markdown data.
