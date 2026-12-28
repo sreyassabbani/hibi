@@ -124,6 +124,10 @@ pub fn show_workspace(s: &mut State, tx: &mut Tx) {
 }
 
 pub fn show_search(s: &mut State, tx: &mut Tx) {
+    if (!s.sidebar || s.zen) && !s.showing(View::Search) && s.workspace.is_some() {
+        crate::peek::show_search(s, tx);
+        return;
+    }
     if s.showing(View::Search) && s.right_view == Some(View::Search) {
         search::shown(s, false, tx);
         return;

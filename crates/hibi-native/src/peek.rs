@@ -1,8 +1,9 @@
-//! Backlinks over the page, for when the sidebar is closed: every line that links to the open
-//! note, and the note around the chosen one as it reads on its own page.
+//! Backlinks and workspace search over the page. Each match appears beside a preview of its note.
 //!
 //! The Backlinks view's index says which notes link here. A thread reads those, and the lines
 //! are found in what it read, so the index doesn't have to remember where its links are.
+
+mod workspace;
 
 use std::ops::Range;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -60,6 +61,7 @@ const LEAD: usize = 28;
 pub struct Peek {
     /// The note whose backlinks these are, while the peek is open or about to be.
     target: Option<String>,
+    search: Option<workspace::Search>,
     shown: bool,
     asked_at: f64,
     /// The notes being read, and then what was in them.
@@ -108,7 +110,7 @@ impl Peek {
 
     /// Whether it is waiting to hear which notes link to its target.
     pub fn needs_index(&self) -> bool {
-        self.target.is_some() && self.job.is_none() && !self.found
+        self.search.is_none() && self.target.is_some() && self.job.is_none() && !self.found
     }
 
     /// The Markdown in the preview.
@@ -292,6 +294,27 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
     tx.wake_at_key(WAKE, tx.clock());
 }
 
+/// Opens workspace search without changing the sidebar or zen mode.
+pub fn show_search(s: &mut State, tx: &mut Tx) {
+    if s.peek.search.is_some() {
+        close(s, tx);
+        return;
+    }
+    if s.modal() {
+        return;
+    }
+    let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
+        return;
+    };
+    s.ui.open = false;
+    s.peek = Peek {
+        search: Some(workspace::Search::new(root)),
+        found: true,
+        ..Peek::default()
+    };
+    show(s, tx);
+}
+
 fn say(s: &mut State, message: &str, tx: &mut Tx) {
     s.peek.notice = Some((message.to_owned(), None));
     tx.wake_at_key(NOTICE_WAKE, tx.clock());
@@ -320,6 +343,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         _ => false,
     };
+    if s.peek.search.is_some() {
+        return workspace::poll(s, now, tx) || told;
+    }
     let Some(target) = s.peek.target.clone() else {
         return told;
     };
@@ -412,6 +438,13 @@ fn choose(s: &mut State, at: usize, tx: &mut Tx) {
         peek.excerpt = None;
         return;
     };
+    let source_idx = line.source;
+    if !workspace::request_preview(s, source_idx, tx) {
+        s.peek.excerpt = None;
+        return;
+    }
+    let peek = &mut s.peek;
+    let line = &peek.lines[peek.matches[at]];
     let source = &peek.sources[line.source];
     let near = |e: &Excerpt, source_idx: usize, range: &Range<usize>| {
         // Enough of the note shows on both sides, or all there is.
@@ -451,7 +484,9 @@ fn choose(s: &mut State, at: usize, tx: &mut Tx) {
             }
         }
     }
-    warm_neighbors(s, at);
+    if s.peek.search.is_none() {
+        warm_neighbors(s, at);
+    }
     if same {
         tx.scroll_center_highlight_in(PAGE, NOTE, LINK);
     } else {
@@ -525,6 +560,10 @@ fn warm_neighbors(s: &mut State, at: usize) {
 }
 
 fn filter(s: &mut State, tx: &mut Tx) {
+    if s.peek.search.is_some() {
+        workspace::changed(&mut s.peek, tx);
+        return;
+    }
     s.peek.filter();
     choose(s, 0, tx);
     tx.scroll_to_instant(LINES, 0.0, 0.0);
@@ -571,25 +610,44 @@ fn row_key(at: usize) -> String {
 fn open(s: &mut State, right: bool, tx: &mut Tx) {
     let Some(line) = s.peek.chosen() else { return };
     let (path, at) = (s.peek.sources[line.source].path.clone(), line.link.start);
+    let search_match = s
+        .peek
+        .search
+        .as_ref()
+        .map(|_| (line.link.clone(), fold(s.peek.query.text.trim())));
     close(s, tx);
+    let split = right && s.can_split();
     let go = move |s: &mut State, tx: &mut Tx| {
+        let same = !split && s.active_relative().as_ref() == Some(&path);
         s.jump(|s| s.open_workspace_file(&path, tx));
         if s.active_relative().as_ref() != Some(&path) {
             return;
         }
         if let Some(i) = s.active_note() {
-            let edit = &mut s.notes[i].edit;
+            let edit = &s.notes[i].edit;
+            // Do not navigate to a stale search result if the note changed.
+            if search_match.as_ref().is_some_and(|(range, needle)| {
+                edit.text
+                    .get(range.clone())
+                    .is_none_or(|text| match_range(text, needle, &mut String::new()).is_none())
+            }) {
+                say(s, "Search result changed.", tx);
+                return;
+            }
             // The file may have changed since it was read.
             let mut at = at.min(edit.text.len());
             while !edit.text.is_char_boundary(at) {
                 at -= 1;
             }
-            edit.set_caret(at);
+            if same && edit.range() != (at, at) {
+                s.mark_location();
+            }
+            s.notes[i].edit.set_caret(at);
         }
         s.focus_active(tx);
         tx.focus_when_shown(s.editor(), false);
     };
-    if right && s.can_split() {
+    if split {
         s.open_right(go, tx);
     } else {
         go(s, tx);
@@ -743,17 +801,23 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
     peek.dark.set(cx.system_dark());
     let lower = s.ui.prefs.lowercase_ui;
     let muted = color(theme.muted);
-    let field = query_field(
-        &peek.query,
-        "Filter backlinks",
-        ui::case(lower, "Filter backlinks…"),
-        theme,
-    )
-    .key(QUERY)
-    .on_edit(|s: &mut State| &mut s.peek.query)
-    .on_input_change(filter)
-    .on_input_key(on_key)
-    .on_submit(|s: &mut State, tx: &mut Tx| open(s, false, tx));
+    let searching = peek.search.is_some();
+    let title = if searching {
+        "Search workspace"
+    } else {
+        "Filter backlinks"
+    };
+    let placeholder = if searching {
+        "Search workspace…"
+    } else {
+        "Filter backlinks…"
+    };
+    let field = query_field(&peek.query, title, ui::case(lower, placeholder), theme)
+        .key(QUERY)
+        .on_edit(|s: &mut State| &mut s.peek.query)
+        .on_input_change(filter)
+        .on_input_key(on_key)
+        .on_submit(|s: &mut State, tx: &mut Tx| open(s, false, tx));
     let (matching, all) = (peek.matches.len(), peek.lines.len());
     let count = (all > 0).then(|| {
         let count = if matching == all {
@@ -767,18 +831,33 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
             .font(small())
             .color(muted)
     });
-    let search = search_bar(field, count, "Close backlinks", close, theme, k);
+    let search = search_bar(
+        field,
+        count,
+        if searching {
+            "Close search"
+        } else {
+            "Close backlinks"
+        },
+        close,
+        theme,
+        k,
+    );
 
     let height = (cx.window_size().1 * 0.58).clamp(200.0, 480.0);
     let width = (cx.window_size().0 - 32.0).min(WIDTH);
-    let body = if let (Some(line), Some(excerpt)) = (peek.chosen(), &peek.excerpt) {
+    let body = if let Some(line) = peek.chosen() {
         let lines = col()
             .key(LINES)
             .w((width * LIST_SHARE).round())
             .h_full()
             .scroll(ScrollSpec::default())
             .role("listbox")
-            .label("Backlinks")
+            .label(if searching {
+                "Search results"
+            } else {
+                "Backlinks"
+            })
             .child(list(s, theme));
         let page = col()
             .key(PAGE)
@@ -797,11 +876,38 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
                     .w_full()
                     .px(metrics::SPACE_5)
                     .py(metrics::SPACE_4)
-                    .child(page(s, line, excerpt, theme)),
+                    .children(
+                        peek.excerpt
+                            .as_ref()
+                            .map(|excerpt| page(s, line, excerpt, theme)),
+                    )
+                    .children(peek.excerpt.is_none().then(|| {
+                        text(
+                            if peek
+                                .search
+                                .as_ref()
+                                .is_some_and(|search| search.unavailable.contains(&line.source))
+                            {
+                                "Preview unavailable."
+                            } else {
+                                "Loading preview…"
+                            },
+                        )
+                        .font(UI)
+                        .color(muted)
+                    })),
             );
         row().w_full().h(height).min_h(0.0).child(lines).child(page)
     } else {
-        let message = if !peek.found {
+        let message = if searching && peek.query.text.trim().is_empty() {
+            "Search for text in your workspace."
+        } else if searching && !peek.found {
+            "Searching workspace…"
+        } else if searching && all == 0 {
+            "No matches found."
+        } else if searching {
+            "Loading preview…"
+        } else if !peek.found {
             "Looking for backlinks…"
         } else if all == 0 {
             "No notes link here."
@@ -834,7 +940,11 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         }))
         .child(hint(&["esc"], "Close"));
     dialog(
-        "Backlinks",
+        if searching {
+            "Search workspace"
+        } else {
+            "Backlinks"
+        },
         WIDTH,
         [search, body, footer],
         close,
@@ -899,6 +1009,20 @@ pub fn scene(s: &mut State) {
     s.sidebar = false;
     s.peek = Peek {
         target: s.active_relative(),
+        ..Peek::default()
+    };
+}
+
+/// Use the same worker, match selection and scrolling as a typed search.
+pub fn search_scene(s: &mut State) {
+    scene(s);
+    let Some(ws) = &s.workspace else { return };
+    let mut search = workspace::Search::new(ws.root.clone());
+    search.start(0.0);
+    s.peek = Peek {
+        search: Some(search),
+        shown: true,
+        query: TextEdit::new("mercury"),
         ..Peek::default()
     };
 }

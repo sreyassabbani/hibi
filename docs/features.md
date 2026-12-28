@@ -28,6 +28,11 @@ the line in the middle. Type to filter, ↑ and ↓ to move, Page Up and Page Do
 to read on, ↵ to open the note at the link and ⌘↵ to open it to the right. When nothing links to the
 note, a short message says so and nothing opens.
 
+With the sidebar closed or in zen, ⌘⇧F opens workspace search over the page.
+Type to search the notes, including unsaved changes. Use ↑ and ↓ to preview
+each match, Page Up and Page Down to read around it, ↵ to jump to it, or ⌘↵ to
+open it on the right. Escape returns to the editor and leaves the sidebar as it was.
+
 ## Tabs
 
 ⌘-click a link to open its note in a tab next to the one you are reading, or

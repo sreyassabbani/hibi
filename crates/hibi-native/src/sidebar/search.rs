@@ -30,7 +30,7 @@ use crate::{UI, color, icons, ui};
 
 const QUERY: &str = "workspace-search-query";
 const RESULTS: &str = "workspace-search-results";
-const DEBOUNCE: f64 = 0.06;
+pub(crate) const DEBOUNCE: f64 = 0.06;
 const SEARCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x4849_4254);
 pub(crate) const LINE_NUMBER: TextStyle =
     TextStyle::new(type_scale::XS, 400.0).family(Family::Named(type_scale::FONT_MONO));
@@ -75,23 +75,25 @@ impl Job {
 }
 
 #[derive(Default)]
-struct Results {
-    files: Vec<FileHits>,
+pub(crate) struct Results {
+    pub(crate) files: Vec<FileHits>,
     tags: Arc<BTreeMap<String, usize>>,
     count: usize,
-    incomplete: bool,
+    pub(crate) incomplete: bool,
 }
 
-struct FileHits {
-    path: String,
-    lines: Vec<Hit>,
+pub(crate) struct FileHits {
+    pub(crate) path: String,
+    pub(crate) lines: Vec<Hit>,
 }
 
 #[derive(Clone)]
-struct Hit {
-    line: usize,
-    snippet: String,
+pub(crate) struct Hit {
+    pub(crate) line: usize,
+    pub(crate) snippet: String,
     mark: Range<usize>,
+    pub(crate) range: Range<usize>,
+    pub(crate) absolute: Range<usize>,
 }
 
 impl Search {
@@ -240,7 +242,7 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     false
 }
 
-fn drafts(s: &State, root: &Path) -> HashMap<PathBuf, String> {
+pub(crate) fn drafts(s: &State, root: &Path) -> HashMap<PathBuf, String> {
     s.notes
         .iter()
         .filter_map(|note| match &note.origin {
@@ -334,7 +336,7 @@ pub(crate) fn match_range(line: &str, needle: &str, lower: &mut String) -> Optio
     None
 }
 
-fn snippet(line: &str, found: Range<usize>, number: usize) -> Hit {
+fn snippet(line: &str, found: Range<usize>, number: usize, offset: usize) -> Hit {
     let start = line[..found.start]
         .char_indices()
         .rev()
@@ -355,6 +357,8 @@ fn snippet(line: &str, found: Range<usize>, number: usize) -> Hit {
     }
     Hit {
         line: number,
+        range: offset..offset + line.len(),
+        absolute: offset + found.start..offset + found.end,
         snippet,
         mark: (prefix + found.start - start)..(prefix + found.end.min(end) - start),
     }
@@ -364,7 +368,7 @@ fn tag_key(tag: &str) -> String {
     fold(&tag.trim_start_matches('#').nfc().collect::<String>())
 }
 
-fn find(
+pub(crate) fn find(
     root: &Path,
     files: Vec<String>,
     mut drafts: HashMap<PathBuf, String>,
@@ -582,7 +586,7 @@ fn note_tags(parser: &Parser, text: &str) -> io::Result<Tags> {
         let raw = text[start..end].trim_end_matches('\r');
         found.push((
             key,
-            snippet(raw, range.start - start..range.end - start, line),
+            snippet(raw, range.start - start..range.end - start, line, start),
         ));
     }
     Ok(found)
@@ -597,6 +601,7 @@ fn find_lines(
     let mut hits = Vec::new();
     let mut buffer = String::new();
     let mut number = 0;
+    let mut offset = 0;
     let mut lower = String::new();
     while !cancelled.load(Relaxed)
         && source
@@ -618,8 +623,9 @@ fn find_lines(
             if hits.len() == limit {
                 return Ok((hits, true));
             }
-            hits.push(snippet(line, found, number));
+            hits.push(snippet(line, found, number, offset));
         }
+        offset += buffer.len();
         buffer.clear();
     }
     Ok((hits, false))
@@ -639,6 +645,9 @@ fn activate(s: &mut State, path: &str, line: usize, tx: &mut Tx) {
     if tx.mods().cmd {
         open_behind(s, path, line);
         return;
+    }
+    if s.active_relative().as_deref() == Some(path) {
+        s.mark_location();
     }
     s.jump(|s| s.open_workspace_file(path, tx));
     if s.error.is_some() {

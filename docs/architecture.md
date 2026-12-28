@@ -38,7 +38,9 @@ exclusive creation to avoid overwriting a file that arrived in the meantime.
 `navigation` keeps up to 512 tab visits with byte offsets and scroll positions.
 It records the place before parking a tab and before a jump in the same note.
 Back and Forward skip closed tabs and clamp offsets to UTF-8 boundaries after
-an edit.
+an edit. Workspace search shares the sidebar matcher with the preview in
+`peek`. The matcher supplies absolute byte ranges so a result can open while
+its preview is still loading.
 
 ## Memory
 

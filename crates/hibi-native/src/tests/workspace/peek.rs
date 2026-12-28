@@ -358,3 +358,100 @@ fn has_text(rt: &Runtime<State>, text: &str) -> bool {
     let elements = rt.elements();
     elements.iter().any(|el| el.text.as_deref() == Some(text))
 }
+
+#[test]
+fn workspace_search_peek_opens_unicode_match_and_preserves_sidebar() {
+    let dir = fixture();
+    let body = format!("first\r\n{}éclair needle here\r\n", "long ".repeat(100));
+    dir.file("workspace/Search.md", &body);
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    command(&mut rt, '/');
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    assert!(rt.find("peek-query").is_some());
+    type_text(&mut rt, "needle");
+    wait_for(&mut rt, "search result", |rt| {
+        rt.find("peek-row-0").is_some()
+    });
+    // Open immediately after the results arrive, even if the preview has not.
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    settle(&mut rt);
+    let note = rt.state.active_note().unwrap();
+    assert_eq!(rt.state.notes[note].title, "Search.md");
+    let at = body.find("needle").unwrap();
+    assert_eq!(rt.state.notes[note].edit.range(), (at, at));
+    assert!(!rt.state.sidebar);
+}
+
+#[test]
+fn workspace_search_peek_filters_drafts_and_opens_right_in_zen() {
+    let (_dir, mut rt) = linked();
+    type_text(&mut rt, "unsaved zebra ");
+    rt.update(|s: &mut State, tx| s.toggle_zen(tx));
+    settle(&mut rt);
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    type_text(&mut rt, "missing");
+    type_text(&mut rt, " zebra");
+    press(&mut rt, Key::Backspace, Mods::CMD);
+    type_text(&mut rt, "zebra");
+    wait_for(&mut rt, "draft result", |rt| {
+        rt.find("peek-row-0").is_some()
+    });
+    assert!(chosen(&rt).contains("zebra"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    assert!(rt.state.zen && !rt.state.sidebar);
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    type_text(&mut rt, "zebra");
+    wait_for(&mut rt, "draft result again", |rt| {
+        rt.find("peek-row-0").is_some()
+    });
+    press(&mut rt, Key::Enter, Mods::CMD);
+    assert!(rt.state.panes.split.is_some());
+}
+
+#[test]
+fn workspace_search_with_visible_sidebar_stays_in_sidebar() {
+    let dir = fixture();
+    dir.file("workspace/Search.md", "sidebar needle\n");
+    let mut rt = open(&dir, false);
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    type_text(&mut rt, "needle");
+    wait_for(&mut rt, "sidebar hit", |rt| {
+        rt.find("workspace-hit:Search.md:1").is_some()
+    });
+    assert!(rt.state.sidebar);
+    assert!(rt.find("peek-query").is_none());
+}
+
+#[test]
+fn workspace_search_centers_the_match_and_back_restores_the_current_note() {
+    let dir = fixture();
+    let body = format!(
+        "# Alpha\n\n{}éclair needle here\n\n{}",
+        "More text.\n\n".repeat(60),
+        "Next.\n\n".repeat(60)
+    );
+    dir.file("workspace/Alpha.md", &body);
+    let mut rt = open(&dir, false);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    let from = rt.state.notes[0].edit.focus;
+    command(&mut rt, '/');
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    type_text(&mut rt, "needle");
+    wait_for(&mut rt, "selected preview", |rt| {
+        rt.find("peek-note").is_some()
+    });
+    settle(&mut rt);
+    assert!(off_center(&rt, "needle").abs() < 24.0);
+    press(&mut rt, Key::Enter, Mods::NONE);
+    assert_eq!(rt.state.notes[0].edit.focus, body.find("needle").unwrap());
+    command(&mut rt, '[');
+    settle(&mut rt);
+    assert_eq!(rt.state.notes[0].edit.focus, from);
+    assert!(!rt.state.sidebar);
+}
