@@ -447,7 +447,9 @@ fn app(mut state: State) -> App<State> {
             ("split", panes::split_scene),
             ("split-resized", panes::resized_scene),
             ("wiki-menu", wiki_menu::scene),
-            ("search-peek", peek::search_scene),
+            ("search-peek", |s| peek::search_scene(s, "mercury")),
+            ("search-empty", |s| peek::search_scene(s, "")),
+            ("backlinks-empty", peek::empty_backlinks_scene),
             ("create-link", menus::create_link_scene),
             ("workspace", |s| s.workspace_scene(false)),
             ("sidebar-resize", |s| {

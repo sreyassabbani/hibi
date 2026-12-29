@@ -36,9 +36,6 @@ const LINK: &str = "peek-link";
 const WAKE: WakeKey = WakeKey::new(0x4849_504b);
 const NOTICE_WAKE: WakeKey = WakeKey::new(0x4849_504e);
 
-/// How long to look before showing an empty panel. Most answers beat it, so the panel opens
-/// complete, or not at all where nothing links here.
-const PATIENCE: f64 = 0.15;
 const NOTICE_SECS: f64 = 2.5;
 const WIDTH: f32 = 920.0;
 /// How much of the panel lists lines. The rest shows the note.
@@ -57,13 +54,19 @@ const MAX_LINES: usize = 500;
 /// How many characters a row keeps before its link.
 const LEAD: usize = 28;
 
+/// Only text survives dismissal. Each opening reads the current notes and drafts
+/// and owns new result channels, so an old job cannot overwrite a new search.
+#[derive(Default)]
+pub struct Queries {
+    workspace: String,
+    backlinks: String,
+}
+
 #[derive(Default)]
 pub struct Peek {
-    /// The note whose backlinks these are, while the peek is open or about to be.
+    /// The note whose backlinks these are, while the peek is open.
     target: Option<String>,
     search: Option<workspace::Search>,
-    shown: bool,
-    asked_at: f64,
     /// The notes being read, and then what was in them.
     job: Option<Receiver<Vec<Source>>>,
     found: bool,
@@ -103,9 +106,27 @@ struct Excerpt {
 }
 
 impl Peek {
+    fn workspace(root: std::path::PathBuf, query: &str, now: f64) -> Self {
+        let mut search = workspace::Search::new(root);
+        let empty = query.trim().is_empty();
+        if !empty {
+            search.start(now);
+        }
+        Self {
+            search: Some(search),
+            query: TextEdit::new(query),
+            found: empty,
+            ..Self::default()
+        }
+    }
+
     /// Whether it is on screen and owns the keyboard.
     pub fn is_open(&self) -> bool {
-        self.shown
+        self.target.is_some() || self.searching()
+    }
+
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
     }
 
     /// Whether it is waiting to hear which notes link to its target.
@@ -288,15 +309,16 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
     };
     s.peek = Peek {
         target: Some(target),
-        asked_at: tx.clock(),
+        query: TextEdit::new(&s.peek_queries.backlinks),
         ..Peek::default()
     };
+    focus_query(s, tx);
     tx.wake_at_key(WAKE, tx.clock());
 }
 
 /// Opens workspace search without changing the sidebar or zen mode.
 pub fn show_search(s: &mut State, tx: &mut Tx) {
-    if s.peek.search.is_some() {
+    if s.peek.searching() {
         close(s, tx);
         return;
     }
@@ -307,12 +329,11 @@ pub fn show_search(s: &mut State, tx: &mut Tx) {
         return;
     };
     s.ui.open = false;
-    s.peek = Peek {
-        search: Some(workspace::Search::new(root)),
-        found: true,
-        ..Peek::default()
-    };
-    show(s, tx);
+    s.peek = Peek::workspace(root, &s.peek_queries.workspace, tx.clock());
+    if !s.peek.found {
+        tx.wake_at_key(WAKE, tx.clock());
+    }
+    focus_query(s, tx);
 }
 
 fn say(s: &mut State, message: &str, tx: &mut Tx) {
@@ -322,12 +343,23 @@ fn say(s: &mut State, message: &str, tx: &mut Tx) {
 
 /// Closes the peek and puts focus back where the person was typing.
 fn close(s: &mut State, tx: &mut Tx) {
-    let shown = s.peek.shown;
-    s.peek = Peek::default();
+    let peek = std::mem::take(&mut s.peek);
     tx.cancel_wake(WAKE);
-    if shown {
+    if peek.is_open() {
+        let last = if peek.searching() {
+            &mut s.peek_queries.workspace
+        } else {
+            &mut s.peek_queries.backlinks
+        };
+        *last = peek.query.text.to_string();
         s.focus_active(tx);
     }
+}
+
+fn focus_query(s: &mut State, tx: &mut Tx) {
+    let field = &mut s.peek.query;
+    field.set_selection(0, field.text.len());
+    tx.focus_when_shown(QUERY, false);
 }
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
@@ -343,7 +375,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
         _ => false,
     };
-    if s.peek.search.is_some() {
+    if s.peek.searching() {
         return workspace::poll(s, now, tx) || told;
     }
     let Some(target) = s.peek.target.clone() else {
@@ -375,29 +407,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 peek.found = true;
                 s.peek = peek;
                 tx.cancel_wake(WAKE);
-                if s.peek.lines.is_empty() && !s.peek.shown && !s.peek.incomplete {
-                    close(s, tx);
-                    say(s, "No notes link here", tx);
-                    return true;
-                }
-                show(s, tx);
                 choose(s, 0, tx);
                 return true;
             }
         }
     }
-    let late = !s.peek.shown && now - s.peek.asked_at >= PATIENCE;
-    if late {
-        show(s, tx);
-    }
     tx.wake_at_key(WAKE, now + 1.0 / 60.0);
-    late || told
-}
-
-fn show(s: &mut State, tx: &mut Tx) {
-    if !std::mem::replace(&mut s.peek.shown, true) {
-        tx.focus_when_shown(QUERY, false);
-    }
+    told
 }
 
 /// Starts reading the notes that link to `target`. Open ones are read from their buffers.
@@ -560,7 +576,7 @@ fn warm_neighbors(s: &mut State, at: usize) {
 }
 
 fn filter(s: &mut State, tx: &mut Tx) {
-    if s.peek.search.is_some() {
+    if s.peek.searching() {
         workspace::changed(&mut s.peek, tx);
         return;
     }
@@ -790,18 +806,113 @@ fn page(s: &State, line: &Line, excerpt: &Excerpt, theme: &Colors) -> El {
         .inert()
 }
 
+/// Keep the field and footer still while the worker runs and when a filter
+/// narrows to zero. Empty panels show the scope instead of unavailable actions.
+fn empty(s: &State, height: f32, theme: &Colors) -> El {
+    let peek = &s.peek;
+    let searching = peek.searching();
+    let (title, detail) = if searching && peek.query.text.trim().is_empty() {
+        (
+            "Search all notes",
+            "Find a word or phrase, including in unsaved edits.",
+        )
+    } else if searching && !peek.found {
+        ("Searching workspace…", "")
+    } else if searching {
+        (
+            "No matches found",
+            "Try a shorter phrase or a different spelling.",
+        )
+    } else if !peek.found {
+        ("Looking for backlinks…", "")
+    } else if peek.lines.is_empty() {
+        (
+            "No notes link here",
+            "Type [[ in another note and choose this one.",
+        )
+    } else {
+        (
+            "No backlinks match",
+            "Clear the filter to see all backlinks.",
+        )
+    };
+    let lower = s.ui.prefs.lowercase_ui;
+    let muted = color(theme.muted);
+    let glyph = if searching {
+        &icons::FILE_SEARCH
+    } else {
+        &icons::LINK
+    };
+    col()
+        .key("peek-empty")
+        .role("status")
+        .w_full()
+        .h(height)
+        .min_h(0.0)
+        .center()
+        .gap(metrics::SPACE_1)
+        .child(
+            icon(glyph, metrics::SPACE_6)
+                .color(muted)
+                .mb(metrics::SPACE_2)
+                .a11y_hidden(),
+        )
+        .child(
+            text(ui::case(lower, title))
+                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
+                .color(color(theme.ink)),
+        )
+        .children((!detail.is_empty()).then(|| {
+            let line = text(ui::case(lower, detail)).font(UI).color(muted);
+            match detail.find("[[") {
+                Some(i) => ui::code(line, i..i + 2, theme),
+                None => line,
+            }
+        }))
+}
+
+fn scope(s: &State, theme: &Colors) -> El {
+    let (glyph, name) = if let Some(path) = &s.peek.target {
+        (
+            &icons::LINK,
+            ui::display_name(path, s.ui.prefs.hide_md_extensions),
+        )
+    } else {
+        (
+            &icons::FOLDER,
+            s.workspace.as_ref().map_or("", |ws| ws.name.as_str()),
+        )
+    };
+    let muted = color(theme.muted);
+    row()
+        .key("peek-scope")
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .gap(metrics::SPACE_2)
+        .child(icon(glyph, metrics::ICON_SIZE).color(muted).a11y_hidden())
+        .child(
+            text(name.to_owned())
+                .font(small())
+                .color(muted)
+                .elide_head()
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     if let Some((message, _)) = &s.peek.notice {
         overlays.push(notice(s, cx, message, theme, k));
     }
     let peek = &s.peek;
-    if !peek.shown {
+    if !peek.is_open() {
         return;
     }
     peek.dark.set(cx.system_dark());
     let lower = s.ui.prefs.lowercase_ui;
     let muted = color(theme.muted);
-    let searching = peek.search.is_some();
+    let searching = peek.searching();
     let title = if searching {
         "Search workspace"
     } else {
@@ -899,38 +1010,18 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
             );
         row().w_full().h(height).min_h(0.0).child(lines).child(page)
     } else {
-        let message = if searching && peek.query.text.trim().is_empty() {
-            "Search for text in your workspace."
-        } else if searching && !peek.found {
-            "Searching workspace…"
-        } else if searching && all == 0 {
-            "No matches found."
-        } else if searching {
-            "Loading preview…"
-        } else if !peek.found {
-            "Looking for backlinks…"
-        } else if all == 0 {
-            "No notes link here."
-        } else {
-            "No backlinks match."
-        };
-        row()
-            .w_full()
-            .px(metrics::SPACE_4)
-            .py(metrics::SPACE_3)
-            .child(
-                text(ui::case(lower, message))
-                    .key("peek-empty")
-                    .role("status")
-                    .font(UI)
-                    .color(muted),
-            )
+        empty(s, height, theme)
     };
     let hint = |keys: &[&str], label: &str| hint(s, keys, label, theme, k);
-    let footer = hint_bar(theme)
-        .child(hint(&["↑", "↓"], "Navigate"))
-        .child(hint(&["↵"], "Open"))
-        .children(s.can_split().then(|| hint(&["⌘", "↵"], "Open right")))
+    let footer = if peek.chosen().is_some() {
+        hint_bar(theme)
+            .child(hint(&["↑", "↓"], "Navigate"))
+            .child(hint(&["↵"], "Open"))
+            .children(s.can_split().then(|| hint(&["⌘", "↵"], "Open right")))
+    } else {
+        hint_bar(theme).child(scope(s, theme))
+    };
+    let footer = footer
         .child(spacer())
         .children(peek.incomplete.then(|| {
             text(ui::case(lower, "Some notes couldn’t be read"))
@@ -1014,15 +1105,17 @@ pub fn scene(s: &mut State) {
 }
 
 /// Use the same worker, match selection and scrolling as a typed search.
-pub fn search_scene(s: &mut State) {
+pub fn search_scene(s: &mut State, query: &str) {
     scene(s);
     let Some(ws) = &s.workspace else { return };
-    let mut search = workspace::Search::new(ws.root.clone());
-    search.start(0.0);
+    s.peek = Peek::workspace(ws.root.clone(), query, 0.0);
+}
+
+pub fn empty_backlinks_scene(s: &mut State) {
+    s.workspace_scene(false);
+    s.sidebar = false;
     s.peek = Peek {
-        search: Some(search),
-        shown: true,
-        query: TextEdit::new("mercury"),
+        target: s.active_relative(),
         ..Peek::default()
     };
 }

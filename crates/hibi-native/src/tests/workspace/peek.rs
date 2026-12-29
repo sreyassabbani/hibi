@@ -163,13 +163,22 @@ fn the_filter_keeps_lines_in_order_and_the_pointer_opens_one() {
     type_text(&mut rt, "zzz");
     settle(&mut rt);
     assert!(rows(&rt).is_empty() && rt.find(PAGE).is_none());
-    assert!(has_text(&rt, "No backlinks match."));
+    assert!(has_text(&rt, "No backlinks match"));
     press(&mut rt, Key::Enter, Mods::NONE);
     assert!(rt.find("peek-query").is_some(), "there is nothing to open");
     press(&mut rt, Key::Escape, Mods::NONE);
 
-    peek(&mut rt);
-    rt.click("peek-row-3");
+    command(&mut rt, ';');
+    wait_for(&mut rt, "the restored filter", |rt| {
+        has_text(rt, "No backlinks match")
+    });
+    assert!(has_text(&rt, "CARDS um szzz"));
+    assert!(rt.find("peek-scope").is_some());
+    // The restored filter is selected, so the next keystroke replaces it.
+    type_text(&mut rt, "Beta");
+    settle(&mut rt);
+    assert_eq!(rows(&rt).len(), 1);
+    rt.click("peek-row-0");
     settle(&mut rt);
     let note = rt.state.active_note().unwrap();
     assert_eq!(rt.state.notes[note].title, "Beta.md");
@@ -182,17 +191,17 @@ fn unsaved_links_count_and_a_note_without_any_says_so() {
     type_text(&mut rt, "gamma");
     press(&mut rt, Key::Enter, Mods::NONE);
     command(&mut rt, ';');
-    wait_for(&mut rt, "the notice", |rt| rt.find("peek-notice").is_some());
-    assert!(has_text(&rt, "No notes link here"));
-    assert!(rt.find("peek-query").is_none() && !rt.state.sidebar);
-    // It takes nothing from the page, and goes by itself.
+    wait_for(&mut rt, "empty backlinks", |rt| {
+        has_text(rt, "No notes link here")
+    });
+    assert!(rt.find("peek-query").is_some() && !rt.state.sidebar);
+    assert!(rt.find("peek-scope").is_some());
+    assert!(!has_text(&rt, "Navigate"));
+    command(&mut rt, ';');
+    assert!(rt.find("peek-query").is_none());
     type_text(&mut rt, "[[Alpha]] ");
     let note = rt.state.active_note().unwrap();
     assert!(rt.state.notes[note].edit.text.contains("[[Alpha]] "));
-    for _ in 0..240 {
-        rt.frame(DT);
-    }
-    assert!(rt.find("peek-notice").is_none());
 
     command(&mut rt, 'p');
     type_text(&mut rt, "beta");
@@ -405,7 +414,7 @@ fn workspace_search_peek_filters_drafts_and_opens_right_in_zen() {
     press(&mut rt, Key::Escape, Mods::NONE);
     assert!(rt.state.zen && !rt.state.sidebar);
     press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
-    type_text(&mut rt, "zebra");
+    assert!(has_text(&rt, "zebra"));
     wait_for(&mut rt, "draft result again", |rt| {
         rt.find("peek-row-0").is_some()
     });
@@ -454,4 +463,76 @@ fn workspace_search_centers_the_match_and_back_restores_the_current_note() {
     settle(&mut rt);
     assert_eq!(rt.state.notes[0].edit.focus, from);
     assert!(!rt.state.sidebar);
+}
+
+#[test]
+fn search_and_backlinks_remember_separate_queries_and_refresh_results() {
+    let (_dir, mut rt) = linked();
+    let search = |rt: &mut Runtime<State>| press(rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    search(&mut rt);
+    assert!(rt.find("peek-scope").is_some());
+    assert!(has_text(&rt, "Search all notes"));
+    assert!(!has_text(&rt, "Open right"));
+    let empty = rect(&rt, "palette-footer");
+    type_text(&mut rt, "violet");
+    wait_for(&mut rt, "no results", |rt| has_text(rt, "No matches found"));
+    search(&mut rt);
+    assert!(rt.find("peek-query").is_none());
+    type_text(&mut rt, "violet draft ");
+    peek(&mut rt);
+    type_text(&mut rt, "lithium");
+    command(&mut rt, ';');
+    search(&mut rt);
+    wait_for(&mut rt, "new draft match", |rt| {
+        rt.find("peek-row-0").is_some()
+    });
+    assert!(chosen(&rt).contains("violet draft"));
+    assert_eq!(empty, rect(&rt, "palette-footer"));
+    type_text(&mut rt, "mercury");
+    wait_for(&mut rt, "replacement query", |rt| {
+        rt.find("peek-row-0").is_some()
+    });
+    assert!(chosen(&rt).contains("mercury"));
+    rt.click("palette-close");
+    settle(&mut rt);
+    peek(&mut rt);
+    assert_eq!(rows(&rt).len(), 1);
+    assert!(chosen(&rt).contains("lithium"));
+    press(&mut rt, Key::Escape, Mods::NONE);
+    search(&mut rt);
+    assert!(has_text(&rt, "mercury"));
+}
+
+#[test]
+fn panel_shortcuts_ignore_key_repeat_and_queries_stay_in_the_workspace() {
+    let (dir, mut rt) = linked();
+    for (key, mods) in [
+        (Key::Command(';'), Mods::CMD),
+        (Key::Command('f'), Mods::CMD | Mods::SHIFT),
+    ] {
+        press(&mut rt, key.clone(), mods);
+        rt.repeat_key(KeyEvent {
+            key: key.clone(),
+            mods,
+        });
+        rt.frame(DT);
+        assert!(rt.find("peek-query").is_some());
+        type_text(&mut rt, "private filter");
+        press(&mut rt, key, mods);
+        assert!(rt.find("peek-query").is_none());
+    }
+    dir.file("other/Here.md", "# Here");
+    dir.file("other/There.md", "[[Here]]");
+    rt.update(|s, tx| s.switch_workspace(&dir.0.join("other"), tx));
+    settle(&mut rt);
+    rt.update(|s, tx| s.open_workspace_file("Here.md", tx));
+    settle(&mut rt);
+    if rt.state.sidebar {
+        command(&mut rt, '/');
+    }
+    peek(&mut rt);
+    assert!(!has_text(&rt, "private filter"));
+    command(&mut rt, ';');
+    press(&mut rt, Key::Command('f'), Mods::CMD | Mods::SHIFT);
+    assert!(has_text(&rt, "Search all notes"));
 }

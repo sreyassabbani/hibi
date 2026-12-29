@@ -96,6 +96,8 @@ impl State {
         let arriving = self.workspace.as_ref().is_none_or(|ws| ws.root != root);
         if arriving {
             self.leave_workspace_tabs(&root);
+            self.peek = Default::default();
+            self.peek_queries = Default::default();
         }
         let watcher = self.watch(&root);
         let name = folder_name(&root);

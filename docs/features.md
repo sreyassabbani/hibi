@@ -25,13 +25,18 @@ edits in closed tabs.
 Backlinks view. With it closed, or in zen, they come up over the page instead:
 every line that links here, under its note, beside a preview of that note with
 the line in the middle. Type to filter, ↑ and ↓ to move, Page Up and Page Down
-to read on, ↵ to open the note at the link and ⌘↵ to open it to the right. When nothing links to the
-note, a short message says so and nothing opens.
+to read on, ↵ to open the note at the link and ⌘↵ to open it to the right.
+When nothing links to the note, the panel explains how to add a link.
 
 With the sidebar closed or in zen, ⌘⇧F opens workspace search over the page.
 Type to search the notes, including unsaved changes. Use ↑ and ↓ to preview
 each match, Page Up and Page Down to read around it, ↵ to jump to it, or ⌘↵ to
-open it on the right. Escape returns to the editor and leaves the sidebar as it was.
+open it on the right.
+
+Press Escape or the same shortcut again to return to the editor. Each panel
+remembers its own last query until you switch workspaces or quit. Reopening
+selects the query so you can type over it and refreshes the results against
+the current notes.
 
 ## Tabs
 

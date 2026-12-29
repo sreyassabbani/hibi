@@ -40,7 +40,8 @@ It records the place before parking a tab and before a jump in the same note.
 Back and Forward skip closed tabs and clamp offsets to UTF-8 boundaries after
 an edit. Workspace search shares the sidebar matcher with the preview in
 `peek`. The matcher supplies absolute byte ranges so a result can open while
-its preview is still loading.
+its preview is still loading. Dismissing a panel drops its workers’ result
+channels. Only the two query strings stay in memory until the workspace changes.
 
 ## Memory
 

@@ -598,7 +598,7 @@ static COMMANDS: &[Command] = &{
             "edit",
             "Search in workspace",
             "mod+shift+f",
-            guarded!(sidebar::show_search),
+            sidebar::show_search,
         ),
         command(
             "show-backlinks",
