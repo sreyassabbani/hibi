@@ -24,7 +24,7 @@ pub(super) fn handle(s: &State, theme: &Colors) -> El {
     let right = s.panes.side_rects.0[1].get()[2];
     let width = (left + right).max(1.0);
     let active = s.panes.resizing || s.panes.resize_hovered || s.panes.resize_focused;
-    let line = super::line(s, theme).key("split-divider");
+    let line = super::line(theme).key("split-divider");
     line.child(
         el().key("split-resizer")
             .role("splitter")

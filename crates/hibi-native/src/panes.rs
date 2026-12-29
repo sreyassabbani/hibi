@@ -992,7 +992,7 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
             dead_wrap.animated_width(closing.width, rune::Anim::INSTANT)
         }
         .child(dead_box);
-        let divider = line(s, theme).key("split-divider").motion(Spring::NONE);
+        let divider = line(theme).key("split-divider").motion(Spring::NONE);
         return match drop {
             Side::Left => shown.child(dead_wrap).child(divider).child(active_col),
             Side::Right => shown.child(active_col).child(divider).child(dead_wrap),
@@ -1055,16 +1055,11 @@ pub fn pages(s: &State, cx: &mut Cx<State>, theme: &Colors, kit: &Kit) -> El {
     shown
 }
 
-/// The line between two panes. It runs behind the bar under them to the bottom of the window.
-fn line(s: &State, theme: &Colors) -> El {
-    let under = if shell::has_footer(s) {
-        -metrics::STATUS_BAR_HEIGHT
-    } else {
-        0.0
-    };
+/// The line between two panes.
+fn line(theme: &Colors) -> El {
     el().w(1.0).h_full().child(
         el().key("pane-line")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(under))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(color(theme.border))
             .inert(),
     )
@@ -1131,7 +1126,7 @@ fn note_with_view(
     });
     let divider = beside
         .is_some()
-        .then(|| line(s, theme).key("divider").motion(Spring::NONE));
+        .then(|| line(theme).key("divider").motion(Spring::NONE));
     let shown = match view {
         View::Source => scroller(
             s,
@@ -1525,6 +1520,11 @@ fn scroller(
         && (!linked || pane.part == Part::Source)
         && s.notes[index].engine().is_none())
     .then(|| inline_title(s, pane, index, theme));
+    let bottom = if shell::has_footer(s) {
+        metrics::SPACE_6 + metrics::STATUS_BAR_HEIGHT
+    } else {
+        metrics::SPACE_6
+    };
     let place = &s.panes.places[pane.index()];
     col()
         .key(pane.scroller())
@@ -1546,7 +1546,8 @@ fn scroller(
             col()
                 .w_full()
                 .max_w(800.0)
-                .py(metrics::SPACE_6)
+                .pt(metrics::SPACE_6)
+                .pb(bottom)
                 .children(notice.map(|notice| {
                     col()
                         .w_full()

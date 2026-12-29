@@ -940,3 +940,26 @@ fn uneven_split_closes_either_side_from_its_drawn_width() {
         assert!(rt.state.panes.split.is_none());
     }
 }
+
+#[test]
+fn scroll_through_the_clear_space_beside_the_word_count() {
+    let text = "Line of text.\n".repeat(100) + "Last line";
+    for view in [View::Normal, View::Source, View::Beside] {
+        let mut rt = runtime(&[("Long.md", &text)], view);
+        let (_, meter_y) = rt.find("word-count").unwrap();
+        let [x, y, w, h] = rt.state.panes.places[0].rect.get();
+        assert_eq!(y + h, SIZE.1, "{view:?}");
+        // A wheel gesture over the clear part of the last row reaches the note.
+        rt.wheel(x + w / 2.0, meter_y, -10_000.0);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        assert!(offset(&rt, "document") > 0.0);
+        let at = text.find("Last line").unwrap();
+        let [_, top, _, height] = rt.text_line(rt.state.editor(), at).unwrap().rect;
+        assert!(
+            top + height <= SIZE.1 - metrics::STATUS_BAR_HEIGHT,
+            "{view:?}"
+        );
+    }
+}
