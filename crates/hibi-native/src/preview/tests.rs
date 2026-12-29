@@ -251,6 +251,37 @@ fn lists_draw_bullets_by_depth_and_number_items_in_order() {
     assert_eq!(style_at(&p, 0).color, Some(rgb(light().muted)));
 }
 
+#[test]
+fn ordered_list_numbers_keep_their_size_and_position_under_the_caret() {
+    let source = "1. first\n2. second\n1. third\n4. [ ] task\n\nend";
+    let rest = preview(source, "end");
+    let on_first = preview(source, "first");
+    let on_third = preview(source, "third");
+    let on_task = preview(source, "task");
+    let first_at = source.find("1. first").unwrap();
+    let third_at = source.find("1. third").unwrap();
+    let task_at = source.find("4. [ ] task").unwrap();
+    // Unrevealed numbers stay at body size; revealed numbers keep the same size and x offset.
+    assert_eq!(style_at(&rest, first_at).size, None);
+    let revealed = style_at(&on_first, first_at);
+    assert_eq!(
+        (revealed.size, revealed.weight, revealed.color),
+        (Some(EM), Some(400.0), Some(rgb(light().muted)))
+    );
+    assert_eq!(
+        on_first.indents[0].1.first_line_x,
+        rest.indents[0].1.first_line_x
+    );
+    // A renumbered item reveals its raw number at body size (not 0.8em).
+    assert_eq!(style_at(&on_third, third_at).size, Some(EM));
+    // Numbered tasks follow the same rule and stay aligned when their number matches.
+    assert_eq!(style_at(&on_task, task_at).size, Some(EM));
+    assert_eq!(
+        on_task.indents[3].1.first_line_x,
+        rest.indents[3].1.first_line_x
+    );
+}
+
 /// Rune reads every span style for every paragraph, so tasks must not add one each.
 #[test]
 fn tasks_add_no_span_styles() {

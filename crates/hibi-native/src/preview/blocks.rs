@@ -88,13 +88,27 @@ impl Ctx<'_> {
         let revealed = self.touched(&range) && (ordered || !task);
         let size = self.size(i);
         // What stands in the space before the item's text.
-        let mut shown = if revealed {
+        // Ordered list numbers are visible at rest too, so keep them at EM when revealed.
+        let mut shown = if revealed && ordered {
+            width(&format!("{} ", self.text(i)), EM)
+        } else if revealed {
             width(self.text(i), size * 0.8) + width(" ", EM)
         } else {
             0.0
         };
         if revealed {
-            self.marker(range, size);
+            if ordered {
+                if range.start < range.end {
+                    self.out.styles.push(
+                        Span::new(range.start, range.end)
+                            .weight(400.0)
+                            .size(EM)
+                            .color(color(self.theme.muted)),
+                    );
+                }
+            } else {
+                self.marker(range, size);
+            }
         } else if task && !ordered {
             // The checkbox stands where the bullet would.
             let hidden = self.with_space(range);
