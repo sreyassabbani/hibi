@@ -342,6 +342,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .tab_radius(metrics::RADIUS_CONTROL)
         .gap(metrics::SPACE_1)
         .overflow(TabOverflow::Scroll { fade_width: fade })
+        .overflow_chevrons(false)
         // A group's header is an item too, and shorter than a tab.
         .tab_min_width(0.0)
         .tab_max_width(max_tab_width)
@@ -397,9 +398,10 @@ fn initials(title: &str) -> String {
     }
 }
 
-/// The strip already clips long titles clear of the close button on hover.
-/// Let the tab show through the slot. A second, square copy of its fill would
-/// animate separately and show up even while the button itself is hidden.
+/// Adapts Rune Kit `ed58a17`'s internal tab-strip slots (`status`, `ground*`, `close`, `label*`)
+/// until TabStrip exposes per-tab slot and fill styling directly. The strip already clips long
+/// titles clear of the close button on hover, so let the tab show through the slot instead of
+/// painting a separate square copy of its fill that animates out of step.
 fn tab_content(el: &mut El, picked: bool, ink: Color) {
     for child in &mut el.children {
         match child.key.as_deref() {

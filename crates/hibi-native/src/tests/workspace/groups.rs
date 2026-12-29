@@ -488,3 +488,13 @@ fn grouped_tabs_swap_the_unsaved_dot_and_close_button_in_place() {
     rt.frame(DT);
     assert_eq!(dot, rect(&rt, "t-note-1/close"));
 }
+
+#[test]
+fn overflowing_tabs_fade_without_an_overlapping_chevron() {
+    let mut state = State::load(None).unwrap();
+    crate::tab_groups::scene(&mut state);
+    let mut rt = app(state).headless_runtime((960.0, 600.0), Env::new(true, 2.0));
+    settle(&mut rt);
+    assert!(rt.find("overflow-end").is_none());
+    assert!(rt.find("overflow-start").is_none());
+}
