@@ -67,10 +67,17 @@ pub fn tab_tint(theme: &Colors) -> Color {
     Color { r, g, b, a: alpha }
 }
 
-/// A selected tab that isn't the current one: its resting fill tinted with the accent, so it
-/// reads apart from both.
+/// A range uses the same tint on every tab. A lighter accent needs less of
+/// the mix on dark backgrounds to keep the titles legible.
 pub fn picked_tab(theme: &Colors) -> Color {
-    blend(idle_tab(theme).0, color(theme.accent), 0.22)
+    let rest = idle_tab(theme).0;
+    let accent = color(theme.accent);
+    let strength = if accent.luminance() > rest.luminance() {
+        0.14
+    } else {
+        0.22
+    };
+    blend(rest, accent, strength)
 }
 
 /// `top` at `amount` of its alpha painted over the opaque `under`.

@@ -1301,10 +1301,11 @@ fn idle_tabs_are_filled_and_their_close_button_matches() {
     rt.pointer_move(tab[0] + 10.0, tab[1] + tab[3] / 2.0);
     settle(&mut rt);
     assert_eq!(fill(&rt, "t-note-0"), Some(hovered));
-    assert_eq!(fill(&rt, "t-note-0/pill/status/ground-base"), Some(rest));
-    assert_eq!(
-        fill(&rt, "t-note-0/pill/status/ground-hover"),
-        Some(hovered)
+    assert_eq!(fill(&rt, "t-note-0/pill/status"), None);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.path.contains("t-note-0/pill/status/ground"))
     );
 }
 

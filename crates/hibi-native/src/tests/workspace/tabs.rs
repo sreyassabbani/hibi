@@ -338,20 +338,15 @@ fn a_selected_tab_has_its_own_fill_through_hover_with_a_matching_close_button() 
             .map(bytes)
     };
     let check = |rt: &Runtime<State>| {
-        for path in [
-            "t-note-2",
-            "t-note-2/pill/status/ground-base",
-            "t-note-2/pill/status/ground-hover",
-        ] {
-            assert_eq!(fill(rt, path), Some(bytes(want)), "{path}");
-        }
+        assert_eq!(fill(rt, "t-note-2/tab-picked"), Some(bytes(want)));
+        assert_eq!(fill(rt, "t-note-2/pill/status"), None);
     };
     check(&rt);
     let (x, y) = rt.find("t-note-2").unwrap();
     rt.pointer_move(x, y);
     settle(&mut rt);
     check(&rt);
-    assert_ne!(fill(&rt, "t-note-1"), Some(bytes(want)));
+    assert!(rt.find("t-note-1/tab-picked").is_none());
 
     // An unsaved tab shows its dot at rest, on its own colour.
     rt.click("note-editor");
@@ -360,7 +355,8 @@ fn a_selected_tab_has_its_own_fill_through_hover_with_a_matching_close_button() 
     tab(&mut rt, "note-0", Mods::CMD);
     rt.pointer_move(500.0, 500.0);
     settle(&mut rt);
-    assert_eq!(fill(&rt, "t-note-0/pill/status"), Some(bytes(want)));
+    assert_eq!(fill(&rt, "t-note-0/pill/status"), None);
+    assert!(rt.find("t-note-0/pill/status/status-mark").is_some());
 }
 
 #[test]
@@ -796,12 +792,11 @@ fn every_selected_tab_is_filled_alike_and_stays_so_on_right_click() {
         let elements = rt.elements();
         (0..4)
             .filter(|i| {
-                let path = format!("t-note-{i}");
+                let path = format!("t-note-{i}/tab-picked");
                 elements
                     .iter()
                     .find(|e| e.path.ends_with(&path))
-                    .expect("tab")
-                    .effective_fill
+                    .and_then(|e| e.effective_fill)
                     .map(bytes)
                     == Some(bytes(together))
             })
@@ -843,4 +838,47 @@ fn every_selected_tab_is_filled_alike_and_stays_so_on_right_click() {
     plain(&mut rt, "note-1");
     assert!(filled(&rt).is_empty());
     assert!(tinted(&rt), "one selection highlight again");
+}
+
+#[test]
+fn repeated_shift_clicks_do_not_flash_the_close_slot() {
+    let dir = fixture();
+    let mut rt = four(&dir);
+    let (x, y) = rt.find("t-note-1").unwrap();
+    let (cx, cy) = rt.find("t-note-1/close").unwrap();
+    let want = ui::picked_tab(&rt.state.ui.scheme(true).colors);
+    rt.physical_input(PhysicalInput::Modifiers(Mods::SHIFT));
+    for _ in 0..3 {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(DT);
+        rt.pointer_up(x, y);
+        for point in [(x, y), (cx, cy), (500.0, 500.0)] {
+            rt.pointer_move(point.0, point.1);
+            rt.frame(DT);
+            let elements = rt.elements();
+            for i in 0..2 {
+                let path = format!("t-note-{i}/tab-picked");
+                let layer = elements.iter().find(|e| e.path.ends_with(&path)).unwrap();
+                assert_eq!(layer.effective_fill, Some(want));
+                assert_eq!(layer.opacity, 1.0);
+                assert!(
+                    elements
+                        .iter()
+                        .filter(|e| e.path.contains(&format!("t-note-{i}/pill/status")))
+                        .all(|e| e.effective_fill.is_none())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_tab_titles_have_contrast_in_every_theme() {
+    for scheme in &hibi_theme::BUNDLED {
+        let ink = color(scheme.colors.ink).luminance();
+        let fill = ui::picked_tab(&scheme.colors).luminance();
+        let ratio = (ink.max(fill) + 0.05) / (ink.min(fill) + 0.05);
+        assert!(ratio >= 4.5, "{}: {ratio}", scheme.id);
+    }
 }

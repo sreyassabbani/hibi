@@ -1065,40 +1065,41 @@ fn line_segment(ink: Color, gap: f32, joins_left: bool, joins_right: bool) -> El
 
 /// Shortens a grouped tab's pill, selection tint, hover wash, and close button to sit cleanly
 /// above the shared underline while keeping the outer slot at full strip height.
-pub fn inset_tab(
-    mut slot: El,
-    rest_fill: Color,
-    hover_fill: Color,
-    is_picked: bool,
-    corners: [f32; 4],
-) -> El {
+pub fn inset_tab(mut slot: El, rest_fill: Color, hover_fill: Color, corners: [f32; 4]) -> El {
     let has_selection = slot
         .children
         .iter()
-        .any(|c| c.key.as_deref() == Some("tab-selection"));
+        .any(|c| matches!(c.key.as_deref(), Some("tab-selection" | "tab-picked")));
     slot = slot
         .fill(Color::TRANSPARENT)
         .hover(Color::TRANSPARENT)
         .press_fill(Color::TRANSPARENT);
+    // The unsaved dot and the close button swap in place above the line.
+    let place = |el: El| el.pin(None, Some(2.0), Some(4.0), None);
     for child in &mut slot.children {
         let key = child.key.as_deref().map(str::to_owned);
         let owned = std::mem::replace(child, el());
         *child = match key.as_deref() {
             Some("pill") => {
-                let pill = owned.h(GROUPED_HEIGHT).corners(corners);
+                let mut pill = owned.h(GROUPED_HEIGHT).corners(corners);
+                if let Some(status) = pill
+                    .children
+                    .iter_mut()
+                    .find(|c| c.key.as_deref() == Some("status"))
+                {
+                    *status = place(std::mem::replace(status, el()));
+                }
                 if has_selection {
                     pill.fill(Color::TRANSPARENT)
-                } else if is_picked {
-                    pill.fill(rest_fill).hover(rest_fill).press_fill(rest_fill)
                 } else {
                     pill.fill(rest_fill).hover(hover_fill)
                 }
             }
-            Some("tab-selection") => owned
+            Some("tab-selection" | "tab-picked") => owned
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(BOTTOM_ROOM))
                 .corners(corners),
             Some("sweep") => owned.pin(Some(6.0), None, Some(6.0), Some(BOTTOM_ROOM)),
-            Some("close") => owned.pin(None, Some(2.0), Some(4.0), None),
+            Some("close") => place(owned),
             _ => owned,
         };
     }

@@ -166,7 +166,8 @@ pub fn mark_arrived(s: &mut State, tabs: &[Tab]) {
 /// A tab of the strip, after the strip and the page have styled it. `corners` are its own.
 pub fn tab(s: &State, tab: Tab, slot: El, theme: &Colors, corners: [f32; 4]) -> El {
     // A selection fills each of its tabs, the one on screen too.
-    let selected = s.active == Some(tab) && !s.is_tab_picked(tab);
+    let picked = s.is_tab_picked(tab);
+    let selected = s.active == Some(tab) && !picked;
     let arrived = s.motion.arrived.contains(&tab);
     let linked = s.motion.parents.iter().any(|&(child, _)| child == tab);
     let enter = if linked {
@@ -190,24 +191,30 @@ pub fn tab(s: &State, tab: Tab, slot: El, theme: &Colors, corners: [f32; 4]) -> 
             tx.wake_at_key(WAKE, 0.0);
         });
     }
-    if selected {
+    if selected || picked {
         // The slot keeps the resting fill, and the tint over it is what makes it current.
         for pill in &mut slot.children {
             if pill.key.as_deref() == Some("pill") {
                 *pill = std::mem::replace(pill, el()).fill(rune::Color::TRANSPARENT);
             }
         }
-        clear_grounds(&mut slot);
+        // A range gets one stationary, opaque layer per tab. The slot itself
+        // still springs when tabs move, without springing the selection colour.
+        let (key, fill) = if picked {
+            ("tab-picked", ui::picked_tab(theme))
+        } else {
+            ("tab-selection", ui::tab_tint(theme))
+        };
         let mut tint = el()
-            .key("tab-selection")
+            .key(key)
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .paint_order(-1)
             .corners(corners)
-            .fill(ui::tab_tint(theme))
+            .fill(fill)
             .transition(Transition::none())
             .a11y_hidden()
             .inert();
-        if arrived {
+        if selected && arrived {
             tint = tint
                 .matched("tab-selection")
                 .matched_in_place()
@@ -241,17 +248,6 @@ pub fn tab(s: &State, tab: Tab, slot: El, theme: &Colors, corners: [f32; 4]) -> 
 /// What moves aside for a tab.
 pub fn follower(element: El) -> El {
     element.motion(ENTER)
-}
-
-/// The paint the strip lays under a tab's close button, which would hide the tint.
-fn clear_grounds(element: &mut El) {
-    for child in &mut element.children {
-        clear_grounds(child);
-        let key = child.key.as_deref();
-        if key.is_some_and(|key| key.starts_with("ground") || key == "status") {
-            *child = std::mem::replace(child, el()).fill(rune::Color::TRANSPARENT);
-        }
-    }
 }
 
 /// A note full of links, with another tab after it, for trying the motion of links.

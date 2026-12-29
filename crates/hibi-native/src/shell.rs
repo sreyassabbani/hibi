@@ -1,7 +1,7 @@
 //! The window around the note: title bar, new-tab page, status bar and quit prompt.
 
 use hibi_theme::{Colors, metrics, motion, type_scale};
-use rune::{Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
+use rune::{Color, Cx, El, Icon, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{
     Button, Dialog, Kit,
     shell::{TabDensity, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TabWords},
@@ -217,13 +217,8 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     let hide_ext = s.ui.prefs.hide_md_extensions;
     let hide_icons = s.ui.prefs.hide_md_icons;
     let slots = s.strip_items();
-    let (idle, idle_hover) = ui::idle_tab(&s.ui.scheme(cx.system_dark()).colors);
-    let together = ui::picked_tab(&s.ui.scheme(cx.system_dark()).colors);
     let theme = &s.ui.scheme(cx.system_dark()).colors;
-    // Rune paints the close and status slot as the strip's colour under the hover wash, so both
-    // are opaque and match the tab.
-    let mut strip_kit = k.clone();
-    strip_kit.c.hover = idle_hover;
+    let (idle, idle_hover) = ui::idle_tab(theme);
     let dragging = s.drag.dragging().and_then(|at| slots.get(at).copied());
     let items: Vec<_> = slots
         .iter()
@@ -268,19 +263,18 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
             if ui_width(&title) < SHORT_TITLE {
                 item = item.width(MIN_TAB);
             }
-            let group = if picked { s.picked_tabs() } else { Vec::new() };
             item.decorate(move |el, density| {
                 let el = if bare && density != TabDensity::IconOnly {
                     flush_left(el)
                 } else {
                     el
                 };
-                let el = if picked {
-                    let el = el.fill(together).hover(together).press_fill(together);
-                    repaint(el, together).radius(metrics::RADIUS_CONTROL)
+                let mut el = el.fill(idle).hover(if picked || s.active == Some(tab) {
+                    Color::TRANSPARENT
                 } else {
-                    el.fill(idle).radius(metrics::RADIUS_CONTROL)
-                };
+                    idle_hover
+                });
+                tab_content(&mut el, picked, color(theme.ink));
                 let group_round = if in_group {
                     tab_groups::group_corners(joins_left, joins_right)
                 } else {
@@ -298,18 +292,17 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
                 let el = join_with(el, round, tight_left);
                 let el = crate::tab_motion::tab(s, tab, el, theme, round);
                 let el = if in_group {
-                    let rest = if picked { together } else { idle };
-                    tab_groups::inset_tab(el, rest, idle_hover, picked, round)
+                    tab_groups::inset_tab(el, idle, idle_hover, round)
                 } else {
                     el
                 };
                 let el = el.children(line);
                 el.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
                     // Outside the selection, the menu is that tab's alone, and the selection stays.
-                    let target = if group.is_empty() {
-                        Target::Tab(tab)
+                    let target = if s.is_tab_picked(tab) {
+                        Target::Tabs(s.picked_tabs())
                     } else {
-                        Target::Tabs(group.clone())
+                        Target::Tab(tab)
                     };
                     menus::open(s, target, at);
                 })
@@ -335,7 +328,6 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .tabs(items)
         .active(active.as_deref())
         .label("Documents")
-        // A status slot shows at rest, in the colour the strip says is under it.
         .fill(idle)
         .words(TabWords {
             unread: "Unsaved changes",
@@ -362,7 +354,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
     // A strip that comes back, as after Settings, shows its tabs whole instead of replaying
     // the way each one arrived.
     crate::split_drag::strip(strip)
-        .build_layered(&strip_kit, overlays)
+        .build_layered(k, overlays)
         .mount_whole()
 }
 
@@ -400,21 +392,35 @@ fn initials(title: &str) -> String {
     }
 }
 
-/// Gives a tab's hover wash and the ground under its close button the tab's own colour, which
-/// Rune Kit takes from the strip and so can't know for one tab. A selected tab keeps it on hover.
-fn repaint(mut el: El, fill: rune::Color) -> El {
+/// The strip already clips long titles clear of the close button on hover.
+/// Let the tab show through the slot. A second, square copy of its fill would
+/// animate separately and show up even while the button itself is hidden.
+fn tab_content(el: &mut El, picked: bool, ink: Color) {
     for child in &mut el.children {
-        let inner = repaint(std::mem::replace(child, rune::el()), fill);
-        *child = match inner.key.as_deref() {
-            Some("hover" | "status" | "ground-base" | "ground-hover" | "ground-rest") => {
-                inner.fill(fill)
+        match child.key.as_deref() {
+            Some("status") => {
+                child.children.retain(|e| {
+                    !e.key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("ground"))
+                });
+                *child = std::mem::replace(child, rune::el()).fill(Color::TRANSPARENT);
             }
-            // The current tab's own fill, which would cover the selection's.
-            Some("ground" | "pill") => inner.fill(rune::Color::TRANSPARENT),
-            _ => inner,
-        };
+            Some("close") => {
+                for button in &mut child.children {
+                    *button = std::mem::replace(button, rune::el())
+                        .radius(metrics::SPACE_1)
+                        .hover(ink.alpha(0.08))
+                        .press(ink.alpha(0.14))
+                        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
+                }
+            }
+            Some("label" | "label-rest") if picked => {
+                *child = std::mem::replace(child, rune::el()).color(ink);
+            }
+            _ => tab_content(child, picked, ink),
+        }
     }
-    el
 }
 
 /// The space between the two tabs of a split, and the radius of the corners that meet there.

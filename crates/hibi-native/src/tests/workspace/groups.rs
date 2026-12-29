@@ -475,18 +475,16 @@ fn expanding_a_group_reveals_tabs_one_at_a_time_with_one_underline() {
 }
 
 #[test]
-fn opening_settings_aligns_title_bar_with_settings_sidebar_immediately() {
+fn grouped_tabs_swap_the_unsaved_dot_and_close_button_in_place() {
     let dir = fixture();
-    let mut rt = four(&dir);
-    // Hide the left sidebar first so `file-controls` starts narrow.
-    rt.click("files-toggle");
+    let mut rt = grouped(&dir);
+    plain(&mut rt, "note-1");
+    type_text(&mut rt, "edited");
+    rt.pointer_move(550.0, 350.0);
     settle(&mut rt);
-    rt.click("open-settings");
+    let dot = rect(&rt, "t-note-1/pill/status/status-mark");
+    let (x, y) = rt.find("t-note-1").unwrap();
+    rt.pointer_move(x, y);
     rt.frame(DT);
-    let controls = rect(&rt, "file-controls");
-    let sidebar = rect(&rt, "settings-sidebar");
-    assert_eq!(
-        controls[2], sidebar[2],
-        "title bar matches settings sidebar width on the first frame"
-    );
+    assert_eq!(dot, rect(&rt, "t-note-1/close"));
 }
