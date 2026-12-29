@@ -69,13 +69,15 @@ pub struct Command {
     pub name: &'static str,
     /// The default shortcut, such as `mod+alt+left`. Preferences can override it.
     key: &'static str,
+    /// Ignore key repeat so holding a toggle shortcut flips once per physical press.
+    pub ignore_repeat: bool,
     pub run: fn(&mut State, &mut Tx),
 }
 
 impl Command {
-    // Panel shortcuts toggle once per physical press, including after rebinding.
-    fn toggles_panel(&self) -> bool {
-        matches!(self.id, "settings" | "workspace-search" | "show-backlinks")
+    const fn once(mut self) -> Self {
+        self.ignore_repeat = true;
+        self
     }
 
     /// Whether it can run now. The menu greys it out and the palette leaves it out.
@@ -115,6 +117,7 @@ static COMMANDS: &[Command] = &{
             category,
             name,
             key,
+            ignore_repeat: false,
             run,
         }
     }
@@ -134,7 +137,8 @@ static COMMANDS: &[Command] = &{
             "Open settings",
             "mod+,",
             guarded!(crate::settings::toggle),
-        ),
+        )
+        .once(),
         command(
             "new-tab",
             "File",
@@ -266,7 +270,8 @@ static COMMANDS: &[Command] = &{
             "Quick open…",
             "mod+p",
             palette::quick_open,
-        ),
+        )
+        .once(),
         command(
             "save",
             "File",
@@ -320,7 +325,8 @@ static COMMANDS: &[Command] = &{
             "Pin or unpin tab",
             "",
             guarded!(State::toggle_pinned),
-        ),
+        )
+        .once(),
         command(
             "group-tabs",
             "File",
@@ -338,7 +344,8 @@ static COMMANDS: &[Command] = &{
             "Collapse or expand the tab group",
             "",
             guarded!(State::toggle_active_group),
-        ),
+        )
+        .once(),
         command(
             "save-tabs-note",
             "File",
@@ -604,7 +611,8 @@ static COMMANDS: &[Command] = &{
             "Search in workspace",
             "mod+shift+f",
             sidebar::show_search,
-        ),
+        )
+        .once(),
         command(
             "show-backlinks",
             "View",
@@ -613,7 +621,8 @@ static COMMANDS: &[Command] = &{
             "Toggle backlinks",
             "mod+;",
             crate::peek::toggle,
-        ),
+        )
+        .once(),
         command(
             "toggle-sidebar",
             "View",
@@ -622,7 +631,8 @@ static COMMANDS: &[Command] = &{
             "Toggle sidebar",
             "mod+/",
             guarded!(toggle_sidebar),
-        ),
+        )
+        .once(),
         command(
             "toggle-right-sidebar",
             "View",
@@ -631,7 +641,8 @@ static COMMANDS: &[Command] = &{
             "Toggle right sidebar",
             "",
             guarded!(sidebar::toggle_right),
-        ),
+        )
+        .once(),
         command(
             "previous-tab",
             "View",
@@ -676,7 +687,8 @@ static COMMANDS: &[Command] = &{
             "Word count",
             "mod+shift+c",
             guarded!(crate::status::toggle),
-        ),
+        )
+        .once(),
         command(
             "toggle-zen",
             "View",
@@ -685,7 +697,8 @@ static COMMANDS: &[Command] = &{
             "Toggle zen mode",
             "",
             guarded!(State::toggle_zen),
-        ),
+        )
+        .once(),
         command(
             "back",
             "View",
@@ -712,7 +725,8 @@ static COMMANDS: &[Command] = &{
             "Command palette",
             "mod+k",
             palette::command_palette,
-        ),
+        )
+        .once(),
     ]
 };
 
@@ -928,7 +942,9 @@ pub fn menu(keymap: &Keymap, plain: bool, daily_notes: bool) -> Vec<MenuItem<Sta
             if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {
                 item = item.key_equivalent(shortcut.clone());
                 // A menu action alone loses the original key event's repeat flag.
-                if c.toggles_panel() {
+                // Note: Rune's macOS pre-menu monitor defers navigation keys on repeat; printable
+                // equivalents still pass through AppKit before `menu_target_perform` defers them.
+                if c.ignore_repeat {
                     item = item.keys_first();
                 }
             }
@@ -1029,7 +1045,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(i) = found else {
         return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);
     };
-    if tx.key_repeat() && COMMANDS[i].toggles_panel() {
+    if tx.key_repeat() && COMMANDS[i].ignore_repeat {
         return true;
     }
     // Over the palette, ⌘W closes the tab of the row that is selected.

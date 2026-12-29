@@ -300,3 +300,48 @@ fn settings_and_editor_clamp_saved_widths_on_the_first_frame() {
     assert_eq!(rt.presented("file-controls").unwrap().0[2], width);
     assert_eq!(rt.presented("sidebar-slot").unwrap().0[2], width);
 }
+
+#[test]
+fn toggle_commands_mark_keys_first_and_ignore_repeat() {
+    let mut rt = samples();
+    settle(&mut rt);
+    let menu = commands::menu(&rt.state.ui.keymap, false, false);
+    for id in [
+        "settings",
+        "quick-open",
+        "toggle-pin",
+        "toggle-group",
+        "workspace-search",
+        "show-backlinks",
+        "toggle-sidebar",
+        "toggle-right-sidebar",
+        "toggle-word-count",
+        "toggle-zen",
+        "palette",
+    ] {
+        let i = commands::all().iter().position(|c| c.id == id).unwrap();
+        assert!(commands::all()[i].ignore_repeat, "{id}");
+        if rt.state.ui.keymap.shortcut(i).is_some() {
+            assert!(menu[i].is_keys_first(), "{id}");
+        }
+    }
+    let before = rt.state.sidebar;
+    command(&mut rt, '/');
+    assert_eq!(rt.state.sidebar, !before);
+    rt.repeat_key(KeyEvent {
+        key: Key::Command('/'),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+    assert_eq!(rt.state.sidebar, !before);
+    command(&mut rt, 'k');
+    assert!(rt.state.palette.is_open());
+    rt.repeat_key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods::CMD,
+    });
+    rt.frame(DT);
+    assert!(rt.state.palette.is_open());
+    command(&mut rt, 'k');
+    assert!(!rt.state.palette.is_open());
+}
