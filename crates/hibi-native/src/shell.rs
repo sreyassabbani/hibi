@@ -333,7 +333,7 @@ fn tabs(s: &State, cx: &Cx<State>, k: &Kit, overlays: &mut Vec<El>) -> El {
         .tabs(items)
         .active(active.as_deref())
         .label("Documents")
-        .fill(idle)
+        .fill(color(theme.background))
         .words(TabWords {
             unread: "Unsaved changes",
             ..Default::default()
@@ -608,6 +608,15 @@ fn just_status(s: &State) -> Option<String> {
 /// Whether [`footer`] draws a bar.
 pub fn has_footer(s: &State) -> bool {
     counted(s).is_some() || s.error.is_some() || just_status(s).is_some()
+}
+
+/// Space reserved at the bottom of a scrolled note so its last line clears the floating footer.
+pub fn bottom_inset(s: &State) -> f32 {
+    if has_footer(s) {
+        metrics::STATUS_BAR_HEIGHT
+    } else {
+        0.0
+    }
 }
 
 /// The bar under the page: the word-count addon's item, or why something just failed. A failure

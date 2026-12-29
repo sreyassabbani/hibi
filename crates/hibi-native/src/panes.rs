@@ -1520,11 +1520,7 @@ fn scroller(
         && (!linked || pane.part == Part::Source)
         && s.notes[index].engine().is_none())
     .then(|| inline_title(s, pane, index, theme));
-    let bottom = if shell::has_footer(s) {
-        metrics::SPACE_6 + metrics::STATUS_BAR_HEIGHT
-    } else {
-        metrics::SPACE_6
-    };
+    let bottom = metrics::SPACE_6 + shell::bottom_inset(s);
     let place = &s.panes.places[pane.index()];
     col()
         .key(pane.scroller())

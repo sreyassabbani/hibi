@@ -949,8 +949,19 @@ fn scroll_through_the_clear_space_beside_the_word_count() {
         let (_, meter_y) = rt.find("word-count").unwrap();
         let [x, y, w, h] = rt.state.panes.places[0].rect.get();
         assert_eq!(y + h, SIZE.1, "{view:?}");
+        // Clicking the clear bottom strip beside the word count still reaches the editor.
+        let px = x + w / 2.0;
+        rt.update(|_, tx| tx.blur());
+        rt.frame(DT);
+        assert!(!rt.state.notes[0].edit.focused, "{view:?}");
+        rt.pointer_move(px, meter_y);
+        rt.pointer_down(px, meter_y);
+        rt.frame(DT);
+        rt.pointer_up(px, meter_y);
+        rt.frame(DT);
+        assert!(rt.state.notes[0].edit.focused, "{view:?}");
         // A wheel gesture over the clear part of the last row reaches the note.
-        rt.wheel(x + w / 2.0, meter_y, -10_000.0);
+        rt.wheel(px, meter_y, -10_000.0);
         for _ in 0..60 {
             rt.frame(DT);
         }
