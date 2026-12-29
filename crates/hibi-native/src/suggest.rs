@@ -97,21 +97,6 @@ pub fn overlay(
     accept: impl Fn(&mut State, usize, &mut Tx) + 'static,
     overlays: &mut Vec<El>,
 ) {
-    overlay_with_preview(s, cx, theme, kit, look, items, None, accept, overlays);
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn overlay_with_preview(
-    s: &State,
-    cx: &Cx<State>,
-    theme: &Colors,
-    kit: &Kit,
-    look: &Look,
-    items: Vec<Item>,
-    preview: Option<String>,
-    accept: impl Fn(&mut State, usize, &mut Tx) + 'static,
-    overlays: &mut Vec<El>,
-) {
     if items.is_empty() {
         return;
     }
@@ -188,25 +173,7 @@ pub fn overlay_with_preview(
                     stick_bottom: false,
                 })
                 .children(rows),
-        )
-        .children(preview.filter(|p| !p.is_empty()).map(|excerpt| {
-            col()
-                .w_full()
-                .shrink_by(0.0)
-                .mt(metrics::SPACE_1)
-                .border_sides([1.0, 0.0, 0.0, 0.0], color(theme.border))
-                .px(metrics::SPACE_2)
-                .py(metrics::SPACE_2)
-                .child(
-                    text(excerpt)
-                        .key("wiki-preview")
-                        .font(UI)
-                        .w_full()
-                        .wrap()
-                        .max_lines(2)
-                        .color(color(theme.muted)),
-                )
-        }));
+        );
     let menu = popover::raised(kit, menu, metrics::RADIUS_POPOVER);
     overlays.push(popover::anchored_rect(
         kit,

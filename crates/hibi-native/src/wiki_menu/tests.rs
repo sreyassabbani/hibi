@@ -20,6 +20,12 @@ fn completes_workspace_link_and_undoes_it() {
     rt.frame(0.016);
     assert!(rt.find("wiki-menu").is_some());
     assert!(rt.find("wiki-other/Berry.md").is_some());
+    assert!(rt.find("wiki-preview").is_none());
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("A berry note"))
+    );
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::NONE,

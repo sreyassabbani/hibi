@@ -195,7 +195,7 @@ Markers such as `**` hide until the caret is on their line.
   links to workspace notes and jumps to headings such as `[[Garden#Soil]]`
   and `[[#Soil]]`. An alias such as `[[Garden#Soil|read more]]` changes the label.
 - **Wikilink suggestions.** Type `[[` and part of a name or folder. Use ↑ and ↓
-  to preview matches, ↵ or Tab to insert one, and Escape to dismiss. Hibi includes
+  to choose a match, ↵ or Tab to insert it, and Escape to dismiss. Hibi includes
   enough of the folder path to identify the note. Following a missing wikilink
   asks before creating a Markdown note. New notes go in the workspace root unless
   you name an existing folder or use `./` for the current note’s folder.

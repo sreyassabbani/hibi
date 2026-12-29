@@ -354,7 +354,6 @@ fn app(mut state: State) -> App<State> {
             let workspace = s.poll(now, tx);
             let exported = export::poll(s, now, tx);
             let recovered = recovery::poll(s, now);
-            let wiki = wiki_menu::poll(s, now, tx);
             let logged = daily::poll(s, now, tx);
             let just = s.just.poll();
             let remote = s.poll_remote(now, tx);
@@ -376,7 +375,6 @@ fn app(mut state: State) -> App<State> {
                 || groups
                 || panes
                 || recovered
-                || wiki
                 || logged
                 || just
         }),

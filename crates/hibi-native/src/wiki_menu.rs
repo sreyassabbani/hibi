@@ -1,8 +1,6 @@
 //! Inline completion of workspace wikilinks.
 
 use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use hibi_semantics::fuzzy::{Target, rank_targets};
 use hibi_theme::Colors;
@@ -135,14 +133,14 @@ fn stem(path: &str) -> &str {
 /// Fold paths once while the menu is open. Each keystroke then only ranks the
 /// candidates. A workspace rescan drops this list along with the link index.
 #[derive(Default)]
-struct Ranking {
+pub struct Ranking {
     targets: Vec<Target>,
     query: Option<String>,
     results: Vec<String>,
 }
 
 fn choices(s: &State, cur: &Current) -> Vec<String> {
-    let mut ranking = s.wiki_preview.ranking.borrow_mut();
+    let mut ranking = s.wiki_ranking.borrow_mut();
     if ranking.query.as_ref() == Some(&cur.query) {
         return ranking.results.clone();
     }
@@ -250,7 +248,11 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &mut Vec<El>) {
-    let Some(cur) = current(s) else { return };
+    let Some(cur) = current(s) else {
+        // Open tabs affect ranking. Rebuild once on the next invocation.
+        s.wiki_ranking.take();
+        return;
+    };
     let files = choices(s, &cur);
     let items = files
         .iter()
@@ -263,102 +265,8 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, kit: &Kit, overlays: &
             }
         })
         .collect();
-    let preview = files
-        .get(s.suggest.selected.min(files.len().saturating_sub(1)))
-        .and_then(|file| {
-            let path = s.workspace.as_ref()?.root.join(file);
-            s.notes
-                .iter()
-                .find(|n| matches!(&n.origin, Origin::File(p) if *p == path))
-                .map(|n| excerpt(n.edit.resident().map_or(&*n.original, |e| e.text.as_str())))
-                .or_else(|| {
-                    s.wiki_preview
-                        .cached
-                        .as_ref()
-                        .filter(|(p, _)| *p == path)
-                        .map(|(_, text)| text.clone())
-                })
-        });
     let accept = move |s: &mut State, position: usize, tx: &mut Tx| insert(s, &files[position], tx);
-    suggest::overlay_with_preview(s, cx, theme, kit, &LOOK, items, preview, accept, overlays);
-}
-
-#[derive(Default)]
-pub struct Preview {
-    ranking: std::cell::RefCell<Ranking>,
-    cached: Option<(PathBuf, String)>,
-    job: Option<(PathBuf, Receiver<String>)>,
-}
-
-fn excerpt(text: &str) -> String {
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let first = lines.next().unwrap_or_default();
-    let body = if first.starts_with('#') {
-        lines.next().unwrap_or(first.trim_start_matches('#').trim())
-    } else {
-        first
-    };
-    body.chars().take(180).collect()
-}
-
-pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let Some(cur) = current(s) else {
-        if s.wiki_preview.ranking.get_mut().query.is_some() {
-            s.wiki_preview = Preview::default();
-        }
-        return false;
-    };
-    let files = choices(s, &cur);
-    let Some(file) = files.get(s.suggest.selected.min(files.len().saturating_sub(1))) else {
-        return false;
-    };
-    let root = s.workspace.as_ref().unwrap().root.clone();
-    let path = root.join(file);
-    if s.notes
-        .iter()
-        .any(|n| matches!(&n.origin, Origin::File(p) if *p == path))
-    {
-        return false;
-    }
-    if s.wiki_preview
-        .cached
-        .as_ref()
-        .is_some_and(|(p, _)| *p == path)
-    {
-        return false;
-    }
-    if s.wiki_preview.job.as_ref().is_none_or(|(p, _)| *p != path) {
-        let file = file.clone();
-        let (send, recv) = mpsc::channel();
-        std::thread::spawn(move || {
-            use std::io::Read;
-            let result = crate::sidebar::search::checked_file(&root, &file)
-                .and_then(|(p, _)| crate::sidebar::search::open_checked(&p))
-                .and_then(|f| {
-                    let mut data = Vec::new();
-                    f.take(8192).read_to_end(&mut data)?;
-                    Ok(excerpt(&String::from_utf8_lossy(&data)))
-                })
-                .unwrap_or_default();
-            let _ = send.send(result);
-        });
-        s.wiki_preview.job = Some((path.clone(), recv));
-    }
-    if let Some((_, job)) = &s.wiki_preview.job {
-        match job.try_recv() {
-            Ok(result) => {
-                s.wiki_preview.cached = Some((path, result));
-                s.wiki_preview.job = None;
-                return true;
-            }
-            Err(TryRecvError::Disconnected) => {
-                s.wiki_preview.cached = Some((path, String::new()));
-                s.wiki_preview.job = None;
-            }
-            Err(TryRecvError::Empty) => tx.wake_at_key(rune::WakeKey::new(0x4849_5750), now + 0.05),
-        }
-    }
-    false
+    suggest::overlay(s, cx, theme, kit, &LOOK, items, accept, overlays);
 }
 
 pub fn scene(s: &mut State) {

@@ -1,6 +1,6 @@
 //! A tab is a view onto a session note. Closing a view never discards its buffer or undo stack.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
 use hibi_lezer_md::{Parser, Span as Node};
@@ -258,7 +258,7 @@ pub struct State {
     pub view: View,
     pub panes: crate::panes::Panes,
     pub suggest: crate::suggest::Menu,
-    pub wiki_preview: crate::wiki_menu::Preview,
+    pub wiki_ranking: RefCell<crate::wiki_menu::Ranking>,
     pub daily: crate::daily::Daily,
     pub block_drag: crate::block_drag::Ui,
     /// Only the note shows: no sidebar, tabs or status bar.
@@ -319,7 +319,7 @@ impl State {
             panes: Default::default(),
             block_drag: Default::default(),
             suggest: Default::default(),
-            wiki_preview: Default::default(),
+            wiki_ranking: Default::default(),
             daily: Default::default(),
             zen: false,
             ui: Ui::new(Prefs::default()),

@@ -233,21 +233,25 @@ fn source_draft_suggestions_follow_the_selection_and_ignore_preedit() {
     rt.frame(DT);
     assert!(rt.find("wiki-menu").is_none());
     type_text(&mut rt, "[[Lab");
-    let preview = |rt: &Runtime<State>, body: &str| {
-        rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("wiki-preview") && e.text.as_deref() == Some(body))
+    let check = |rt: &Runtime<State>, file: &str| {
+        let selected = format!("wiki-{file}/wiki-highlight");
+        let elements = rt.elements();
+        assert!(elements.iter().any(|e| e.path.ends_with(&selected)));
+        assert!(
+            !elements
+                .iter()
+                .any(|e| e.key.as_deref() == Some("wiki-preview")
+                    || e.text.as_deref().is_some_and(|t| t.contains("experiment")))
+        );
     };
-    wait_for(&mut rt, "first excerpt", |rt| {
-        preview(rt, "First experiment")
-    });
+    settle(&mut rt);
+    check(&rt, "Lab 1.md");
     rt.key(KeyEvent {
         key: Key::Down,
         mods: Mods::NONE,
     });
-    wait_for(&mut rt, "second excerpt", |rt| {
-        preview(rt, "Second experiment")
-    });
+    settle(&mut rt);
+    check(&rt, "Lab 2.md");
     rt.key(KeyEvent {
         key: Key::Enter,
         mods: Mods::NONE,

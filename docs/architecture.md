@@ -29,8 +29,8 @@ selection, with spacers of known height elsewhere.
 ## Links and navigation
 
 `links::Paths` resolves names for following links, suggestions and backlinks.
-`wiki_menu` ranks the workspace paths while a suggestion list is open and
-reads a short excerpt of the selected file off the UI thread. `destinations`
+`wiki_menu` ranks workspace paths while the suggestion list is open.
+It uses names and folders without reading the candidate files. `destinations`
 resolves a heading against the same parsed labels as the outline. A missing
 wikilink asks for confirmation, validates the destination again and uses
 exclusive creation to avoid overwriting a file that arrived in the meantime.
