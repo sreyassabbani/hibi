@@ -212,3 +212,91 @@ fn resize_hover_continues_through_the_title_bar() {
         assert!(rt.find(&key).is_none());
     }
 }
+
+#[test]
+fn opening_settings_aligns_title_bar_with_settings_sidebar_immediately() {
+    let mut rt = samples();
+    settle(&mut rt);
+    // Hide the left sidebar first so `file-controls` starts narrow.
+    rt.click("files-toggle");
+    settle(&mut rt);
+    rt.click("open-settings");
+    rt.frame(DT);
+    let controls = rect(&rt, "file-controls");
+    let sidebar = rect(&rt, "settings-sidebar");
+    assert_eq!(
+        controls[2], sidebar[2],
+        "title bar matches settings sidebar width on the first frame"
+    );
+}
+
+#[test]
+fn rapid_settings_toggles_restore_the_collapsed_title_bar_on_every_frame() {
+    let mut rt = samples();
+    settle(&mut rt);
+    rt.click("files-toggle");
+    settle(&mut rt);
+    let closed = rect(&rt, "file-controls");
+    let button = rect(&rt, "files-toggle");
+    let tabs = rt.presented("tabs").unwrap().0;
+    for step in 0..24 {
+        command(&mut rt, ',');
+        assert_eq!(rt.state.ui.open, step % 2 == 0);
+        if step % 2 == 0 {
+            assert_eq!(
+                rect(&rt, "file-controls")[2],
+                rect(&rt, "settings-sidebar")[2]
+            );
+        } else {
+            assert_eq!(rect(&rt, "file-controls"), closed, "after toggle {step}");
+            assert_eq!(rt.presented("files-toggle").unwrap().0, button);
+            assert_eq!(rt.presented("tabs").unwrap().0, tabs);
+        }
+    }
+}
+
+#[test]
+fn holding_settings_toggles_once_per_press() {
+    let mut rt = samples();
+    settle(&mut rt);
+    let menu = commands::menu(&rt.state.ui.keymap, false, false);
+    let settings = commands::all()
+        .iter()
+        .position(|c| c.id == "settings")
+        .unwrap();
+    assert!(menu[settings].is_keys_first());
+    for open in [true, false] {
+        command(&mut rt, ',');
+        assert_eq!(rt.state.ui.open, open);
+        for _ in 0..12 {
+            rt.repeat_key(KeyEvent {
+                key: Key::Command(','),
+                mods: Mods::CMD,
+            });
+            rt.frame(DT);
+            assert_eq!(rt.state.ui.open, open);
+        }
+    }
+}
+
+#[test]
+fn settings_and_editor_clamp_saved_widths_on_the_first_frame() {
+    let mut state = State::load(None).unwrap();
+    state.samples();
+    state.ui.prefs.sidebar_width = Some(480);
+    state.ui.prefs.right_sidebar_width = Some(480);
+    state.right_sidebar = true;
+    state.right_view = Some(crate::sidebar::View::Outline);
+    let mut rt = app(state).headless_runtime((680.0, 600.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    let width = rect(&rt, "sidebar-slot")[2];
+    assert_eq!(width, resize::LEFT_MIN_WIDTH);
+    assert_eq!(rect(&rt, "file-controls")[2], width);
+    command(&mut rt, ',');
+    rt.frame(DT);
+    assert_eq!(rect(&rt, "settings-sidebar")[2], width);
+    assert_eq!(rect(&rt, "file-controls")[2], width);
+    command(&mut rt, ',');
+    assert_eq!(rt.presented("file-controls").unwrap().0[2], width);
+    assert_eq!(rt.presented("sidebar-slot").unwrap().0[2], width);
+}

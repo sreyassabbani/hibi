@@ -73,6 +73,11 @@ pub struct Command {
 }
 
 impl Command {
+    // Panel shortcuts toggle once per physical press, including after rebinding.
+    fn toggles_panel(&self) -> bool {
+        matches!(self.id, "settings" | "workspace-search" | "show-backlinks")
+    }
+
     /// Whether it can run now. The menu greys it out and the palette leaves it out.
     pub fn available(&self, daily_notes: bool) -> bool {
         self.id != "open-today" || daily_notes
@@ -922,6 +927,10 @@ pub fn menu(keymap: &Keymap, plain: bool, daily_notes: bool) -> Vec<MenuItem<Sta
             let mut item = MenuItem::new(c.label, c.run).enabled(c.available(daily_notes));
             if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {
                 item = item.key_equivalent(shortcut.clone());
+                // A menu action alone loses the original key event's repeat flag.
+                if c.toggles_panel() {
+                    item = item.keys_first();
+                }
             }
             if c.menu.is_empty() {
                 item
@@ -1020,6 +1029,9 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(i) = found else {
         return follow_link(s, event, tx) || crate::editing::on_key(s, event, tx);
     };
+    if tx.key_repeat() && COMMANDS[i].toggles_panel() {
+        return true;
+    }
     // Over the palette, ⌘W closes the tab of the row that is selected.
     if COMMANDS[i].id == "close-tab" && s.palette.is_open() {
         crate::palette::close_selected(s, tx);

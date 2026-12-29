@@ -64,68 +64,73 @@ pub fn header(
 ) -> El {
     let chrome = cx.chrome_insets();
     let leading = (chrome.leading + metrics::SPACE_2).max(80.0);
-    // The sidebar runs to the top of the window: its controls sit over it, as wide as it is,
-    // and the tabs start where it ends.
-    let over_sidebar = s.sidebar && !s.ui.open && !s.zen;
-    let width = if over_sidebar || s.ui.open {
-        sidebar::resize::width(s, cx, sidebar::resize::Side::Left)
-    } else {
-        leading + 36.0
-    };
-    let controls = row().key("file-controls");
-    let controls = if s.sidebar_resize.is_active(sidebar::resize::Side::Left) || s.ui.open {
-        controls.animated_width(width, rune::Anim::INSTANT)
-    } else {
-        controls.animated_width(width, ui::ease_out(motion::PANE_MS))
-    };
-    let mut controls = controls
-        .h_full()
-        .children(
-            over_sidebar
-                .then(|| sidebar::resize::top_line(s, theme, sidebar::resize::Side::Left))
-                .flatten(),
-        )
-        .fill(color(if over_sidebar || s.ui.open {
-            theme.sidebar
-        } else {
-            theme.background
-        }))
-        // Keep the first button's fill clear of the traffic lights.
-        .pl(leading + metrics::SPACE_1)
-        .pr(metrics::SPACE_2)
-        .center_y()
-        .clip_x();
-    if !s.ui.open {
-        let toggle = commands::with_shortcut(
-            s,
-            if s.sidebar {
-                "Hide sidebar"
-            } else {
-                "Show sidebar"
-            },
-            "toggle-sidebar",
-        );
-        controls = controls
-            .children(s.sidebar.then(|| sidebar::controls(s, k)))
-            .child(spacer())
-            .child(
-                tool("files-toggle", &toggle, &icons::PANEL_LEFT, s.sidebar, k)
-                    .on_press(commands::toggle_sidebar),
-            );
-    }
     let edge = chrome.trailing.max(metrics::TITLEBAR_EDGE_INSET);
+    // Settings and the editor replace each other. Their title bars must not
+    // share a live width, even when a sidebar slide was still in flight.
     let bar = row()
-        .key("toolbar")
         .w_full()
         .h(TITLEBAR_HEIGHT)
         .gap(metrics::SPACE_3)
         .center_y()
         .window_drag()
-        .fill(color(theme.background))
-        .child(controls);
+        .fill(color(theme.background));
     if s.ui.open {
-        return bar.pr(edge).child(crate::settings::title(s, theme));
+        return bar
+            .key("settings-toolbar")
+            .pr(edge)
+            .child(
+                row()
+                    .key("file-controls")
+                    .w(sidebar::resize::width(s, cx, sidebar::resize::Side::Left))
+                    .h_full()
+                    .fill(color(theme.sidebar)),
+            )
+            .child(crate::settings::title(s, theme));
     }
+    let width = if s.sidebar {
+        sidebar::resize::width(s, cx, sidebar::resize::Side::Left)
+    } else {
+        leading + 36.0
+    };
+    let toggle = commands::with_shortcut(
+        s,
+        if s.sidebar {
+            "Hide sidebar"
+        } else {
+            "Show sidebar"
+        },
+        "toggle-sidebar",
+    );
+    let motion = if s.sidebar_resize.is_active(sidebar::resize::Side::Left) {
+        rune::Anim::INSTANT
+    } else {
+        ui::ease_out(motion::PANE_MS).into()
+    };
+    let controls = row()
+        .key("file-controls")
+        .animated_width(width, motion)
+        .h_full()
+        .children(
+            s.sidebar
+                .then(|| sidebar::resize::top_line(s, theme, sidebar::resize::Side::Left))
+                .flatten(),
+        )
+        .fill(color(if s.sidebar {
+            theme.sidebar
+        } else {
+            theme.background
+        }))
+        .pl(leading + metrics::SPACE_1)
+        .pr(metrics::SPACE_2)
+        .center_y()
+        .clip_x()
+        .children(s.sidebar.then(|| sidebar::controls(s, k)))
+        .child(spacer())
+        .child(
+            tool("files-toggle", &toggle, &icons::PANEL_LEFT, s.sidebar, k)
+                .on_press(commands::toggle_sidebar),
+        );
+    let bar = bar.key("toolbar").child(controls);
     let quick = commands::with_shortcut(s, "Quick open", "quick-open");
     let settings = commands::with_shortcut(s, "Settings", "settings");
     let right = commands::with_shortcut(s, "Toggle right sidebar", "toggle-right-sidebar");

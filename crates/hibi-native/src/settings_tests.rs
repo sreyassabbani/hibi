@@ -90,7 +90,7 @@ fn settings_open_with_the_shortcut_and_choosing_a_scheme_recolors_everything() {
     command(&mut rt, ',');
     assert!(rt.state.ui.open);
     let c = colors("catppuccin-frappe");
-    assert_eq!(fill(&rt, "toolbar"), Some(color(c.background)));
+    assert_eq!(fill(&rt, "settings-toolbar"), Some(color(c.background)));
     assert_eq!(fill(&rt, "file-controls"), Some(color(c.sidebar)));
     assert_eq!(fill(&rt, "settings-sidebar"), Some(color(c.sidebar)));
     assert_eq!(fill(&rt, "settings-content"), Some(color(c.background)));
@@ -99,7 +99,7 @@ fn settings_open_with_the_shortcut_and_choosing_a_scheme_recolors_everything() {
     // Another dark scheme recolors the title bar, the settings screen and, once back, the notes.
     choose(&mut rt, "dark-scheme", "catppuccin-mocha");
     let c = colors("catppuccin-mocha");
-    assert_eq!(fill(&rt, "toolbar"), Some(color(c.background)));
+    assert_eq!(fill(&rt, "settings-toolbar"), Some(color(c.background)));
     assert_eq!(fill(&rt, "file-controls"), Some(color(c.sidebar)));
     assert_eq!(fill(&rt, "settings-sidebar"), Some(color(c.sidebar)));
     assert_eq!(fill(&rt, "settings-content"), Some(color(c.background)));

@@ -83,12 +83,9 @@ fn set_saved_width(s: &mut State, side: Side, width: Option<u32>) {
 }
 
 /// The widest `side` may be right now without squeezing the editor or the opposite sidebar.
-pub fn max_width(s: &State, viewport: Option<f32>, side: Side) -> f32 {
+pub fn max_width(s: &State, viewport: f32, side: Side) -> f32 {
     let both = s.sidebar && s.right_sidebar;
     let fraction = if both { 0.35 } else { 0.6 };
-    let Some(viewport) = viewport else {
-        return MAX_WIDTH;
-    };
     let fraction_width = (viewport * fraction).floor();
     let by_fraction = fraction_width.clamp(side.min_width(), MAX_WIDTH);
     let other_width = if both {
@@ -111,7 +108,8 @@ pub fn max_width(s: &State, viewport: Option<f32>, side: Side) -> f32 {
 
 /// The rendered width of `side`, clamped to the current window width.
 pub fn width(s: &State, cx: &Cx<State>, side: Side) -> f32 {
-    let viewport = cx.layout("content").map(|[_, _, w, _]| w);
+    // The editor content is absent in Settings and has no layout on first launch.
+    let viewport = cx.window_size().0;
     let preferred = saved_width(s, side).map_or(metrics::SIDEBAR_WIDTH, |w| w as f32);
     preferred.clamp(side.min_width(), max_width(s, viewport, side))
 }
@@ -132,7 +130,7 @@ fn save(s: &mut State) {
     }
 }
 
-fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: Option<f32>, tx: &mut Tx) {
+fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: f32, tx: &mut Tx) {
     let max = max_width(s, viewport, side);
     match drag.phase {
         Phase::Down => {
@@ -176,7 +174,7 @@ fn on_drag(s: &mut State, side: Side, drag: &mut Drag, viewport: Option<f32>, tx
     }
 }
 
-fn on_key(s: &mut State, side: Side, event: &KeyEvent, viewport: Option<f32>) -> bool {
+fn on_key(s: &mut State, side: Side, event: &KeyEvent, viewport: f32) -> bool {
     if event.mods.cmd || event.mods.ctrl || event.mods.alt {
         return false;
     }
@@ -223,7 +221,7 @@ pub fn top_line(s: &State, theme: &Colors, side: Side) -> Option<El> {
 
 /// The draggable divider flush against the inner edge of `side`'s sidebar slot.
 pub fn handle(s: &State, cx: &Cx<State>, theme: &Colors, side: Side, slot_width: f32) -> El {
-    let viewport = cx.layout("content").map(|[_, _, w, _]| w);
+    let viewport = cx.window_size().0;
     let x = match side {
         Side::Left => (slot_width - HANDLE_WIDTH).max(0.0),
         Side::Right => 0.0,
