@@ -397,6 +397,49 @@ fn open_todays_note_creates_it_empty_and_keeps_an_existing_one() {
 }
 
 #[test]
+fn cmd_d_and_new_tab_open_todays_note_when_daily_notes_are_on() {
+    let today = note_of(&Zoned::now());
+    let dir = vault();
+
+    // Off: no new-tab option and ⌘D does nothing.
+    let mut rt = open(&dir, false, false, false);
+    assert!(rt.find("welcome").is_some());
+    assert!(rt.find("welcome-daily").is_none());
+    command(&mut rt, 'd');
+    assert!(!dir.0.join(&today).exists());
+    assert_eq!(rt.state.active_relative(), None);
+    assert!(rt.find("welcome").is_some());
+
+    // On: ⌘D is the default shortcut and the new tab offers it.
+    let mut rt = open(&dir, true, false, false);
+    let idx = crate::commands::all()
+        .iter()
+        .position(|c| c.id == "open-today")
+        .unwrap();
+    assert_eq!(rt.state.ui.keymap.keycaps(idx), ["⌘", "D"]);
+    assert!(rt.find("welcome").is_some());
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some("welcome-daily"))
+        .expect("welcome-daily button");
+    assert_eq!(row.label.as_deref(), Some("Open today’s daily note"));
+
+    rt.click("welcome-daily");
+    rt.frame(DT);
+    assert!(dir.0.join(&today).exists());
+    assert_eq!(rt.state.active_relative().as_deref(), Some(today.as_str()));
+    typed(&mut rt, "from click");
+
+    // Closing back to the empty view and pressing ⌘D reopens it.
+    command(&mut rt, 'w');
+    assert!(rt.find("welcome-daily").is_some());
+    command(&mut rt, 'd');
+    assert_eq!(rt.state.active_relative().as_deref(), Some(today.as_str()));
+    assert_eq!(text(&rt), "from click");
+}
+
+#[test]
 fn the_switches_save_and_the_log_waits_for_daily_notes() {
     let dir = vault();
     let mut rt = open(&dir, false, false, false);

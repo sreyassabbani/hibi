@@ -516,7 +516,19 @@ pub fn welcome(s: &State, theme: &Colors, k: &Kit) -> El {
         .child(
             action("welcome-new", "Create a new page", "new", &icons::FILE_PLUS)
                 .on_press(State::new_note),
-        )
+        );
+    if crate::daily::enabled(s) {
+        actions = actions.child(
+            action(
+                "welcome-daily",
+                "Open today’s daily note",
+                "open-today",
+                &icons::CALENDAR,
+            )
+            .on_press(crate::daily::open_today),
+        );
+    }
+    actions = actions
         .child(
             action(
                 "welcome-workspace",

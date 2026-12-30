@@ -246,9 +246,10 @@ are none.
   `in 3 days` or `dec 14`, or a date such as `12.20`. Accepting writes the date.
 - **Quick Open** finds days by the same names, and opens or creates their notes.
   A note whose name starts with what you typed comes first.
-- **Open today’s daily note** creates the note empty if it is missing. It has no
-  shortcut until you record one in **Settings → Hotkeys**. The shortcut is the
-  same in every workspace, and can be recorded while the open one has daily notes.
+- **Open today’s daily note** (`⌘D`) creates the note empty if it is missing.
+  It is available and shown on a new tab while the open workspace has daily
+  notes, and its shortcut can be changed in **Settings → Hotkeys**. The
+  shortcut is the same in every workspace.
 
 **Daily log** ends today's note with the notes created, modified and deleted
 today, as `%% LIST CREATED %%`, `%% LIST MODIFIED %%` and `%% LIST DELETED %%`

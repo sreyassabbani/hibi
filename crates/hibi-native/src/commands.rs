@@ -296,7 +296,7 @@ static COMMANDS: &[Command] = &{
             "Open Today’s Daily Note",
             "file",
             "Open today’s daily note",
-            "",
+            "mod+d",
             guarded!(crate::daily::open_today),
         ),
         command(

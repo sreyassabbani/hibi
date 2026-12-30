@@ -553,6 +553,12 @@ fn app(mut state: State) -> App<State> {
             }),
             ("preview-math", preview::math),
             ("daily", daily::scene),
+            ("daily-new-tab", |s| {
+                daily::scene(s);
+                let tab = session::Tab::Blank(0);
+                s.tabs.push(tab);
+                s.active = Some(tab);
+            }),
             ("file-icons", |s| {
                 s.workspace_scene(false);
                 let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
