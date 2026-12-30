@@ -1,9 +1,11 @@
 //! The Markdown source: every character shown and where it was typed, colored by what it means.
 //! Code and math are monospace, as in the formatted view when the caret is in them.
 
+use hibi_lezer_md::Span as Node;
 use rune::Span;
 
 use super::{Ctx, EM, Preview, Window, heading_level};
+use crate::blocks::BlockTree as Tree;
 use crate::color;
 use crate::session::State;
 
@@ -14,16 +16,41 @@ impl Preview {
     /// The source of an open note. Token colors are found only in `window`.
     pub fn source(s: &State, index: usize, window: Window, theme: &hibi_theme::Colors) -> Self {
         let note = &s.notes[index];
-        let nowhere = usize::MAX..usize::MAX;
-        let mut cx = Ctx::new(
+        let typst = s.typst_display_math(index);
+        Self::source_nodes(
             &note.edit.text,
             note.nodes(),
             note.tree_index(),
-            nowhere,
+            typst,
+            window,
             theme,
-        );
-        cx.out.window = window;
+        )
+    }
+
+    /// The source of another text of note `index`, such as an earlier version.
+    pub fn source_of(
+        s: &State,
+        index: usize,
+        text: &str,
+        nodes: &[Node],
+        theme: &hibi_theme::Colors,
+    ) -> Self {
         let typst = s.typst_display_math(index);
+        let tree = Tree::new(nodes);
+        Self::source_nodes(text, nodes, &tree, typst, Window::everything(), theme)
+    }
+
+    fn source_nodes(
+        text: &str,
+        nodes: &[Node],
+        tree: &Tree,
+        typst: bool,
+        window: Window,
+        theme: &hibi_theme::Colors,
+    ) -> Self {
+        let nowhere = usize::MAX..usize::MAX;
+        let mut cx = Ctx::new(text, nodes, tree, nowhere, theme);
+        cx.out.window = window;
         for i in 0..cx.nodes.len() {
             cx.source_node(i, if typst { "typst" } else { "latex" });
         }

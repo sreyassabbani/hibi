@@ -262,7 +262,6 @@ fn digits(file: &FileDiff) -> usize {
 }
 
 struct Palette {
-    bg: Color,
     ink: Color,
     muted: Color,
     faint: Color,
@@ -284,7 +283,6 @@ impl Palette {
         let removed = color(theme.status_danger);
         let mono = Family::Named(type_scale::FONT_MONO);
         Self {
-            bg,
             ink: color(theme.ink),
             muted: color(theme.muted),
             faint: color(theme.muted).alpha(0.72),

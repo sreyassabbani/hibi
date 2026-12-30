@@ -19,6 +19,7 @@ mod helix;
 mod history;
 mod history_diff;
 mod history_points;
+mod history_view;
 mod icons;
 mod incremental;
 mod justfile;
@@ -448,6 +449,8 @@ fn app(mut state: State) -> App<State> {
             ("history-steps", history::steps_scene),
             ("history-git", history::git_scene),
             ("history-unfolded", history::unfolded_scene),
+            ("history-rendered", history::rendered_scene),
+            ("history-source", history::source_scene),
             ("recovery", recovery::scene),
             ("split", panes::split_scene),
             ("split-resized", panes::resized_scene),

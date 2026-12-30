@@ -13,11 +13,12 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use hibi_lezer_md::Parser;
 use hibi_theme::{Colors, metrics, type_scale};
 use hibi_workspace::git::{self, FileHistory};
 use rune::{
-    Cx, El, Family, Key, KeyEvent, ScrollSpec, Span, TextEdit, TextStyle, Tx, WakeKey, col, rich,
-    row, spacer, text,
+    Cx, El, Family, Key, KeyEvent, Mods, ScrollSpec, Span, TextEdit, TextStyle, Tx, WakeKey, col,
+    rich, row, spacer, text,
 };
 use rune_kit::diff::FileDiff;
 use rune_kit::{
@@ -26,6 +27,7 @@ use rune_kit::{
 
 use crate::history_diff;
 use crate::history_points as points;
+use crate::history_view::{self, Mode};
 use crate::palette::{dialog, hint, hint_bar, marked, query_field, search_bar, selection};
 use crate::peek;
 use crate::sidebar::search::{fold, match_range};
@@ -41,7 +43,6 @@ const GAP_MS: u128 = 180_000;
 const QUERY: &str = "history-query";
 const LIST: &str = "history-entries";
 const PREVIEW: &str = "history-preview-pane";
-const DIFF_SCROLL: &str = "history-diff/scroll";
 const WAKE: WakeKey = WakeKey::new(0x4849_4853);
 const ROW_HEIGHT: f32 = 50.0;
 /// What a commit made by an automatic backup is listed as, in italics.
@@ -52,6 +53,8 @@ const STALE: &str = "The note changed while History was open. Open it again.";
 pub struct History {
     pub folder: Option<PathBuf>,
     panel: Option<Panel>,
+    /// What the preview shows, for this and every later version.
+    mode: Mode,
     /// Previews show the unchanged lines too, for this and every later version.
     show_unmodified: bool,
     /// Asking before every note's undo steps go.
@@ -81,6 +84,8 @@ struct Panel {
     /// Index into `matches`.
     selected: Option<usize>,
     diff: history_diff::Diff,
+    /// The selected version's own text.
+    version: Option<history_view::Version>,
     preview_same: bool,
     preview_stats: Option<(usize, usize)>,
     /// The note as the entries were read.
@@ -599,13 +604,15 @@ fn apply_filter(panel: &mut Panel) {
 
 fn clear_preview(panel: &mut Panel) {
     panel.diff.clear();
+    panel.version = None;
     panel.preview_same = false;
     panel.preview_stats = None;
     panel.git_preview_error = None;
     panel.git_preview_job = None;
 }
 
-fn set_diff(panel: &mut Panel, path: &str, current: &str, target: &str) {
+fn set_diff(panel: &mut Panel, parser: &Parser, path: &str, current: &str, target: &str) {
+    panel.version = Some(history_view::Version::new(target, parser));
     if current == target {
         panel.diff.clear();
         panel.preview_same = true;
@@ -666,6 +673,7 @@ fn new_panel(s: &State, index: usize) -> Panel {
         matches: Vec::new(),
         selected: None,
         diff: history_diff::Diff::default(),
+        version: None,
         preview_same: false,
         preview_stats: None,
         revision: 0,
@@ -887,6 +895,18 @@ pub fn steps_scene(s: &mut State) {
     select(s, 2, None);
 }
 
+/// [`git_scene`] showing the version itself, rendered.
+pub fn rendered_scene(s: &mut State) {
+    git_scene(s);
+    s.history.mode = Mode::Rendered;
+}
+
+/// [`git_scene`] showing the version's source.
+pub fn source_scene(s: &mut State) {
+    git_scene(s);
+    s.history.mode = Mode::Source;
+}
+
 /// [`git_scene`] with the unmodified lines showing.
 pub fn unfolded_scene(s: &mut State) {
     git_scene(s);
@@ -990,11 +1010,11 @@ fn select(s: &mut State, at: usize, tx: Option<&mut Tx>) {
 
     match target {
         Target::Step(step) | Target::Point(step) => match note.tree.text_of(step) {
-            Some(target_text) => set_diff(panel, file_name, current, &target_text),
+            Some(target_text) => set_diff(panel, &s.parser, file_name, current, &target_text),
             None => panel.error = Some(STALE.into()),
         },
         Target::Version(ver_idx) => match read(&panel.versions[ver_idx]) {
-            Ok(version) => set_diff(panel, file_name, current, &version),
+            Ok(version) => set_diff(panel, &s.parser, file_name, current, &version),
             Err(err) => {
                 panel.selected = None;
                 clear_preview(panel);
@@ -1014,7 +1034,7 @@ fn select(s: &mut State, at: usize, tx: Option<&mut Tx>) {
             }
             if let Some(version) = panel.git_cache.get(&commit_idx).cloned() {
                 let path = commit.path.clone();
-                set_diff(panel, &path, current, &version);
+                set_diff(panel, &s.parser, &path, current, &version);
                 return;
             }
             let (root, hash, path) = (
@@ -1206,6 +1226,16 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(panel) = &s.history.panel else {
         return false;
     };
+    if event.mods == Mods::CMD
+        && let Some(mode) = Mode::ALL
+            .into_iter()
+            .find(|mode| event.key == Key::Command(mode.button().3))
+    {
+        if mode != Mode::Rendered || s.notes[panel.note].is_formatted() {
+            s.history.mode = mode;
+        }
+        return true;
+    }
     if event.key == Key::Escape {
         close(s, tx);
         return true;
@@ -1223,7 +1253,8 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Home => Some(0),
         Key::End => Some(last),
         Key::PageDown | Key::PageUp => {
-            tx.scroll_page(DIFF_SCROLL, if event.key == Key::PageDown { 1 } else { -1 });
+            let scroller = shown_mode(s, panel).scroller();
+            tx.scroll_page(scroller, if event.key == Key::PageDown { 1 } else { -1 });
             return true;
         }
         // As in a tree, Left goes to the item holding this one, Right to the first it holds.
@@ -1429,6 +1460,14 @@ fn expand_gap(s: &mut State, gap: usize) {
     }
 }
 
+/// The chosen mode, or source for a note that has nothing to render.
+fn shown_mode(s: &State, panel: &Panel) -> Mode {
+    match s.history.mode {
+        Mode::Rendered if !s.notes[panel.note].is_formatted() => Mode::Source,
+        mode => mode,
+    }
+}
+
 fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
     let muted = color(theme.muted);
     let loading = panel.git_preview_job.is_some();
@@ -1453,6 +1492,10 @@ fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
         message(msg.clone())
     } else if panel.selected.is_none() {
         message("Choose a version to see what returning to it changes.".into())
+    } else if let Some(version) = &panel.version
+        && shown_mode(s, panel) != Mode::Changes
+    {
+        history_view::page(s, panel.note, version, shown_mode(s, panel), theme, k)
     } else if panel.preview_same {
         message("The text is the same as now.".into())
     } else {
@@ -1503,6 +1546,23 @@ fn empty(s: &State, panel: &Panel, height: f32, theme: &Colors) -> El {
         height,
         s.ui.prefs.lowercase_ui,
         theme,
+    )
+}
+
+fn mode_buttons(s: &State, panel: &Panel, k: &Kit) -> El {
+    let shown = shown_mode(s, panel);
+    let formatted = s.notes[panel.note].is_formatted();
+    row().key("history-show").gap(2.0).center_y().children(
+        Mode::ALL
+            .into_iter()
+            .filter(|&mode| formatted || mode != Mode::Rendered)
+            .map(|mode| {
+                let (key, name, glyph, digit) = mode.button();
+                let label = format!("{} (⌘{digit})", ui::case(s.ui.prefs.lowercase_ui, name));
+                ui::tool(key, &label, glyph, shown == mode, k)
+                    .preserve_focus_on_press(true)
+                    .on_press(move |s: &mut State, _tx: &mut Tx| s.history.mode = mode)
+            }),
     )
 }
 
@@ -1603,7 +1663,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
                 diff_counts(panel.preview_stats, theme)
                     .map(|counts| counts.key("history-diff-counts")),
             )
-            .child(
+            .children((shown_mode(s, panel) == Mode::Changes).then(|| {
                 IconButton::new(&icons::CHEVRONS_UP_DOWN)
                     .help(ui::case(
                         lower,
@@ -1620,8 +1680,9 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
                         s.history.show_unmodified = !s.history.show_unmodified;
                     })
                     .build(k)
-                    .key("history-unmodified"),
-            )
+                    .key("history-unmodified")
+            }))
+            .child(mode_buttons(s, panel, k))
             .child(
                 Button::new(ui::case(lower, action_label))
                     .variant(ButtonVariant::Submit)

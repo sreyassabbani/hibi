@@ -756,3 +756,50 @@ fn command_g_opens_version_history_for_the_note_in_use() {
     press(&mut rt, Key::Escape);
     assert!(!rt.state.history.open());
 }
+
+#[test]
+fn the_preview_switches_between_changes_the_rendered_version_and_its_source() {
+    let dir = fixture();
+    let root = dir.0.join("workspace");
+    run_git(&root, &["init", "-q"]);
+    dir.file("workspace/Alpha.md", "# Old title\n\n**bold** words\n");
+    run_git(&root, &["add", "Alpha.md"]);
+    run_git(&root, &["commit", "-q", "-m", "first"]);
+    dir.file("workspace/Alpha.md", "# New title\n");
+
+    let mut rt = open(&dir, false);
+    right_click(&mut rt, "Alpha.md");
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "git history", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    click(&mut rt, "history-git-0");
+    wait_for(&mut rt, "the diff", |rt| {
+        rt.find("history-diff-line-removed-1").is_some()
+    });
+
+    click(&mut rt, "history-show-rendered");
+    assert!(rt.find("history-diff-line-removed-1").is_none());
+    assert!(rt.find("history-unmodified").is_none());
+    let field = element(&rt, "history-version-text");
+    assert!(field.text.unwrap().contains("Old title"));
+
+    command(&mut rt, '3');
+    assert!(rt.find("history-source").is_some());
+    command(&mut rt, '1');
+    assert!(rt.find("history-diff-line-removed-1").is_some());
+
+    // The choice is kept, and Return still restores what is shown.
+    command(&mut rt, '2');
+    press(&mut rt, Key::Escape);
+    command(&mut rt, 'g');
+    wait_for(&mut rt, "git history again", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    click(&mut rt, "history-git-0");
+    wait_for(&mut rt, "the rendered version", |rt| {
+        rt.find("history-rendered").is_some()
+    });
+    click(&mut rt, "history-restore");
+    assert!(text(&rt).contains("Old title"));
+}
