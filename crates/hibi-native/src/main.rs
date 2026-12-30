@@ -17,6 +17,7 @@ mod frontmatter;
 mod frontmatter_panel;
 mod helix;
 mod history;
+mod history_diff;
 mod history_points;
 mod icons;
 mod incremental;
@@ -155,7 +156,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.recovery.offering() {
         recovery::overlay(s, theme, cx.window_size(), &kit, &mut overlays);
     } else if s.history.open() {
-        history::overlay(s, cx.window_size(), &kit, &mut overlays);
+        history::overlay(s, cx, theme, &kit, &mut overlays);
     } else if s.properties.is_some() {
         frontmatter_panel::overlay(s, &kit, &mut overlays);
     } else if s.export.dialog.is_some() {
@@ -364,7 +365,9 @@ fn app(mut state: State) -> App<State> {
                 s.error = Some(err.clone());
             }
             let offered = settings::offer::poll(s, now, tx);
+            let hist = history::poll(s, now, tx);
             sidebar::poll(s, now, tx)
+                || hist
                 || offered
                 || workspace
                 || synced
@@ -443,6 +446,8 @@ fn app(mut state: State) -> App<State> {
             ("side-by-side", panes::beside_scene),
             ("history", history::points_scene),
             ("history-steps", history::steps_scene),
+            ("history-git", history::git_scene),
+            ("history-unfolded", history::unfolded_scene),
             ("recovery", recovery::scene),
             ("split", panes::split_scene),
             ("split-resized", panes::resized_scene),

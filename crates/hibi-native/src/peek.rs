@@ -37,12 +37,16 @@ const WAKE: WakeKey = WakeKey::new(0x4849_504b);
 const NOTICE_WAKE: WakeKey = WakeKey::new(0x4849_504e);
 
 const NOTICE_SECS: f64 = 2.5;
-const WIDTH: f32 = 920.0;
+pub(crate) const WIDTH: f32 = 920.0;
 /// How much of the panel lists lines. The rest shows the note.
-const LIST_SHARE: f32 = 0.38;
-const HEADING_HEIGHT: f32 = 30.0;
+pub(crate) const LIST_SHARE: f32 = 0.38;
+pub(crate) const HEADING_HEIGHT: f32 = 30.0;
 /// The space over each note's name but the first.
-const NOTE_GAP: f32 = 6.0;
+pub(crate) const NOTE_GAP: f32 = 6.0;
+
+pub(crate) fn panel_height(window_height: f32) -> f32 {
+    (window_height * 0.58).clamp(200.0, 480.0)
+}
 /// How far around a line its note is shown, in bytes. The preview is drawn whole.
 const AROUND: usize = 6 * 1024;
 /// How many neighbor excerpts stay parsed for instant stepping between backlinks.
@@ -670,8 +674,28 @@ fn open(s: &mut State, right: bool, tx: &mut Tx) {
     }
 }
 
-fn small() -> TextStyle {
+pub(crate) fn small() -> TextStyle {
     TextStyle::new(type_scale::XS, 400.0).family(SANS).lh(16.0)
+}
+
+pub(crate) fn section_heading(title: El, detail: Option<&str>, theme: &Colors) -> El {
+    row()
+        .w_full()
+        .h(HEADING_HEIGHT)
+        .px(10.0)
+        .gap(metrics::SPACE_2)
+        .center_y()
+        .child(title)
+        .children(detail.filter(|d| !d.is_empty()).map(|detail| {
+            ui::path(
+                text(detail.to_owned()).font(small()),
+                0..detail.len(),
+                theme,
+            )
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+        }))
 }
 
 /// A note's name over its lines, with its folder beside it.
@@ -683,23 +707,11 @@ fn heading(s: &State, source: &Source, words: &[String], theme: &Colors) -> El {
         ..UI
     };
     let (ink, accent) = (color(theme.ink), color(theme.accent));
-    row()
-        .w_full()
-        .h(HEADING_HEIGHT)
-        .px(10.0)
-        .gap(metrics::SPACE_2)
-        .center_y()
-        .child(marked(name, &marks(name, words), style, ink, accent))
-        .children((!folder.is_empty()).then(|| {
-            ui::path(
-                text(folder.to_owned()).font(small()),
-                0..folder.len(),
-                theme,
-            )
-            .truncate()
-            .shrink()
-            .min_w(0.0)
-        }))
+    section_heading(
+        marked(name, &marks(name, words), style, ink, accent),
+        (!folder.is_empty()).then_some(folder),
+        theme,
+    )
 }
 
 fn line_row(s: &State, at: usize, line: &Line, words: &[String], theme: &Colors) -> El {
@@ -806,6 +818,46 @@ fn page(s: &State, line: &Line, excerpt: &Excerpt, theme: &Colors) -> El {
         .inert()
 }
 
+pub(crate) fn empty_panel(
+    glyph: &'static rune::Icon,
+    title: &str,
+    detail: &str,
+    detail_key: Option<&'static str>,
+    height: f32,
+    lower: bool,
+    theme: &Colors,
+) -> El {
+    let muted = color(theme.muted);
+    col()
+        .role("status")
+        .w_full()
+        .h(height)
+        .min_h(0.0)
+        .center()
+        .gap(metrics::SPACE_1)
+        .child(
+            icon(glyph, metrics::SPACE_6)
+                .color(muted)
+                .mb(metrics::SPACE_2)
+                .a11y_hidden(),
+        )
+        .child(
+            text(ui::case(lower, title))
+                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
+                .color(color(theme.ink)),
+        )
+        .children((!detail.is_empty()).then(|| {
+            let mut line = text(ui::case(lower, detail)).font(UI).color(muted);
+            if let Some(key) = detail_key {
+                line = line.key(key);
+            }
+            match detail.find("[[") {
+                Some(i) => ui::code(line, i..i + 2, theme),
+                None => line,
+            }
+        }))
+}
+
 /// Keep the field and footer still while the worker runs and when a filter
 /// narrows to zero. Empty panels show the scope instead of unavailable actions.
 fn empty(s: &State, height: f32, theme: &Colors) -> El {
@@ -836,53 +888,24 @@ fn empty(s: &State, height: f32, theme: &Colors) -> El {
             "Clear the filter to see all backlinks.",
         )
     };
-    let lower = s.ui.prefs.lowercase_ui;
-    let muted = color(theme.muted);
     let glyph = if searching {
         &icons::FILE_SEARCH
     } else {
         &icons::LINK
     };
-    col()
-        .key("peek-empty")
-        .role("status")
-        .w_full()
-        .h(height)
-        .min_h(0.0)
-        .center()
-        .gap(metrics::SPACE_1)
-        .child(
-            icon(glyph, metrics::SPACE_6)
-                .color(muted)
-                .mb(metrics::SPACE_2)
-                .a11y_hidden(),
-        )
-        .child(
-            text(ui::case(lower, title))
-                .font(TextStyle::new(type_scale::HEADING, 500.0).family(SANS))
-                .color(color(theme.ink)),
-        )
-        .children((!detail.is_empty()).then(|| {
-            let line = text(ui::case(lower, detail)).font(UI).color(muted);
-            match detail.find("[[") {
-                Some(i) => ui::code(line, i..i + 2, theme),
-                None => line,
-            }
-        }))
+    empty_panel(
+        glyph,
+        title,
+        detail,
+        None,
+        height,
+        s.ui.prefs.lowercase_ui,
+        theme,
+    )
+    .key("peek-empty")
 }
 
-fn scope(s: &State, theme: &Colors) -> El {
-    let (glyph, name) = if let Some(path) = &s.peek.target {
-        (
-            &icons::LINK,
-            ui::display_name(path, s.ui.prefs.hide_md_extensions),
-        )
-    } else {
-        (
-            &icons::FOLDER,
-            s.workspace.as_ref().map_or("", |ws| ws.name.as_str()),
-        )
-    };
+pub(crate) fn scope_badge(glyph: &'static rune::Icon, name: &str, theme: &Colors) -> El {
     let muted = color(theme.muted);
     row()
         .key("peek-scope")
@@ -899,6 +922,21 @@ fn scope(s: &State, theme: &Colors) -> El {
                 .shrink()
                 .min_w(0.0),
         )
+}
+
+fn scope(s: &State, theme: &Colors) -> El {
+    let (glyph, name) = if let Some(path) = &s.peek.target {
+        (
+            &icons::LINK,
+            ui::display_name(path, s.ui.prefs.hide_md_extensions),
+        )
+    } else {
+        (
+            &icons::FOLDER,
+            s.workspace.as_ref().map_or("", |ws| ws.name.as_str()),
+        )
+    };
+    scope_badge(glyph, name, theme)
 }
 
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
@@ -955,7 +993,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         k,
     );
 
-    let height = (cx.window_size().1 * 0.58).clamp(200.0, 480.0);
+    let height = panel_height(cx.window_size().1);
     let width = (cx.window_size().0 - 32.0).min(WIDTH);
     let body = if let Some(line) = peek.chosen() {
         let lines = col()

@@ -56,6 +56,11 @@ fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
         .unwrap_or_else(|| panic!("no {key}"))
 }
 
+/// The text shown inside the preview pane (whether a plain status message or diff rows).
+fn preview_text(rt: &Runtime<State>) -> String {
+    label(rt, "history-preview")
+}
+
 /// The keys of the entries the list shows, top to bottom.
 fn entries(rt: &Runtime<State>) -> Vec<String> {
     let mut found: Vec<(f32, String)> = rt
@@ -63,9 +68,14 @@ fn entries(rt: &Runtime<State>) -> Vec<String> {
         .iter()
         .filter_map(|e| {
             let key = e.key.as_deref()?;
-            let entry = ["history-step-", "history-point-", "history-version-"]
-                .iter()
-                .any(|kind| key.starts_with(kind));
+            let entry = [
+                "history-step-",
+                "history-point-",
+                "history-version-",
+                "history-git-",
+            ]
+            .iter()
+            .any(|kind| key.starts_with(kind));
             entry.then(|| (e.target[1], key.to_owned()))
         })
         .collect();
@@ -131,7 +141,7 @@ fn an_abandoned_branch_is_listed_returned_to_and_kept_across_a_restart() {
     find_entry(&rt, "Pause");
     // Returning to a point is one new edit, which undo takes back.
     click(&mut rt, &stopped);
-    let preview = element(&rt, "history-preview").text.unwrap();
+    let preview = preview_text(&rt);
     assert!(preview.contains("first thought") && preview.contains("different direction"));
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), abandoned);
@@ -141,13 +151,13 @@ fn an_abandoned_branch_is_listed_returned_to_and_kept_across_a_restart() {
 
     // All steps moves along the branches, and undo and redo follow the one gone to.
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     let current_key = find_entry(&rt, "Current");
     assert!(label(&rt, "history-step--1").contains("Oldest kept text"));
     // The abandoned branch is the steps that added the second thought.
     click(&mut rt, "history-step-1");
     assert_ne!("history-step-1", current_key);
-    click(&mut rt, "history-go-to-step");
+    click(&mut rt, "history-jump");
     assert_eq!(text(&rt), abandoned);
     command(&mut rt, 'z');
     assert_eq!(text(&rt), "# Alpha\n");
@@ -169,18 +179,16 @@ fn an_abandoned_branch_is_listed_returned_to_and_kept_across_a_restart() {
     redo(&mut rt);
     assert_eq!(text(&rt), abandoned);
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     let other = entries(&rt)
         .into_iter()
         .find(|key| {
             click(&mut rt, key);
-            element(&rt, "history-preview")
-                .text
-                .is_some_and(|t| t.contains("different direction"))
+            preview_text(&rt).contains("different direction")
         })
         .expect("the other branch is still listed");
     click(&mut rt, &other);
-    click(&mut rt, "history-go-to-step");
+    click(&mut rt, "history-jump");
     assert_eq!(text(&rt), current);
     command(&mut rt, 'z');
     assert_eq!(text(&rt), "# Alpha\n");
@@ -193,20 +201,20 @@ fn the_list_is_driven_by_the_keyboard_and_says_when_it_is_empty() {
     history(&mut rt);
     assert_eq!(
         element(&rt, "history-empty").text.unwrap(),
-        "Points to return to appear as you edit and save this note."
+        "Saved versions, Git commits, and edit checkpoints appear here as you edit and save this note."
     );
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     assert_eq!(
         element(&rt, "history-empty").text.unwrap(),
-        "This note has no undo steps yet."
+        "Your edits and undo branches appear here as you edit this note."
     );
-    click(&mut rt, "history-cancel");
+    click(&mut rt, "palette-close");
 
     let (abandoned, current) = branch(&mut rt);
     history(&mut rt);
-    click(&mut rt, "history-steps");
-    // The current step is chosen, so there is nothing to go to.
-    assert!(element(&rt, "history-go-to-step").disabled);
+    click(&mut rt, "history-undo-tree");
+    // The current step is chosen, so there is nothing to jump to.
+    assert!(element(&rt, "history-jump").disabled);
     press(&mut rt, Key::Home);
     assert!(label(&rt, "history-step--1").contains("Oldest kept text"));
     press(&mut rt, Key::Down);
@@ -215,7 +223,7 @@ fn the_list_is_driven_by_the_keyboard_and_says_when_it_is_empty() {
     assert!(!rt.state.history.open());
     assert_eq!(text(&rt), abandoned);
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     press(&mut rt, Key::End);
     press(&mut rt, Key::Enter);
     assert_eq!(text(&rt), current);
@@ -260,7 +268,7 @@ fn saved_versions_sit_beside_points_and_mark_what_they_hold() {
     let labels: Vec<String> = entries(&rt).iter().map(|key| label(&rt, key)).collect();
     // The saved state is listed once, as its version; so is the text before the save.
     assert_eq!(labels.len(), 2, "{labels:#?}");
-    assert!(labels.iter().all(|l| l.ends_with("· Saved version")));
+    assert!(labels.iter().all(|l| l.starts_with("Saved version")));
     click(&mut rt, "history-version-0");
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), saved);
@@ -291,7 +299,7 @@ fn a_reload_while_history_is_open_leaves_old_entries_unusable() {
     branch(&mut rt);
     command(&mut rt, 's');
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     std::fs::write(dir.0.join("workspace/Alpha.md"), "Another app's text.\n").unwrap();
     rt.update(|s, _| {
         s.reload_from_disk(0);
@@ -333,10 +341,10 @@ fn vim_undo_and_redo_keep_the_same_branches() {
     press(&mut rt, Key::Escape);
     let current = text(&rt);
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     assert!(entries(&rt).len() >= 4, "{:?}", entries(&rt));
     click(&mut rt, "history-step-1");
-    click(&mut rt, "history-go-to-step");
+    click(&mut rt, "history-jump");
     assert_eq!(text(&rt), "Alpha\n");
     key(&mut rt, "u");
     assert_eq!(text(&rt), " Alpha\n");
@@ -357,9 +365,9 @@ fn both_panes_of_a_split_share_one_history() {
     settle(&mut rt);
     let (abandoned, current) = branch(&mut rt);
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     assert_eq!(entries(&rt).len(), 4);
-    click(&mut rt, "history-cancel");
+    click(&mut rt, "palette-close");
     assert_eq!(*rt.state.notes[0].tree.text, current);
     assert!(rt.state.notes[0].tree.text_of(Some(1)).as_deref() == Some(abandoned.as_str()));
 }
@@ -397,7 +405,7 @@ fn a_damaged_history_file_never_blocks_opening_a_note() {
         assert_eq!(rt.state.notes[0].edit.history_len(), (0, 0));
         assert!(rt.state.notes[0].tree.steps.is_empty());
         history(&mut rt);
-        click(&mut rt, "history-cancel");
+        click(&mut rt, "palette-close");
         type_text(&mut rt, "x");
         command(&mut rt, 'z');
         assert_eq!(text(&rt), saved);
@@ -431,9 +439,9 @@ fn undo_history_from_an_earlier_build_still_loads() {
     command(&mut rt, 'z');
     assert_eq!(text(&rt), "# Alpha\n");
     history(&mut rt);
-    click(&mut rt, "history-steps");
+    click(&mut rt, "history-undo-tree");
     assert_eq!(entries(&rt).len(), 4);
-    click(&mut rt, "history-cancel");
+    click(&mut rt, "palette-close");
     redo(&mut rt);
     command(&mut rt, 's');
     rt.state.history.writer.flush();
@@ -508,4 +516,243 @@ fn quitting_keeps_every_version_and_the_undo_steps_of_the_last_save() {
     assert_eq!(bodies, saved);
     let tree = std::fs::read_to_string(kept.join("tree.json")).unwrap();
     assert!(tree.contains("Line 3."), "{tree}");
+}
+
+fn run_git(root: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "user.name=Test Author",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?} failed");
+}
+
+fn right_click(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn cmd_k_version_history_loads_git_commits_filters_and_restores_across_renames() {
+    let dir = Dir::new();
+    let root = dir.0.join("workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    run_git(&root, &["init", "-q"]);
+
+    let v1 =
+        "# Essay\n\nOpening paragraph.\n\nOld first thought.\n\nMiddle.\n\nOld second thought.\n";
+    let v2 =
+        "# Essay\n\nOpening paragraph.\n\nNew first thought.\n\nMiddle.\n\nOld second thought.\n";
+    let v3 =
+        "# Essay\n\nOpening paragraph.\n\nNew first thought.\n\nMiddle.\n\nNew second thought.\n";
+
+    dir.file("workspace/Draft.md", v1);
+    run_git(&root, &["add", "Draft.md"]);
+    run_git(&root, &["commit", "-q", "-m", "initial draft"]);
+
+    dir.file("workspace/Draft.md", v2);
+    run_git(&root, &["add", "Draft.md"]);
+    run_git(&root, &["commit", "-q", "-m", "revise first thought"]);
+
+    run_git(&root, &["mv", "Draft.md", "YouTube.md"]);
+    run_git(&root, &["commit", "-q", "-m", "rename to YouTube"]);
+
+    dir.file("workspace/YouTube.md", v3);
+    run_git(&root, &["add", "YouTube.md"]);
+    run_git(&root, &["commit", "-q", "-m", "revise second thought"]);
+
+    let mut rt = open(&dir, false);
+    rt.click("YouTube.md");
+    settle(&mut rt);
+    assert!(rt.state.notes[0].tree.steps.is_empty());
+
+    // Open Version history via Cmd+K, just as a person does.
+    command(&mut rt, 'k');
+    type_text(&mut rt, "version history");
+    press(&mut rt, Key::Enter);
+    wait_for(&mut rt, "git commits", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    settle(&mut rt);
+
+    assert_eq!(entries(&rt).len(), 4);
+    assert!(label(&rt, "history-git-0").contains("revise second thought"));
+    assert!(label(&rt, "history-git-3").contains("initial draft"));
+    // Latest commit matches the unmodified buffer once its revision finishes loading.
+    wait_for(&mut rt, "latest git preview", |rt| {
+        preview_text(rt) != "Loading revision…"
+    });
+    assert_eq!(preview_text(&rt), "The text is the same as now.");
+    assert!(element(&rt, "history-restore").disabled);
+
+    // Selecting the oldest commit (before the rename) previews scattered hunks in DiffView.
+    click(&mut rt, "history-git-3");
+    wait_for(&mut rt, "oldest git diff", |rt| {
+        preview_text(rt).contains("Old first thought")
+    });
+    let preview = preview_text(&rt);
+    assert!(preview.contains("Old first thought"));
+    assert!(preview.contains("Old second thought"));
+    assert!(preview.contains("unmodified line"));
+
+    // Filtering narrows the list by commit message and restores when chosen.
+    click(&mut rt, "history-query");
+    type_text(&mut rt, "initial");
+    assert_eq!(entries(&rt), ["history-git-3"]);
+    assert_eq!(element(&rt, "history-count").text.unwrap(), "1 of 4");
+    click(&mut rt, "history-restore");
+    assert!(!rt.state.history.open());
+    assert_eq!(text(&rt), v1);
+
+    // Restoring a Git commit is a single undoable edit.
+    command(&mut rt, 'z');
+    assert_eq!(text(&rt), v3);
+}
+
+#[test]
+fn right_clicking_file_tab_or_page_title_opens_version_history() {
+    let dir = fixture();
+    let root = dir.0.join("workspace");
+    run_git(&root, &["init", "-q"]);
+    dir.file("workspace/Alpha.md", "# Alpha\n\nfirst\n");
+    run_git(&root, &["add", "Alpha.md"]);
+    run_git(&root, &["commit", "-q", "-m", "alpha initial"]);
+    dir.file("workspace/Alpha.md", "# Alpha\n\nsecond\n");
+    run_git(&root, &["add", "Alpha.md"]);
+    run_git(&root, &["commit", "-q", "-m", "alpha second"]);
+
+    let mut rt = open(&dir, false);
+    // 1. File explorer row (even before the file is open).
+    right_click(&mut rt, "Alpha.md");
+    assert!(rt.find("menu-history").is_some());
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "explorer git history", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    assert_eq!(rt.state.active_relative().as_deref(), Some("Alpha.md"));
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.history.open());
+
+    // 2. Tab context menu.
+    right_click(&mut rt, "t-note-0");
+    assert!(rt.find("menu-history").is_some());
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "tab git history", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.history.open());
+
+    // 3. Inline page title context menu (with sidebar closed too).
+    command(&mut rt, '/');
+    settle(&mut rt);
+    right_click(&mut rt, "note-title");
+    assert!(rt.find("menu-history").is_some());
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "title git history", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.history.open());
+}
+
+#[test]
+fn pressing_a_fold_row_in_the_diff_shows_the_lines_it_hides() {
+    let dir = fixture();
+    let root = dir.0.join("workspace");
+    run_git(&root, &["init", "-q"]);
+    let lines: String = (1..=12).map(|n| format!("line {n}\n")).collect();
+    dir.file("workspace/Alpha.md", &lines);
+    run_git(&root, &["add", "Alpha.md"]);
+    run_git(&root, &["commit", "-q", "-m", "long"]);
+    dir.file("workspace/Alpha.md", &lines.replace("line 12", "last line"));
+
+    let mut rt = open(&dir, false);
+    right_click(&mut rt, "Alpha.md");
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "git history", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    click(&mut rt, "history-git-0");
+    wait_for(&mut rt, "the diff", |rt| {
+        rt.find("history-diff-gap-0").is_some()
+    });
+    assert!(rt.find("history-diff-line-context-1").is_none());
+
+    click(&mut rt, "history-diff-gap-0");
+    assert!(rt.find("history-diff-gap-0").is_none());
+    assert!(rt.find("history-diff-line-context-1").is_some());
+
+    // The footer toggle unfolds every version, also after History is opened again.
+    press(&mut rt, Key::Escape);
+    right_click(&mut rt, "Alpha.md");
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "git history again", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    click(&mut rt, "history-git-0");
+    wait_for(&mut rt, "the folded diff", |rt| {
+        rt.find("history-diff-gap-0").is_some()
+    });
+    click(&mut rt, "history-unmodified");
+    assert!(rt.find("history-diff-gap-0").is_none());
+    assert!(rt.find("history-diff-line-context-1").is_some());
+    press(&mut rt, Key::Escape);
+    right_click(&mut rt, "Alpha.md");
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "git history once more", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    click(&mut rt, "history-git-0");
+    wait_for(&mut rt, "the unfolded diff", |rt| {
+        rt.find("history-diff-line-context-1").is_some()
+    });
+    click(&mut rt, "history-unmodified");
+    assert!(rt.find("history-diff-gap-0").is_some());
+}
+
+#[test]
+fn automatic_vault_backups_are_listed_as_transient_and_found_by_their_message() {
+    let dir = fixture();
+    let root = dir.0.join("workspace");
+    run_git(&root, &["init", "-q"]);
+    run_git(&root, &["add", "Alpha.md"]);
+    let message = "vault backup: 2026-10-12 15:32:16";
+    run_git(&root, &["commit", "-q", "-m", message]);
+
+    let mut rt = open(&dir, false);
+    right_click(&mut rt, "Alpha.md");
+    click(&mut rt, "menu-history");
+    wait_for(&mut rt, "git history", |rt| {
+        rt.find("history-git-0").is_some()
+    });
+    assert!(label(&rt, "history-git-0").starts_with("transient vault backup"));
+
+    click(&mut rt, "history-query");
+    type_text(&mut rt, "15:32");
+    settle(&mut rt);
+    assert_eq!(entries(&rt), ["history-git-0"]);
+}
+
+#[test]
+fn command_g_opens_version_history_for_the_note_in_use() {
+    let dir = fixture();
+    let mut rt = open(&dir, false);
+    click(&mut rt, "Alpha.md");
+    command(&mut rt, 'g');
+    assert!(rt.state.history.open());
+    assert!(rt.find("history-query").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.history.open());
 }

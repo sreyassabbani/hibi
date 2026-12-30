@@ -46,6 +46,7 @@ fn right_clicking_a_file_lists_its_actions_and_escape_closes_the_menu() {
     let mut rt = open(&dir, false);
     right_click(&mut rt, "Alpha.md");
     let file = [
+        "history",
         "rename",
         "duplicate",
         "copy",
@@ -69,9 +70,9 @@ fn right_clicking_a_file_lists_its_actions_and_escape_closes_the_menu() {
 
     right_click(&mut rt, "notes");
     assert_eq!(menu_items(&rt)[..2], ["new-file", "new-folder"]);
-    // A folder has nothing to link to or open the links of.
+    // A folder has no file history and nothing to link to or open the links of.
     let folder: Vec<_> = (file.iter().copied())
-        .filter(|key| !["copy-wikilinks", "open-linked", "switch-linked"].contains(key))
+        .filter(|key| !["history", "copy-wikilinks", "open-linked", "switch-linked"].contains(key))
         .collect();
     assert_eq!(menu_items(&rt)[2..], folder);
     press(&mut rt, Key::Escape);
@@ -415,11 +416,11 @@ fn saved_undo_history_reopens_and_all_steps_moves_the_live_stack() {
     assert_eq!(rt.state.notes[0].edit.history_len(), (1, 0));
     rt.update(crate::history::show);
     settle(&mut rt);
-    rt.click("history-steps");
+    rt.click("history-undo-tree");
     settle(&mut rt);
     rt.click("history-step--1");
     settle(&mut rt);
-    rt.click("history-go-to-step");
+    rt.click("history-jump");
     settle(&mut rt);
     assert_eq!(rt.state.notes[0].edit.text, "# Alpha\n");
     assert_eq!(rt.state.notes[0].edit.history_len(), (0, 1));

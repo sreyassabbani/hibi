@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::git::Git;
 
 use super::{Change, Date, Layout, Lists, Zoned, blocks, entry_target, lists, names};
 
@@ -54,11 +55,6 @@ fn midnight(date: Date, like: &Zoned) -> io::Result<Zoned> {
         .map_err(io::Error::other)
 }
 
-struct Git {
-    program: PathBuf,
-    root: PathBuf,
-}
-
 /// A throwaway copy of a repository's index. Comparing with the working tree refreshes the
 /// index it uses, which must not be the repository's own.
 struct Index(PathBuf);
@@ -94,151 +90,88 @@ impl Drop for Index {
     }
 }
 
-impl Git {
-    /// The repository `root` is in, unless it ignores the folder.
-    fn open(root: &Path) -> Option<Self> {
-        let program = crate::tools::find("git", None, None, None)?.path;
-        let git = Self {
-            program,
-            root: root.to_owned(),
+/// The last commit before `when`, or the empty tree.
+fn before(git: &Git, when: &Zoned) -> io::Result<String> {
+    let second = when.timestamp().as_second() - 1;
+    let head = git
+        .command()
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
+        .status()?;
+    if head.success() {
+        let until = format!("--before=@{second} +0000");
+        let commit = git.text(&["rev-list", "-1", &until, "HEAD"])?;
+        if !commit.is_empty() {
+            return Ok(commit);
+        }
+    }
+    // Reading an empty object names the empty tree without writing it.
+    git.text(&["hash-object", "-t", "tree", "--stdin"])
+}
+
+/// The notes that differ from `base` in the working tree, or in the commit `end`.
+fn changed(
+    git: &Git,
+    root: &Path,
+    base: &str,
+    end: Option<&str>,
+) -> io::Result<BTreeMap<String, Change>> {
+    let mut args = vec![
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--ignore-submodules=all",
+        "--name-status",
+        "--relative",
+        "-z",
+        base,
+    ];
+    args.extend(end);
+    args.push("--");
+    let index = match end {
+        None => {
+            let path = git.text(&["rev-parse", "--git-path", "index"])?;
+            Some(Index::copy(&root.join(path))?)
+        }
+        Some(_) => None,
+    };
+    let output = git.output_with_env(index.as_ref().map(|i| i.0.as_path()), &args)?;
+    let mut changes = BTreeMap::new();
+    let mut fields = output.split(|&b| b == 0).filter(|field| !field.is_empty());
+    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        let Ok(path) = std::str::from_utf8(path) else {
+            continue;
         };
-        if git.text(&["rev-parse", "--is-inside-work-tree"]).ok()? != "true" {
-            return None;
-        }
-        let nested = !git.text(&["rev-parse", "--show-prefix"]).ok()?.is_empty();
-        let ignored = nested
-            && git
-                .command()
-                .args(["check-ignore", "-q"])
-                .arg(root)
-                .status()
-                .is_ok_and(|status| status.success());
-        (!ignored).then_some(git)
-    }
-
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .arg("-C")
-            .arg(&self.root)
-            // A repository's configuration must not start programs here.
-            .args(["-c", "core.fsmonitor=false"])
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_COMMON_DIR")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command
-    }
-
-    fn output(&self, args: &[&str]) -> io::Result<Vec<u8>> {
-        self.output_with(None, args)
-    }
-
-    fn output_with(&self, index: Option<&Index>, args: &[&str]) -> io::Result<Vec<u8>> {
-        let mut command = self.command();
-        if let Some(index) = index {
-            command.env("GIT_INDEX_FILE", &index.0);
-        }
-        let output = command
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()?;
-        if !output.status.success() {
-            let why = String::from_utf8_lossy(&output.stderr);
-            return Err(io::Error::other(why.trim().to_owned()));
-        }
-        Ok(output.stdout)
-    }
-
-    fn text(&self, args: &[&str]) -> io::Result<String> {
-        Ok(String::from_utf8_lossy(&self.output(args)?)
-            .trim()
-            .to_owned())
-    }
-
-    /// The last commit before `when`, or the empty tree.
-    fn before(&self, when: &Zoned) -> io::Result<String> {
-        let second = when.timestamp().as_second() - 1;
-        let head = self
-            .command()
-            .args(["rev-parse", "--verify", "-q", "HEAD"])
-            .status()?;
-        if head.success() {
-            let until = format!("--before=@{second} +0000");
-            let commit = self.text(&["rev-list", "-1", &until, "HEAD"])?;
-            if !commit.is_empty() {
-                return Ok(commit);
-            }
-        }
-        // Reading an empty object names the empty tree without writing it.
-        self.text(&["hash-object", "-t", "tree", "--stdin"])
-    }
-
-    /// The notes that differ from `base` in the working tree, or in the commit `end`.
-    fn changed(&self, base: &str, end: Option<&str>) -> io::Result<BTreeMap<String, Change>> {
-        let mut args = vec![
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "--name-status",
-            "--relative",
-            "-z",
-            base,
-        ];
-        args.extend(end);
-        args.push("--");
-        let index = match end {
-            None => {
-                let path = self.text(&["rev-parse", "--git-path", "index"])?;
-                Some(Index::copy(&self.root.join(path))?)
-            }
-            Some(_) => None,
+        let change = match status.first() {
+            Some(b'A') => Change::Created,
+            Some(b'D') => Change::Deleted,
+            _ => Change::Modified,
         };
-        let output = self.output_with(index.as_ref(), &args)?;
-        let mut changes = BTreeMap::new();
-        let mut fields = output.split(|&b| b == 0).filter(|field| !field.is_empty());
-        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
-            let Ok(path) = std::str::from_utf8(path) else {
-                continue;
-            };
-            let change = match status.first() {
-                Some(b'A') => Change::Created,
-                Some(b'D') => Change::Deleted,
-                _ => Change::Modified,
-            };
-            changes.insert(path.to_owned(), change);
-        }
-        Ok(changes)
+        changes.insert(path.to_owned(), change);
     }
+    Ok(changes)
+}
 
-    fn untracked(&self) -> io::Result<Vec<String>> {
-        let output = self.output(&["ls-files", "--others", "--exclude-standard", "-z"])?;
-        Ok(output
-            .split(|&b| b == 0)
-            .filter(|path| !path.is_empty())
-            .filter_map(|path| String::from_utf8(path.to_vec()).ok())
-            .collect())
-    }
+fn untracked(git: &Git) -> io::Result<Vec<String>> {
+    let output = git.output(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    Ok(output
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| String::from_utf8(path.to_vec()).ok())
+        .collect())
+}
 
-    fn since(&self, midnight: &Zoned) -> io::Result<BTreeMap<String, Change>> {
-        let base = self.before(midnight)?;
-        let mut changes = self.changed(&base, None)?;
-        for path in self.untracked()? {
-            changes
-                .entry(path)
-                // Removed from the index, yet still there.
-                .and_modify(|change| *change = Change::Modified)
-                .or_insert(Change::Created);
-        }
-        Ok(changes)
+fn since(git: &Git, root: &Path, midnight: &Zoned) -> io::Result<BTreeMap<String, Change>> {
+    let base = before(git, midnight)?;
+    let mut changes = changed(git, root, &base, None)?;
+    for path in untracked(git)? {
+        changes
+            .entry(path)
+            // Removed from the index, yet still there.
+            .and_modify(|change| *change = Change::Modified)
+            .or_insert(Change::Created);
     }
+    Ok(changes)
 }
 
 /// Today's changes going by creation and modification times.
@@ -309,7 +242,7 @@ pub fn collect(request: Request) -> io::Result<Report> {
     let start = midnight(date, &now)?;
     let git = Git::open(&root);
     let changes = match &git {
-        Some(git) => git.since(&start)?,
+        Some(git) => since(git, &root, &start)?,
         None => by_time(&root, &notes, &today, &start, &mut memory),
     };
     let day = |path: String, changes: &BTreeMap<String, Change>| Day {
@@ -330,9 +263,9 @@ pub fn collect(request: Request) -> io::Result<Report> {
             match logged {
                 Some((that, path)) => {
                     let next = that.tomorrow().map_err(io::Error::other)?;
-                    let base = git.before(&midnight(that, &now)?)?;
-                    let end = git.before(&midnight(next, &now)?)?;
-                    let changes = git.changed(&base, Some(&end))?;
+                    let base = before(git, &midnight(that, &now)?)?;
+                    let end = before(git, &midnight(next, &now)?)?;
+                    let changes = changed(git, &root, &base, Some(&end))?;
                     Some(day(path.clone(), &changes))
                 }
                 None => None,
@@ -353,6 +286,7 @@ mod tests {
     use super::*;
     use crate::testing::TempDir;
     use jiff::Span;
+    use std::process::{Command, Stdio};
 
     fn git(root: &Path, when: &Zoned, args: &[&str]) {
         let date = format!("@{} +0000", when.timestamp().as_second());

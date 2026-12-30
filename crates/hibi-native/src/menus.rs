@@ -34,6 +34,8 @@ pub enum Target {
     RightSidebar,
     /// A session note, by index.
     Note(usize),
+    /// The inline page title above an open note.
+    Title(usize),
     /// A folder in the list of known workspaces.
     Workspace(PathBuf),
 }
@@ -288,6 +290,13 @@ fn entry_items(s: &State, path: &str) -> Vec<Item> {
             own(|s, p, tx| s.create_entry(p, true, tx)),
         ));
     }
+    if !folder {
+        items.push(item(
+            "history",
+            "Version history…",
+            own(crate::history::show_entry),
+        ));
+    }
     items.extend([
         item("rename", "Rename", own(State::begin_rename)),
         item("duplicate", "Duplicate", own(State::duplicate_entry)),
@@ -456,6 +465,12 @@ fn tab_items(s: &State, tab: Tab) -> Vec<Item> {
     let after = after.map_or(items.len(), |at| at + 1);
     items.splice(after..after, grouping_items(s, &[tab]));
     if let Tab::Note(i) = tab {
+        items.push(
+            item("history", "Version history…", move |s, tx| {
+                crate::history::show_note(s, i, tx)
+            })
+            .separated(),
+        );
         let links = |s: &State, from: &str| {
             from.parse()
                 .map_or_else(|_| Vec::new(), |i| s.note_links(i))
@@ -666,6 +681,9 @@ fn note_items(s: &State, index: usize) -> Vec<Item> {
             s.open_tab_right(Tab::Note(index), tx)
         }));
     }
+    items.push(item("history", "Version history…", move |s, tx| {
+        crate::history::show_note(s, index, tx)
+    }));
     items.push(item("save-as", "Save as…", move |s, tx| {
         s.save_as(index, tx)
     }));
@@ -685,6 +703,39 @@ fn note_items(s: &State, index: usize) -> Vec<Item> {
             })
             .separated(),
         );
+    }
+    items
+}
+
+fn title_items(s: &State, index: usize) -> Vec<Item> {
+    let Some(note) = s.notes.get(index) else {
+        return Vec::new();
+    };
+    let mut items = vec![
+        item("history", "Version history…", move |s, tx| {
+            crate::history::show_note(s, index, tx)
+        }),
+        item("save-as", "Save as…", move |s, tx| s.save_as(index, tx)).separated(),
+    ];
+    if let Origin::File(path) = &note.origin {
+        if let Some(ws) = &s.workspace
+            && let Some(rel) = crate::workspace::relative(&ws.root, path)
+        {
+            items.push(item("copy-path", "Copy relative path", move |_, tx| {
+                tx.copy(rel.clone());
+            }));
+        }
+        let (copied, shown) = (path.clone(), path.clone());
+        items.push(item(
+            "copy-absolute-path",
+            "Copy absolute path",
+            move |_, tx| {
+                tx.copy(copied.display().to_string());
+            },
+        ));
+        items.push(item("reveal", "Show in Finder", move |s, tx| {
+            s.reveal(&shown, tx)
+        }));
     }
     items
 }
@@ -755,6 +806,7 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
             notes_items(s, notes),
         ),
         Target::Note(index) => ("Note actions".into(), note_items(s, *index)),
+        Target::Title(index) => ("Page actions".into(), title_items(s, *index)),
         Target::Workspace(path) => {
             let (opened, settings_path, shown, forgotten) =
                 (path.clone(), path.clone(), path.clone(), path.clone());

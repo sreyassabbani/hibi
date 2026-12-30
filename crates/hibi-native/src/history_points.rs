@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::undo_tree::{Hunk, LARGE, PAUSE, TYPING, Tree};
+use crate::undo_tree::{LARGE, PAUSE, TYPING, Tree};
 
 /// Points this close together, in UTF-16 units, merge.
 const TINY: usize = 20;
@@ -303,63 +303,6 @@ pub fn summary(tree: &Tree, from: Option<usize>, to: Option<usize>) -> String {
         (0, r) => count(r, "removed"),
         (a, r) => format!("{}, {}", count(a, "added"), count(r, "removed")),
     }
-}
-
-/// A change with the text around it.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Lines {
-    pub before: String,
-    pub removed: String,
-    pub added: String,
-    pub after: String,
-}
-
-fn floor(text: &str, mut at: usize) -> usize {
-    at = at.min(text.len());
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
-}
-
-fn shown_part(part: &str) -> String {
-    if part.len() > 10_000 {
-        format!("{}…", &part[..floor(part, 10_000)])
-    } else {
-        part.to_owned()
-    }
-}
-
-/// Each change with the line before it and after it, 300 bytes of each at most.
-pub fn change_lines(text: &str, hunks: &[Hunk]) -> Vec<Lines> {
-    let start = |at: usize| text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = |at: usize| text[at..].find('\n').map_or(text.len(), |i| at + i);
-    hunks
-        .iter()
-        .filter_map(|h| {
-            let removed = text.get(h.from..h.to)?;
-            // Two branches that made the same edit replace a span with itself.
-            if removed == h.insert {
-                return None;
-            }
-            let before = start(start(h.from).saturating_sub(1));
-            let after = end((end(h.to) + 1).min(text.len()));
-            Some(Lines {
-                before: if h.from - before > 300 {
-                    format!("…{}", &text[floor(text, h.from - 300)..h.from])
-                } else {
-                    text[before..h.from].to_owned()
-                },
-                removed: shown_part(removed),
-                added: shown_part(&h.insert),
-                after: if after - h.to > 300 {
-                    format!("{}…", &text[h.to..floor(text, h.to + 300)])
-                } else {
-                    text[h.to..after].to_owned()
-                },
-            })
-        })
-        .collect()
 }
 
 fn local(time: u64) -> libc::tm {

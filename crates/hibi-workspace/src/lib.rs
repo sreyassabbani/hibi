@@ -4,6 +4,7 @@
 
 mod atomic;
 pub mod daily;
+pub mod git;
 pub mod ops;
 mod recents;
 pub mod relink;

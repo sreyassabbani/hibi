@@ -271,11 +271,16 @@ source. This applies to any note with these blocks.
 
 ## History and recovery
 
-**File → History** opens saved versions and an undo tree, with a preview of what
-each would change. Returning to one is itself an edit you can undo. Saved files
-keep their undo tree across restarts unless you turn it off in **Settings →
-Editor → Undo history**. Unsaved edits are copied to crash recovery files and
-offered on the next launch, and never overwrite a file that changed on disk.
+**File → History** (⌘G, or **Version history…** from a file, tab, or page title's
+right-click menu) opens **Versions** (Git commits and local snapshots) and the
+**Undo tree**, with a filter field and a red/green diff preview of what
+returning to each would change. Automatic `vault backup: <date>` commits are
+listed as *transient vault backup*. A button under the preview keeps
+unmodified lines showing. Returning to a version is itself an edit you can
+undo. Saved files keep their undo tree across restarts unless you turn it off in
+**Settings → Editor → Undo history**. Unsaved edits are copied to crash recovery
+files and offered on the next launch, and never overwrite a file that changed on
+disk.
 
 ## Exporting
 

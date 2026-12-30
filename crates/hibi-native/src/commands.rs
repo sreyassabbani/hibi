@@ -259,7 +259,7 @@ static COMMANDS: &[Command] = &{
             "History",
             "file",
             "Version history",
-            "",
+            "mod+g",
             guarded!(crate::history::show),
         ),
         command(

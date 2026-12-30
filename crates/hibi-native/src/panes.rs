@@ -1496,6 +1496,10 @@ fn inline_title(s: &State, pane: Pane, index: usize, theme: &Colors) -> El {
             if inside(&point) && !s.modal() {
                 s.activate(pane, tx);
             }
+        })
+        // Attach directly to the text input so it overrides Rune's default field context menu.
+        .on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
+            crate::menus::open(s, crate::menus::Target::Title(index), at);
         });
     // Rune reports a lost focus to whatever field is at the old path. Keyed by note, the field
     // goes away with its note, and the rename reaches the note that was typed in.
