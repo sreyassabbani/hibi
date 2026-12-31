@@ -835,3 +835,41 @@ fn another_committer_still_signs_with_the_same_key() {
         "{asked_for}"
     );
 }
+
+#[test]
+fn the_job_backs_up_only_the_folders_asked_to_stay_backed_up() {
+    let world = World::new();
+    let key = world.key();
+    let gone = world.home.join("gone").to_string_lossy().into_owned();
+    let other = world.other().to_string_lossy().into_owned();
+    world.write("note.md", "changed\n");
+    write(&world.other().join("note.md"), "theirs\n");
+    let log = world.home.join("logs/backup.log");
+    let log_arg = log.to_str().unwrap().to_owned();
+    let head = world.head();
+    let theirs = world.git(&world.other(), &["rev-parse", "HEAD"]);
+    // On without "when closed", a folder that is gone, and one with backups off.
+    world.preferences(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":true}},{gone:?}:{{"backups":true,"backupsWhenClosed":true}},{other:?}:{{"backupsWhenClosed":true}}}}}}"#
+    ));
+    let ran = world.run(&["--closed", "--log", &log_arg]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(0), ""), "{}", ran.err);
+    assert_eq!(world.head(), head);
+    assert!(!log.exists());
+    world.preferences(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":true,"backupsWhenClosed":true}}}}}}"#
+    ));
+    let ran = world.run(&["--closed", "--log", &log_arg]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(0), ""), "{}", ran.err);
+    assert_ne!(world.head(), head);
+    assert_eq!(world.git(&world.other(), &["rev-parse", "HEAD"]), theirs);
+    let said = fs::read_to_string(&log).unwrap();
+    assert!(said.contains("Pushed."), "{said}");
+    // A log that has grown is put aside.
+    write(&log, &"x".repeat(600 * 1024));
+    world.write("note.md", "again\n");
+    world.overdue();
+    world.run(&["--closed", "--log", &log_arg]);
+    assert!(fs::metadata(&log).unwrap().len() < 4096);
+    assert!(world.home.join("logs/backup.log.1").exists());
+}

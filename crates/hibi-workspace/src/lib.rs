@@ -2,6 +2,7 @@
 //! atomically, watching for outside changes and remembering recent folders. Nothing here knows
 //! about the UI, so every piece is tested over temporary directories.
 
+pub mod agent;
 mod atomic;
 pub mod backup;
 pub mod daily;

@@ -87,6 +87,15 @@ impl Store {
         }
     }
 
+    /// Every folder something is said about.
+    pub(super) fn keys(&self) -> Vec<String> {
+        let keys: BTreeSet<&String> = (self.saved.keys())
+            .chain(self.over.keys())
+            .chain(self.config.workspaces.keys())
+            .collect();
+        keys.into_iter().cloned().collect()
+    }
+
     /// How `preferences.json` names the workspace.
     pub(super) fn spelling<'a>(&'a self, key: &'a str) -> &'a str {
         self.spelled.get(key).map_or(key, String::as_str)

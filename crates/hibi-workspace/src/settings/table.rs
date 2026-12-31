@@ -420,6 +420,9 @@ settings! {
         /// Minutes between runs, when it isn't 30.
         backup_minutes: Option<u32> = None, "backupMinutes", Kind::Range(1, 10080),
             "Minutes between backups. 30 when unset.";
+        /// A launchd job backs it up while the app isn't running.
+        backups_when_closed: bool = false, "backupsWhenClosed", Kind::Bool,
+            "Keep backing this workspace up when Hibi is closed.";
     }
 }
 

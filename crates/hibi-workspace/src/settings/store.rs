@@ -450,6 +450,11 @@ impl Settings {
         }
     }
 
+    /// Every folder that this Mac's settings or the config file say something about.
+    pub fn workspace_keys(&self) -> Vec<String> {
+        self.workspaces.keys()
+    }
+
     /// Where the file of choices is, if there is one.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()

@@ -31,6 +31,9 @@ with --due, a folder whose backups are off is left alone.
 
 Options:
       --due              Do nothing, silently, unless a backup is due (for a timer)
+      --closed           Every folder whose settings say to keep backing it up while Hibi
+                         is closed, each as --due would (what Hibi's own launchd job runs)
+      --log <FILE>       Add what a timer's run says to FILE, kept under a megabyte
   -m, --message <TEXT>   The commit's message
       --pull             Bring in the remote's commits first (for a login job)
       --allow-deletions  Back up although much of the folder is gone (not with --due)
@@ -60,6 +63,8 @@ struct Args {
     allow_deletions: bool,
     notify: bool,
     committer: Option<Committer>,
+    closed: bool,
+    log: Option<PathBuf>,
 }
 
 enum Parsed {
@@ -87,6 +92,10 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
             Some("-h" | "--help") => return Ok(Parsed::Help),
             Some("-V" | "--version") => return Ok(Parsed::Version),
             Some("--due") => out.due = true,
+            Some("--closed") => (out.closed, out.due) = (true, true),
+            Some("--log") => {
+                out.log = Some(args.next().ok_or("--log needs a file.")?.into());
+            }
             Some("--pull") => out.pull = true,
             Some("--allow-deletions") => out.allow_deletions = true,
             Some("--notify") => out.notify = true,
@@ -110,6 +119,9 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
             None if out.folder.is_none() => out.folder = Some(arg.into()),
             None => return Err("Only one folder can be given.".to_owned()),
         }
+    }
+    if out.closed && out.folder.is_some() {
+        return Err("--closed takes no folder.".to_owned());
     }
     // Agreeing to deletions is for a person who has seen them.
     if out.due && out.allow_deletions {
@@ -166,11 +178,63 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let folder = args.folder.clone().unwrap_or_else(|| ".".into());
-    let mut settings = Settings::peek(
+    if !args.closed {
+        let folder = args.folder.clone().unwrap_or_else(|| ".".into());
+        return ExitCode::from(back_up(&args, &folder, &settings(), None));
+    }
+    let cancel = Cancel::default();
+    on_signals(cancel.clone());
+    let mut worst = 0;
+    let settings = settings();
+    for key in settings.workspace_keys() {
+        let folder = PathBuf::from(&key);
+        let prefs = settings.workspace_prefs(&folder);
+        // Turned off, or gone: nothing here runs for it.
+        if !prefs.backups || !prefs.backups_when_closed || !folder.is_dir() {
+            continue;
+        }
+        if cancel.is_cancelled() {
+            break;
+        }
+        worst = worst.max(back_up(&args, &folder, &settings, Some(cancel.clone())));
+    }
+    ExitCode::from(worst)
+}
+
+fn settings() -> Settings {
+    Settings::peek(
         preferences_path(),
         Config::load(Config::default_path().as_deref()),
-    );
+    )
+}
+
+/// Adds `text` to a timer's log, which starts over in a second file when it has grown large.
+fn keep(log: &std::path::Path, text: &str) -> io::Result<()> {
+    const MOST: u64 = 512 * 1024;
+    if let Some(folder) = log.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    if std::fs::metadata(log).is_ok_and(|file| file.len() > MOST) {
+        let mut old = log.as_os_str().to_owned();
+        old.push(".1");
+        std::fs::rename(log, old)?;
+    }
+    let mut file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    writeln!(file, "{text}")
+}
+
+/// Backs one folder up and says how it went. `cancel` is shared by several.
+fn back_up(
+    args: &Args,
+    folder: &std::path::Path,
+    settings: &Settings,
+    cancel: Option<Cancel>,
+) -> u8 {
+    let folder = folder.to_path_buf();
+    let mut settings = settings.clone();
     // What the folder's own file can't say is reported by the run or not needed.
     let _ = settings.read_workspace(&folder);
     let mut engine = Engine::new(&folder)
@@ -181,7 +245,7 @@ fn main() -> ExitCode {
     }
     // Woken every minute, so this is all that usually happens.
     if args.due && (turned_off(&settings, &folder) || !engine.may_be_due(now())) {
-        return ExitCode::SUCCESS;
+        return 0;
     }
     if let Some(why) = &settings.config().broken {
         say(
@@ -190,8 +254,11 @@ fn main() -> ExitCode {
         );
     }
 
-    let cancel = Cancel::default();
-    on_signals(cancel.clone());
+    let cancel = cancel.unwrap_or_else(|| {
+        let cancel = Cancel::default();
+        on_signals(cancel.clone());
+        cancel
+    });
     let started = Zoned::now();
     let request = Request {
         trigger: if args.due {
@@ -208,7 +275,7 @@ fn main() -> ExitCode {
     };
     let report = engine.run(OpenNotes::unseen(), &request);
     if args.due && matches!(report.end, End::NotDue | End::Busy) {
-        return ExitCode::SUCCESS;
+        return 0;
     }
 
     let code = exit_code(&report);
@@ -225,7 +292,11 @@ fn main() -> ExitCode {
             ),
         );
         lines.push(last);
-        say(io::stdout(), &lines.join("\n"));
+        let block = lines.join("\n");
+        let kept = args.log.as_deref().map(|log| keep(log, &block));
+        if !matches!(kept, Some(Ok(()))) {
+            say(io::stdout(), &block);
+        }
     } else {
         for line in &lines {
             say(io::stdout(), line);
@@ -241,7 +312,7 @@ fn main() -> ExitCode {
         let name = name.file_name().unwrap_or_default().to_string_lossy();
         notify(&format!("Hibi backup: {name}"), &ending(&report.end));
     }
-    ExitCode::from(code)
+    code
 }
 
 /// What happened on the way.
@@ -428,6 +499,9 @@ mod tests {
             args(&["--message=a=b"]).unwrap().message.as_deref(),
             Some("a=b")
         );
+        let closed = args(&["--closed", "--log", "a.log"]).unwrap();
+        assert!(closed.closed && closed.due);
+        assert!(args(&["--closed", "notes"]).is_err());
         assert_eq!(args(&["--", "--due"]).unwrap().folder, Some("--due".into()));
         for wrong in [
             &["--what"][..],

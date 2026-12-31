@@ -629,6 +629,15 @@
       ],
       "scope": "workspace",
       "type": "int"
+    },
+    {
+      "default": false,
+      "description": "Keep backing this workspace up when Hibi is closed.",
+      "path": [
+        "backupsWhenClosed"
+      ],
+      "scope": "workspace",
+      "type": "bool"
     }
   ]
 }
