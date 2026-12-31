@@ -1,5 +1,5 @@
 //! One table of every setting: its JSON key, what it accepts, what it says it does, what it
-//! travels with and who may set it. Reading, writing, locking, Settings search and
+//! travels with and who may set it. Reading, writing, checking `config.json` and
 //! `nix/options.json` all come from here, so a new setting is one row and its field.
 
 use std::path::PathBuf;
