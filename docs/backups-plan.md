@@ -52,6 +52,7 @@ Everything else is asked of Git, so it can't go stale: what changed (`git status
 ## `hibi-backup`
 
     hibi-backup [--due] [-m <text>] [--pull] [--allow-deletions] [--notify] [--committer <who>] [FOLDER]
+    hibi-backup --closed [--notify] [--log <file>]
 
 `--help` lists the options and exit codes. A run by a person says what it did; a `--due` run that
 finds nothing due says nothing and starts no `git`, and one that runs writes one block headed by the
@@ -70,6 +71,11 @@ turned off alone.
 `--pull` fetches and merges with the safe merge below, also when there is nothing to push.
 `--notify` shows a macOS notification when a problem differs from the one the status file already
 held, so a repeating problem notifies once.
+
+`--closed` is what the app's own launchd job runs: `--due` over every workspace whose settings have
+backups on and `backupsWhenClosed`, and whose folder exists. `--log` appends to a file, which is
+moved to `<file>.1` once it passes 512 KiB. [The settings plan](settings-plan.md#backups-while-hibi-is-closed)
+says who adds the job, and [how a remote is connected](settings-plan.md#connecting-to-a-remote).
 
 ## Finished daily lists
 

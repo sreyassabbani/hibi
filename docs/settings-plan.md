@@ -104,25 +104,51 @@ was ever said about still runs, as before. A run by hand always runs.
 
 ## Connecting to a remote
 
-Shown where the panel says `Saved on this Mac only`. The person is never asked to choose HTTPS or SSH.
+One dialog, opened from **Connect to a remote…** where the panel says `Saved on this Mac only`, or from
+**Remote** on the workspace's page. The person is never asked to choose HTTPS or SSH.
 
-- **Create a private repository on GitHub**, when `gh` is installed and signed in. The name is suggested from
-  the folder and can be edited. Always private.
-- **Or an address**, in any form: `you/notes`, a page's link, HTTPS or SSH, any host. Hibi tries the
-  forms that can work, without prompting, and keeps the one that can push. It then shows `via SSH`
-  or `via HTTPS`, with a way to switch. When none works it says what is missing, in one line, with
-  the next step.
-- **Public means a warning.** If the address can be read without signing in, Hibi asks before anything is
-  pushed: `Anyone can read this repository.`
-- A repository that already has other commits isn't pushed over: unrelated histories stop with an
-  explanation. An existing `origin` is never replaced without asking.
+- **An address**, in any form: `you/notes`, a page's link, HTTPS, `git@host:path`, `ssh://`, any host, or a
+  folder. Anything that could be an option or run a program is refused. A password or token in a pasted
+  address is dropped, said, and never written down.
+- **A new private repository on GitHub**, when `gh` is installed and signed in, named after the folder.
+  Always private. Without `gh`, only the address, and a link to make a repository on github.com.
+- Hibi tries the forms that can work, without prompting: SSH in batch mode, HTTPS with Git's own credential
+  helper. SSH wins when both do. That pushing works is checked with a dry run, which changes nothing there.
+  It then shows `via SSH` or `via HTTPS`, with a way to switch, which checks before it changes anything.
+- **Public means a warning.** If the repository can be read without signing in, Hibi asks before anything is
+  pushed; if it can't find out, it says so and asks. Later backups don't look again, and the dialog says so.
+- A failure is one line: what is missing and the next step.
+
+What is there decides what happens. Nothing is ever forced, and unrelated histories are never merged.
+
+| What Hibi finds | What it does |
+|---|---|
+| An empty repository | Connects and pushes this branch |
+| Commits this folder shares history with, behind, ahead or diverged | Connects; the first run brings them in with the usual safe merge, and a conflict merges nothing |
+| The same, on a branch with another name | Pushes to that branch |
+| Only a README or licence, and this folder has commits | Refuses: use an empty repository |
+| Unrelated history | Refuses: use an empty repository |
+| Only a README or licence, and this folder has no commits | Takes it up by fast-forward first; refuses if a file here is in the way |
+| Other content, and this folder has no commits | Takes it up if the folder is empty, else refuses |
+| `origin` already is this repository | Keeps its address if it works |
+| `origin` is something else | Asks, then points `origin` here |
+| Another remote already is this repository | Uses it |
+| This folder is part of a larger repository | Asks, since all of that history goes |
+| A folder inside this repository, as the address | Refuses |
 
 ## Backups while Hibi is closed
 
-`Keep backing up when Hibi is closed`, off by default, under Backups. It adds a per-user launchd job that runs
-the `hibi-backup` inside the app, visible in macOS Login Items. Turning it off, turning backups off or
-removing the workspace removes it. Moving the app repairs it at the next launch. If another job already
-runs `hibi-backup` for the folder, such as one from Nix, the switch says so and adds nothing.
+`Keep backing up when Hibi is closed`, a workspace setting (`backupsWhenClosed`), off by default and kept
+on this Mac. There is **one** launchd job for all workspaces, `is.sreyas.hibi-native.backup`, so Login Items
+has one entry. It runs `hibi-backup --closed` from inside the app every minute; that reads the settings each
+time, and backs up the folders that have backups on, ask for this and still exist. It logs to
+`~/Library/Logs/Hibi/backup.log`, which is kept to two files of 512 KiB.
+
+The app adds the job when a folder wants it and no other loaded job already backs that folder up, and
+removes its own when none does. So a job made by something else wins, and the switch says which. Two jobs
+could not collide anyway, as they share the lock and the schedule. An app update keeps the job; a moved app
+rewrites it at its next launch. A development build, a translocated app, or one started with its own data
+folder leaves launchd alone and says why.
 
 ## Nix
 
@@ -131,7 +157,7 @@ A flake at the repository's root:
 - `packages`: `hibi` (the app, if it builds under Nix) and `hibi-backup`.
 - `homeModules.default`: `programs.hibi` with `enable`, `package`, `settings`, and `workspaces.<path>` holding
   that workspace's settings. Options are generated from `nix/options.json`, so a wrong key or value fails the build
-  with the setting's description. It writes `~/.config/hibi/config.json`, and `backups.whenClosed` adds the launchd job.
+  with the setting's description. It writes `~/.config/hibi/config.json`, and a workspace that states `backupsWhenClosed` adds the launchd job. The module's job should run `hibi-backup --closed`: the app sees it covers everything and adds none.
 - **Copy as Nix** in Settings copies what differs from the defaults as a `programs.hibi` block (and
   **Copy as JSON** for a config file without Nix). The list of differences from the config file has both,
   for exactly those.

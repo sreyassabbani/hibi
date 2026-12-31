@@ -304,9 +304,31 @@ files and more than a quarter of the workspace are gone, nothing is committed
 until you agree. Quitting lets a commit finish and leaves the push for next
 time.
 
+### A remote
+
+Where the view says `Saved on this Mac only`, **Connect to a remote…** (also **Remote** on the
+workspace's page) takes `you/notes`, a link to a repository's page, or any HTTPS, SSH or folder
+address. Hibi finds by itself whether SSH or HTTPS works, without prompting you, checks that it
+could push without changing anything there, and then backs up. `via SSH` or `via HTTPS` beside the
+last push opens it again, with a way to switch. With the GitHub CLI installed and signed in, the
+same dialog makes a new private repository for you.
+
+It asks before connecting to a repository anyone can read. It never pushes over what is already
+there: a repository with a history of its own, or with a README your notes don't have, is refused,
+and an `origin` you already set is only replaced if you agree. A password in a pasted address is
+left out and never saved. [The plan](settings-plan.md#connecting-to-a-remote) lists each case.
+
+### While Hibi is closed
+
+Turn on **Keep backing up when Hibi is closed** on the workspace's page, and macOS runs the
+`hibi-backup` inside the app. It appears once in System Settings under Login Items, and logs to
+`~/Library/Logs/Hibi/backup.log`. Turning it off, turning backups off or removing the workspace
+from your list stops it. If another launchd job already backs the folder up, such as one from Nix,
+the row says which and Hibi adds nothing. It needs the installed app.
+
 ### Without Hibi open
 
-`hibi-backup` is the same backup in a small program, for a terminal or a timer.
+`hibi-backup` is the same backup in a small program, for a terminal or a timer of your own.
 It shares Hibi's lock and schedule, so the two never run at once, and Hibi shows
 what it did. Build it with
 `cargo install --locked --path crates/hibi-workspace --bin hibi-backup`.

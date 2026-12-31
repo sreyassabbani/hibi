@@ -103,6 +103,12 @@ objects are ignored there, since reading the folder touches them. `backups/words
 holds every sentence a state is said in, `split_button` the joined button, and
 `backups/scenes` the captures, which make their data up and run nothing.
 
+Connecting is split the same way. `backup/address` reads what was typed, `backup/connect` looks at
+the remote and writes the choice, and `backup/github` runs `gh`; every outcome is a value, which
+`backups/connect` words and runs off the UI thread. `agent` makes, removes and finds launchd jobs,
+and `backups/closed` keeps the app's job in step with the settings. `ssh`, `gh` and `launchctl` are
+paths or variables that tests replace, so they reach no network and no launchd.
+
 ## Memory
 
 The undo cursor and saved text share an immutable snapshot until an edit.
