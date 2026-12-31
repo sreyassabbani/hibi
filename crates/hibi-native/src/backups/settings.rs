@@ -114,6 +114,7 @@ pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
         return rows;
     }
     rows.push(interval(s, path, theme, k));
+    rows.extend(remote(s, path, theme, k));
     let unnamed = matches!(
         s.backups.known(path).and_then(|known| known.summary.as_ref()),
         Some(Summary::Repository(overview)) if overview.identity.is_none()
@@ -121,6 +122,7 @@ pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     if unnamed {
         rows.push(identity(s, path, theme, k));
     }
+    rows.push(super::closed::row(s, path, theme, k));
     if let Some(problem) = s
         .backups
         .known(path)
@@ -220,4 +222,59 @@ fn identity(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
             save,
         ))
         .child(inputs)
+}
+
+/// Where the backups go, and how.
+fn remote(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Option<El> {
+    let low = s.ui.prefs.lowercase_ui;
+    let Some(Summary::Repository(overview)) = s.backups.known(path)?.summary.as_ref() else {
+        return None;
+    };
+    let link = &overview.link;
+    let switching = s.backups.switching.as_ref().filter(|w| w.root == path);
+    let (detail, control) = match (&overview.upstream, &link.to) {
+        (None, _) => {
+            let target = path.to_path_buf();
+            let connect = Button::new(ui::case(low, "Connect…"))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    super::connect::open(s, target.clone(), tx)
+                })
+                .build(k)
+                .key("ws-remote-connect");
+            let only = detail_text(theme, ui::case(low, "Saved on this Mac only."));
+            (only, Some(connect))
+        }
+        (Some(upstream), to) => {
+            let name = to.as_ref().map_or(upstream.as_str(), |(name, _)| name);
+            let how = to.as_ref().and_then(|(_, how)| super::connect::via(*how));
+            let said = how.map_or_else(
+                || name.to_owned(),
+                |how| format!("{name} {} {how}", ui::case(low, "via")),
+            );
+            let mut detail = ui::path(
+                detail_text(theme, said).wrap_anywhere(),
+                0..name.len(),
+                theme,
+            );
+            if let Some(failed) = switching.and_then(|w| w.failed.as_ref()) {
+                detail = col().gap(3.0).child(detail).child(super::connect::line(
+                    "ws-remote-failed",
+                    &ui::case(low, failed),
+                    color(theme.status_danger),
+                    theme,
+                ));
+            }
+            (
+                detail,
+                super::connect::switch_button(s, path, link.other, k),
+            )
+        }
+    };
+    Some(setting_with_detail(
+        theme,
+        "ws-setting-remote",
+        &ui::case(low, "Remote"),
+        Some(detail.key("ws-remote")),
+        control.unwrap_or_else(|| row()),
+    ))
 }

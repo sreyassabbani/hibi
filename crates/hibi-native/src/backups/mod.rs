@@ -4,6 +4,8 @@
 //!
 //! Nothing here runs unless a workspace has backups turned on.
 
+pub mod closed;
+pub mod connect;
 pub mod panel;
 pub mod scenes;
 pub mod settings;
@@ -62,6 +64,8 @@ pub struct Known {
 /// A run that is waiting its turn.
 struct Pending {
     root: PathBuf,
+    /// Bring in what the remote has, as the first run after connecting does.
+    pull: bool,
     /// Asked for by a person, so it saves the notes at once.
     by_hand: bool,
     trigger: Trigger,
@@ -130,6 +134,11 @@ pub struct Backups {
     shown_time: String,
     /// The identity fields of the settings page, and the folder they are for.
     pub fields: settings::Fields,
+    /// The dialog that connects a workspace to a remote.
+    pub remote: Option<connect::Connect>,
+    pub switching: Option<connect::Switching>,
+    pub gh: connect::GhFrom,
+    pub closed: closed::Closed,
 }
 
 impl Backups {
@@ -166,6 +175,12 @@ impl Backups {
             || self.running.is_some()
             || self.looking.is_some()
             || self.chore.is_some()
+            || self.closed.busy()
+            || self.remote.as_ref().is_some_and(connect::Connect::busy)
+            || self
+                .switching
+                .as_ref()
+                .is_some_and(connect::Switching::busy)
             || self.queue.iter().any(|run| run.by_hand)
             || self.stale.is_some() && self.looked.is_some()
     }
@@ -255,6 +270,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.backups.confirm = None;
         changed = true;
     }
+    changed |= closed::poll(s);
+    changed |= connect::poll(s, tx);
     changed |= finish_run(s, now, tx);
     changed |= finish_chore(s);
     changed |= finish_check(s);
@@ -266,7 +283,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let busy = s.backups.checking.is_some()
         || s.backups.running.is_some()
         || s.backups.looking.is_some()
-        || s.backups.chore.is_some();
+        || s.backups.chore.is_some()
+        || s.backups.closed.busy()
+        || s.backups
+            .remote
+            .as_ref()
+            .is_some_and(connect::Connect::busy)
+        || (s.backups.switching.as_ref()).is_some_and(connect::Switching::busy);
     if busy {
         // The job wakes the app when it ends. This is for where there is no waker.
         tx.wake_at_key(BUSY, now + 0.1);
@@ -368,6 +391,7 @@ fn finish_check(s: &mut State) -> bool {
                 },
                 include: Vec::new(),
                 allow_gone: 0,
+                pull: false,
             });
         }
     }
@@ -460,6 +484,7 @@ fn start(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             message: message.clone(),
             include: pending.include,
             allow_gone: pending.allow_gone,
+            pull: pending.pull,
             cancel: cancel.clone(),
             // Lists are the daily log's to write, in the notes as they are open here.
             ..Request::default()
@@ -678,6 +703,28 @@ fn ask(s: &mut State, root: PathBuf, include: Vec<String>, allow_gone: usize, tx
         trigger: Trigger::Manual,
         include,
         allow_gone,
+        pull: false,
+    });
+    let now = tx.clock();
+    start(s, now, tx);
+    tx.wake_at_key(BUSY, now + 0.05);
+}
+
+/// A repository was connected: back up, taking in what it already has, so that it is there.
+fn connected(s: &mut State, root: PathBuf, tx: &mut Tx) {
+    s.commit_typed_title(tx);
+    s.backups.changed();
+    let known = s.backups.known_mut(&root);
+    known.problem = None;
+    known.status = None;
+    s.backups.queue.retain(|run| run.root != root);
+    s.backups.queue.push_front(Pending {
+        root,
+        by_hand: true,
+        trigger: Trigger::Manual,
+        include: Vec::new(),
+        allow_gone: 0,
+        pull: true,
     });
     let now = tx.clock();
     start(s, now, tx);
@@ -833,6 +880,8 @@ fn chose_interval(s: &mut State, root: &Path) {
 /// Before the app ends: a commit under way may finish, and the network is left for next time.
 pub fn quit(s: &mut State) {
     s.backups.queue.clear();
+    s.backups.remote = None;
+    s.backups.switching = None;
     if let Some(look) = s.backups.looking.take() {
         look.cancel.cancel();
     }

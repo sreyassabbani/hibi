@@ -1,6 +1,8 @@
 //! The whole feature through `Runtime`, over real temporary repositories with a bare remote on
 //! disk. Nothing here reaches the network, the person's configuration or their repositories.
 
+mod connect;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

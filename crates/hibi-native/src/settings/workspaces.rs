@@ -285,6 +285,7 @@ pub(super) fn label(name: &str) -> &str {
         "tectonic" => "Tectonic",
         "backups" => "Backups",
         "backupMinutes" => "How often",
+        "backupsWhenClosed" => "Keep backing up when Hibi is closed",
         other => other,
     }
 }

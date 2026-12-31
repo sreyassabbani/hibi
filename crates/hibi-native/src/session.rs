@@ -414,6 +414,7 @@ impl State {
             || self.modes.command_open()
             || self.ui.word_count_open
             || self.backups.confirm.is_some()
+            || self.backups.remote.is_some()
     }
 
     pub fn toggle_zen(&mut self, tx: &mut Tx) {

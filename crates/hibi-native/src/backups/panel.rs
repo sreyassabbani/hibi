@@ -362,39 +362,84 @@ fn repository(
         let more = overview.total.saturating_sub(listed);
         body = body.child(list(rows, more, lower, theme, k));
     }
-    body.children(footer(overview, lower, theme))
+    body.children(footer(s, root, overview, theme, k))
 }
 
-/// `✓ pushed 8:44 PM`, once everything committed is where it should be.
-fn footer(overview: &Overview, lower: bool, theme: &Colors) -> Option<El> {
+/// `✓ pushed 8:44 PM · via SSH` once everything committed is where it should be, and the way
+/// to connect while there is nowhere to push to.
+fn footer(s: &State, root: &Path, overview: &Overview, theme: &Colors, k: &Kit) -> Option<El> {
+    let lower = s.ui.prefs.lowercase_ui;
     let at = overview.last.as_ref().map(|last| words::when(last.time));
     let (label, check) = match (&overview.upstream, &at) {
         (None, Some(at)) => (format!("Saved on this Mac only, {at}"), true),
         (None, None) => ("Saved on this Mac only".to_owned(), false),
         (Some(_), Some(at)) if overview.unpushed == Some(0) => (format!("Pushed {at}"), true),
-        _ => return None,
+        _ => (String::new(), false),
     };
+    let via = overview
+        .upstream
+        .as_ref()
+        .and(overview.link.to.as_ref())
+        .and_then(|(name, how)| Some((name.clone(), super::connect::via(*how)?)));
+    if label.is_empty() && via.is_none() {
+        return None;
+    }
+    let target = root.to_path_buf();
+    let via = via.map(|(name, how)| {
+        let open = target.clone();
+        let words = ui::case(lower, format!("via {how}"));
+        text(if label.is_empty() {
+            words.clone()
+        } else {
+            format!("· {words}")
+        })
+        .key("backup-via")
+        .role("button")
+        .focusable(true)
+        .help(name.clone())
+        .description(name)
+        .font(small())
+        .color(color(theme.muted))
+        .shrink_by(0.0)
+        .on_press(move |s: &mut State, tx: &mut Tx| super::connect::show(s, open.clone(), tx))
+    });
+    let line = row()
+        .w_full()
+        .gap(metrics::SPACE_1)
+        .center_y()
+        .children(check.then(|| {
+            icon(&icons::CHECK, 12.0)
+                .color(color(theme.muted))
+                .a11y_hidden()
+        }))
+        .children((!label.is_empty()).then(|| {
+            text(ui::case(lower, label.clone()))
+                .font(small())
+                .color(color(theme.muted))
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+        }))
+        .children(via);
+    let connect = overview.upstream.is_none().then(|| {
+        row().child(
+            Button::new(ui::case(lower, "Connect to a remote…"))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    super::connect::open(s, target.clone(), tx)
+                })
+                .build(k)
+                .key("backup-connect"),
+        )
+    });
     Some(
-        row()
+        col()
             .key("backup-footer")
             .w_full()
             .px(metrics::SPACE_4)
             .py(metrics::SPACE_2)
-            .gap(metrics::SPACE_1)
-            .center_y()
-            .children(check.then(|| {
-                icon(&icons::CHECK, 12.0)
-                    .color(color(theme.muted))
-                    .a11y_hidden()
-            }))
-            .child(
-                text(ui::case(lower, label))
-                    .font(small())
-                    .color(color(theme.muted))
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0),
-            ),
+            .gap(metrics::SPACE_2)
+            .child(line)
+            .children(connect),
     )
 }
 

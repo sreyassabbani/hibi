@@ -111,6 +111,27 @@ enum Remote {
     Replace,
 }
 
+impl Checked {
+    /// One made up, so the app can capture what asks a person to agree. Connecting with it
+    /// would find the repository had changed.
+    #[doc(hidden)]
+    pub fn made_up(name: &str, questions: Vec<Question>) -> Self {
+        Self {
+            url: format!("https://{name}.git"),
+            transport: Transport::Https,
+            name: name.to_owned(),
+            visibility: Visibility::Unknown,
+            questions,
+            branch: "main".to_owned(),
+            target: "main".to_owned(),
+            tip: None,
+            adopt: false,
+            remote: Remote::Add,
+            origin: None,
+        }
+    }
+}
+
 /// A repository that was looked at and can be connected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked {

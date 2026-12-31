@@ -2,12 +2,15 @@
 
 use std::sync::mpsc::channel;
 
+use hibi_workspace::agent::{AgentError, Covers, Other};
 use hibi_workspace::backup::{
-    Cancel, Change, ChangeKind, Gone, HIBI, Identity, LastBackup, LeftOut, Overview, Status,
-    StatusResult, Summary, now,
+    Cancel, Change, ChangeKind, Checked, GhState, Gone, HIBI, Identity, LastBackup, LeftOut, Link,
+    Overview, Question, Status, StatusResult, Summary, Transport, now,
 };
 use rune::TextEdit;
 
+use super::closed::{Host, Unavailable};
+use super::connect::{Connect, Stage};
 use super::{Running, SUGGESTED_IDENTITY};
 use crate::session::State;
 use crate::sidebar::View;
@@ -124,6 +127,7 @@ fn view(s: &mut State, set: impl FnOnce(&mut Overview)) {
 fn nothing_left(overview: &mut Overview) {
     overview.changes.clear();
     overview.total = 0;
+    overview.left_out = 0;
 }
 
 pub fn changes_scene(s: &mut State) {
@@ -235,4 +239,217 @@ pub fn settings_scene(s: &mut State) {
     s.ui.open = true;
     s.ui.section = crate::settings::Section::Workspace;
     s.ui.selected_workspace = Some(root);
+}
+
+/// The dialog over a workspace with nowhere to push to, with `set` applied to it.
+fn dialog(s: &mut State, set: impl FnOnce(&mut Connect)) {
+    no_upstream_scene(s);
+    let Some(root) = super::root(s) else { return };
+    let mut connect = Connect::new(root, "");
+    set(&mut connect);
+    s.backups.remote = Some(connect);
+}
+
+fn failed(s: &mut State, address: &str, why: &str) {
+    dialog(s, |connect| {
+        connect.address = TextEdit::new(address);
+        connect.failed = Some(why.to_owned());
+    });
+}
+
+pub fn connect_form(s: &mut State) {
+    dialog(s, |_| {});
+}
+
+pub fn connect_gh(s: &mut State) {
+    dialog(s, |connect| connect.gh = Some(GhState::SignedIn));
+}
+
+pub fn connect_checking(s: &mut State) {
+    dialog(s, |connect| {
+        connect.stage = Stage::Working("Checking SSH…".to_owned());
+    });
+}
+
+/// The words of each refusal, as the engine's would be said.
+fn refusal(s: &mut State, address: &str, why: hibi_workspace::backup::Refusal) {
+    failed(s, address, &super::connect::refused(&why, true));
+}
+
+pub fn connect_no_key(s: &mut State) {
+    use hibi_workspace::backup::Refusal;
+    refusal(s, "you/notes", Refusal::NoAccess("github.com".to_owned()));
+}
+
+pub fn connect_unknown_host(s: &mut State) {
+    use hibi_workspace::backup::Refusal;
+    refusal(
+        s,
+        "git@git.example.com:you/notes",
+        Refusal::UnknownHost("git.example.com".to_owned()),
+    );
+}
+
+pub fn connect_no_permission(s: &mut State) {
+    use hibi_workspace::backup::Refusal;
+    refusal(
+        s,
+        "someone/notes",
+        Refusal::NoPermission("github.com".to_owned()),
+    );
+}
+
+pub fn connect_not_found(s: &mut State) {
+    refusal(s, "you/ntoes", hibi_workspace::backup::Refusal::NotFound);
+}
+
+pub fn connect_offline(s: &mut State) {
+    use hibi_workspace::backup::Refusal;
+    refusal(s, "you/notes", Refusal::Offline("github.com".to_owned()));
+}
+
+pub fn connect_unrelated(s: &mut State) {
+    refusal(
+        s,
+        "you/old-notes",
+        hibi_workspace::backup::Refusal::Unrelated,
+    );
+}
+
+pub fn connect_starter(s: &mut State) {
+    use hibi_workspace::backup::Refusal;
+    refusal(
+        s,
+        "you/notes",
+        Refusal::HasStarter(vec!["README.md".to_owned(), "LICENSE".to_owned()]),
+    );
+}
+
+pub fn connect_taken(s: &mut State) {
+    dialog(s, |connect| {
+        connect.gh = Some(GhState::SignedIn);
+        connect.create_failed = Some(super::connect::not_made(
+            &hibi_workspace::backup::CreateFailure::Taken,
+            "notes",
+        ));
+    });
+}
+
+pub fn connect_password(s: &mut State) {
+    dialog(s, |connect| {
+        connect.address = TextEdit::new("https://github.com/you/notes.git");
+        connect.note = Some(super::connect::LEFT_OUT);
+    });
+}
+
+pub fn connect_public(s: &mut State) {
+    dialog(s, |connect| {
+        connect.stage = Stage::Ask(Box::new(Checked::made_up(
+            "github.com/you/notes",
+            vec![Question::Public],
+        )));
+    });
+}
+
+pub fn connect_replace(s: &mut State) {
+    let questions = vec![
+        Question::ReplaceOrigin("git@github.com:you/old-notes.git".to_owned()),
+        Question::Whole(std::env::temp_dir().join("workflow")),
+        Question::MaybePublic,
+    ];
+    dialog(s, |connect| {
+        connect.stage = Stage::Ask(Box::new(Checked::made_up(
+            "github.com/you/notes",
+            questions,
+        )));
+    });
+}
+
+fn link() -> Link {
+    Link {
+        origin: Some("git@github.com:you/notes.git".to_owned()),
+        to: Some(("github.com/you/notes".to_owned(), Transport::Ssh)),
+        other: Some(Transport::Https),
+    }
+}
+
+pub fn connected_panel(s: &mut State) {
+    view(s, |overview| {
+        nothing_left(overview);
+        overview.link = link();
+    });
+}
+
+pub fn connect_done(s: &mut State) {
+    connected_panel(s);
+    let Some(root) = super::root(s) else { return };
+    let mut connect = Connect::new(root, "");
+    connect.stage = Stage::Done("github.com/you/notes".to_owned());
+    s.backups.remote = Some(connect);
+}
+
+/// The workspace's settings, scrolled to the end by a taller capture.
+fn folder_page(s: &mut State, link: Link, set: impl FnOnce(&mut State, &std::path::Path)) {
+    view(s, |overview| {
+        if link.to.is_none() {
+            overview.upstream = None;
+            overview.unpushed = None;
+        }
+        overview.link = link;
+    });
+    let Some(root) = super::root(s) else { return };
+    s.recent = vec![root.clone()];
+    s.ui.open = true;
+    s.ui.section = crate::settings::Section::Workspace;
+    s.ui.selected_workspace = Some(root.clone());
+    set(s, &root);
+}
+
+pub fn connected_settings(s: &mut State) {
+    folder_page(s, link(), |_, _| {});
+}
+
+fn closed(s: &mut State, on: bool, set: impl FnOnce(&mut State, &std::path::Path)) {
+    folder_page(s, Link::default(), |s, root| {
+        s.ui.prefs
+            .edit_workspace(root, |w| w.backups_when_closed = on);
+        s.backups.closed.host = Some(Host {
+            launchd: None,
+            program: Ok("/Applications/Hibi Native.app/Contents/MacOS/hibi-backup".into()),
+            log: "/tmp/backup.log".into(),
+            env: Default::default(),
+        });
+        set(s, root);
+    });
+}
+
+pub fn closed_off(s: &mut State) {
+    closed(s, false, |_, _| {});
+}
+
+pub fn closed_on(s: &mut State) {
+    closed(s, true, |_, _| {});
+}
+
+pub fn closed_other(s: &mut State) {
+    closed(s, false, |s, root| {
+        s.backups.closed.others = vec![Other {
+            label: "org.nix-community.home.hibi-backup".to_owned(),
+            covers: Covers::Folder(root.to_owned()),
+        }];
+    });
+}
+
+pub fn closed_development(s: &mut State) {
+    closed(s, false, |s, _| {
+        if let Some(host) = &mut s.backups.closed.host {
+            host.program = Err(Unavailable::Development);
+        }
+    });
+}
+
+pub fn closed_turned_off(s: &mut State) {
+    closed(s, true, |s, _| {
+        s.backups.closed.error = Some(AgentError::TurnedOffByPerson);
+    });
 }

@@ -720,7 +720,7 @@ pub(crate) fn detail_text(theme: &Colors, value: impl Into<String>) -> El {
 }
 
 /// Detail text with code in the middle of it, in a chip.
-fn code_detail(theme: &Colors, before: &str, code: &str, after: &str) -> El {
+pub(crate) fn code_detail(theme: &Colors, before: &str, code: &str, after: &str) -> El {
     let line = detail_text(theme, format!("{before}{code}{after}")).wrap_anywhere();
     ui::code(line, before.len()..before.len() + code.len(), theme)
 }
@@ -732,7 +732,7 @@ fn path_detail(theme: &Colors, before: &str, path: &Path, after: &str) -> El {
     ui::path(line, before.len()..before.len() + path.len(), theme)
 }
 
-fn display_path(path: &Path) -> String {
+pub(crate) fn display_path(path: &Path) -> String {
     if let Some(home) = std::env::home_dir()
         && let Ok(relative) = path.strip_prefix(home)
     {

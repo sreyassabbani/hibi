@@ -184,6 +184,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         settings::offer::overlay(s, theme, &kit, &mut overlays);
         config_file::overlay(s, theme, &kit, &mut overlays);
         backups::panel::overlay(s, cx, &kit, &mut overlays);
+        backups::connect::overlay(s, theme, &kit, &mut overlays);
         menus::overlay(s, theme, &kit, &mut overlays);
         remote::overlay(s, cx, theme, &kit, &mut overlays);
     }
@@ -259,6 +260,8 @@ fn main() -> ExitCode {
             state.export.support = Some(support);
         }
         state.use_prefs(prefs);
+        state.backups.closed.host = backups::closed::Host::of_this_app();
+        state.backups.gh = backups::connect::GhFrom::System;
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
             state.use_history(dir.join("history"));
@@ -491,6 +494,31 @@ fn app(mut state: State) -> App<State> {
             }),
             ("history-passage-rendered", history::passage_rendered_scene),
             ("recovery", recovery::scene),
+            ("remote-form", backups::scenes::connect_form),
+            ("remote-form-gh", backups::scenes::connect_gh),
+            ("remote-checking", backups::scenes::connect_checking),
+            ("remote-no-key", backups::scenes::connect_no_key),
+            ("remote-unknown-host", backups::scenes::connect_unknown_host),
+            (
+                "remote-no-permission",
+                backups::scenes::connect_no_permission,
+            ),
+            ("remote-not-found", backups::scenes::connect_not_found),
+            ("remote-offline", backups::scenes::connect_offline),
+            ("remote-unrelated", backups::scenes::connect_unrelated),
+            ("remote-starter", backups::scenes::connect_starter),
+            ("remote-taken", backups::scenes::connect_taken),
+            ("remote-password", backups::scenes::connect_password),
+            ("remote-public", backups::scenes::connect_public),
+            ("remote-replace", backups::scenes::connect_replace),
+            ("remote-done", backups::scenes::connect_done),
+            ("remote-panel", backups::scenes::connected_panel),
+            ("remote-settings", backups::scenes::connected_settings),
+            ("closed-off", backups::scenes::closed_off),
+            ("closed-on", backups::scenes::closed_on),
+            ("closed-other", backups::scenes::closed_other),
+            ("closed-development", backups::scenes::closed_development),
+            ("closed-turned-off", backups::scenes::closed_turned_off),
             ("backups-changes", backups::scenes::changes_scene),
             ("backups-changes-light", |s| {
                 s.ui.forced = Some(DEFAULT_LIGHT);
