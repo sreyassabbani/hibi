@@ -11,7 +11,8 @@ if [ -e "$destination" ] && [ "$(defaults read "$destination/Contents/Info" CFBu
     exit 1
 fi
 
-cargo build --release -p hibi-native
+# hibi-backup is what keeps backups going while Hibi is closed.
+cargo build --release -p hibi-native -p hibi-workspace --bin hibi-native --bin hibi-backup
 target_dir=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
 
 mkdir -p "$HOME/Applications"
@@ -20,7 +21,7 @@ trap 'rm -rf "$scratch"' EXIT
 bundle="$scratch/Hibi Native.app"
 iconset="$scratch/HibiNative.iconset"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$iconset"
-cp "$target_dir/release/hibi-native" "$bundle/Contents/MacOS/"
+cp "$target_dir/release/hibi-native" "$target_dir/release/hibi-backup" "$bundle/Contents/MacOS/"
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" assets/icon-native.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
     double=$((size * 2))
@@ -45,6 +46,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 PLIST
 
 plutil -lint "$bundle/Contents/Info.plist"
+# What is inside is signed before the app around it.
+codesign --force --sign - --identifier "$bundle_id.backup" "$bundle/Contents/MacOS/hibi-backup"
 codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
 if [ -e "$destination" ]; then
