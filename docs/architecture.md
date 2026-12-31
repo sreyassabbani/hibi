@@ -83,7 +83,9 @@ text the range was found in.
 
 `hibi_workspace::backup` does the work and knows nothing of the app: a run, the
 status file and lock in the Git folder, and a read-only summary.
-[Backups plan](backups-plan.md) gives the contract. `backups` in the app decides
+[Backups](backups-plan.md) gives the design: one engine, woken by the app or by
+`hibi-backup` (`src/bin`), which builds without Rune. `daily/past` writes the
+lists of finished days for both. `backups` in the app decides
 when: once a minute it asks each enabled workspace whether it is due, on a
 thread. A run is given `Saved` only after every open note of the workspace is on
 disk. The view and Settings read the last summary, taken again after a save, a

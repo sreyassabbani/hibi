@@ -1,71 +1,96 @@
-# Backups plan
+# Backups
 
-A sidebar panel that shows what the next Git backup of a workspace will hold and when it runs, with
-a button to run it now. Off by default, per workspace, like daily notes. Not a source control
-client: no staging, branches, graph or commit list (Version History has those).
+How the backup engine, the Backups view and `hibi-backup` work. [What Hibi does](features.md#backups)
+says how to use them. A sidebar view shows what the next Git backup of a workspace will hold and
+when it runs, with a button to run it now. Off by default, per workspace, like daily notes. Not a
+source control client: no staging, branches, graph or commit list (Version History has those).
 
-## One contract, any backup tool
+## One engine, many alarm clocks
 
-Hibi must work on any Mac, and must also work with a backup job someone already has. So the panel
-never knows who does the backing up. It talks to an interface (`Backup`) with two
-implementations, and all shared state lives in the repository's own Git folder, which is never
-committed, cloned or synced.
+The engine in `hibi-workspace` (`src/backup.rs`) is the only thing that backs up. What varies is who
+wakes it:
+
+- **Hibi**, while it is open. Once a minute it asks each workspace with backups on whether one is due.
+- **`hibi-backup`**, from a launchd or cron job, or typed in a terminal. It is the same engine in a
+  program without any UI.
+
+Hibi knows nothing about other tools. The wakers agree through two things in the repository's own Git
+folder, which is never committed, cloned or synced.
 
 **Status file**, `<git dir>/hibi-backup.json`, written atomically by whoever ran last:
 
-    { "version": 1, "by": "hibi" | "<tool name>", "interval": 1800,
+    { "version": 1, "by": "hibi" | "hibi-backup", "interval": 1800,
       "started": <unix s>, "finished": <unix s>, "next": <unix s>,
       "result": "ok" | "nothing" | "not-pushed" | "conflict" | "failed", "message": "<short>",
       "reason": "<word, optional>" }
 
-`reason` says why in a word the panel can put its own way, so nothing reads `message`: for
-`not-pushed`, `offline`, `sign-in`, `missing`, `rejected`, `timed-out`, `local-changes`,
-`cancelled` or `other`; for `failed`, `held` when a mass deletion waits for a person (below), and
-other words for the rest. Readers trust none of the file: it is capped at 64 KiB, numbers are
+`by` is information only. `reason` says why in a word the view can put its own way, so nothing reads
+`message`: for `not-pushed`, `offline`, `sign-in`, `missing`, `rejected`, `timed-out`,
+`local-changes`, `cancelled` or `other`; for `failed`, `held` when a mass deletion waits for a person,
+and other words for the rest. Readers trust none of the file: it is capped at 64 KiB, numbers are
 bounded and `message` is only shown.
+
+**The schedule is data, not a timer.** A backup is due when `now >= next`. A waker may wake as often
+as it likes and does nothing until then. A run writes `next = finished + interval`, so backing up by
+hand starts the period again, and the first wake after sleep is overdue and runs.
+
+**The interval is in the file.** Changing "How often" in Hibi writes it there at once, and moves `next`
+earlier if the new period ends sooner. A waker with no setting of its own uses the file's, or 30
+minutes.
+
+**Lock**, `<git dir>/hibi-backup.lock`, a directory made with `mkdir` holding a file `owner`,
+`{"pid": <pid>, "started": <unix s>}`, taken for a whole run. A lock whose process is gone, or older
+than 10 minutes, is broken; one with no readable `owner`, after 30 s. To break one,
+`mkdir <lock>/breaking` (only the winner goes on), check again that it is the same stale lock, rename
+it aside and delete it there. Releasing renames it aside too, and only if `owner` is still one's own.
+Git's own `index.lock` still guards against other programs.
 
 Everything else is asked of Git, so it can't go stale: what changed (`git status`), the last backup
 (the newest commit by the repository's own `user.name`/`user.email`), and what isn't pushed
 (`@{upstream}..HEAD`).
 
-**The schedule is data, not a timer.** A backup is due when `now >= next`. Any scheduler may wake as
-often as it likes and does nothing until then. "Back up now" therefore resets the period just by
-finishing: the run writes `next = finished + interval`. Sleep needs no special case: the first wake
-afterwards is overdue and runs.
+## `hibi-backup`
 
-**Lock**, `<git dir>/hibi-backup.lock`, a directory made with `mkdir` holding a file `owner`,
-`{"pid": <pid>, "started": <unix s>}`. Taken for a whole run by every participant. A lock whose
-process is gone, or older than 10 minutes, is broken; one with no readable `owner`, after 30 s. To
-break one, `mkdir <lock>/breaking` (only the winner goes on), check again that it is the same stale
-lock, rename it aside and delete it there. Releasing renames it aside too, and only if `owner` is
-still one's own. Git's own `index.lock` still guards against other tools.
+    hibi-backup [--due] [-m <text>] [--pull] [--allow-deletions] [--notify] [FOLDER]
 
-### Who runs it
+`--help` lists the options and exit codes. A run by a person says what it did; a `--due` run that
+finds nothing due says nothing and starts no `git`, and one that runs writes one block headed by the
+time and folder, for a log. Ctrl-C, SIGTERM and SIGHUP do what quitting Hibi does: a commit finishes,
+the network part is dropped and the lock is released.
 
-1. **Hibi** (default). The engine is in `hibi-workspace`, and runs while Hibi is open: once a minute it
-   checks whether a backup is due. An overdue one runs shortly after launch. Notes mostly change while
-   Hibi is open, so nothing is installed on the Mac.
-2. **A command**, for someone with their own job, such as `weft sync`. Hibi runs it for "Back up now"
-   and never on a schedule. It gets `HIBI_BACKUP_MESSAGE` in its environment when a message was typed.
-   It follows the contract, so the countdown and the result show up by themselves. If it writes no
-   status file, the panel leaves out the countdown and still works.
+It can't see what is typed in an open Hibi, so it backs up what is on disk. It works with only `HOME`
+and `PATH`: SSH goes through `/usr/bin/ssh`, which reads keys from the Keychain, unless
+`GIT_SSH_COMMAND` or `core.sshCommand` says otherwise, and commits are signed as the Git
+configuration says.
 
-The command is typed by the person in Settings and kept in Hibi's own preferences on this Mac, never in
-the workspace's `.hibi` folder or Git config: a folder from someone else must not be able to name a
-program to run. It is split into arguments and run without a shell.
+`--pull` fetches and merges with the safe merge below, also when there is nothing to push.
+`--notify` shows a macOS notification when a problem differs from the one the status file already
+held, so a repeating problem notifies once.
 
-If another tool's status file is current (`by` isn't Hibi, `next` not over two intervals ago), the
-built-in engine doesn't schedule, so two backups never compete. Settings then says who is backing up
-and offers to use it. "Back up now" with the built-in engine still works then, and keeps that tool's
-`by` and `interval` in the status, so the tool stays in charge and its period starts again.
+## Finished daily lists
+
+A workspace with daily notes and the daily log on (`.hibi/workspace.json`) has each finished day's
+change lists written from Git history, by Hibi at launch and midnight and by `hibi-backup` before it
+backs up (`daily/past.rs`, shared):
+
+- The latest earlier day with lists gains what it lacks, and every day after it up to yesterday gets
+  its lists if anything changed, back to 60 days at most. A workspace with no lists starts with
+  yesterday. Today's note and everything outside the blocks are left alone.
+- A day's changes are what the commits made that day did, so work merged from another computer
+  counts on the day it was done. The repository's first commit doesn't count. A note renamed since
+  is listed under the name it has now.
+- A note is replaced only if it still is what was read, and never through a symlink.
+- `hibi-backup` does this once a day, and again after a pull brought something in, so that an entry
+  a person takes out of a list stays out until then. The day is noted in
+  `<git dir>/hibi-backup.lists`.
 
 ## A run
 
-1. Save open notes of that workspace. If one can't be saved or conflicts with disk, stop and say so.
+1. In Hibi, save open notes of that workspace. If one can't be saved or conflicts with disk, stop and say so.
    With autosave off, only "Back up now" saves: a scheduled run holds what is on disk, and what
    wasn't saved stays unsaved and listed as changed. (The engine can't be run without saying which
    happened, `OpenNotes`.)
-2. Take the lock. Stop, with a message, if a merge, rebase, cherry-pick, revert or bisect is under way,
+2. Take the lock. Pull first if asked, and write finished days' lists (`hibi-backup`). Stop, with a message, if a merge, rebase, cherry-pick, revert or bisect is under way,
    HEAD is detached, files are marked conflicted, or an `index.lock` persists.
 3. Stage into a **private copy of the index** and commit from it, then bring the real index up to the
    commit. A failed hook or signature leaves the real index byte for byte as it was. Subject: the typed
@@ -125,12 +150,12 @@ hooks and signature). Never force-push, reset, stash, clean or discard.
 
 ## Settings and shortcut
 
-- Workspaces settings get a `Backups` switch after Daily log. On, it shows how often (15, 30, 60 min;
-  default 30), and `Run by`: Hibi or a command. These are kept in Hibi's preferences on this Mac, not in
-  the workspace, so a cloned folder never starts pushing. When a contract file from another tool exists, turning
-  the switch on picks the command option and explains it.
-- Turning backups on, or choosing Hibi over a command, puts the first scheduled run a whole interval
-  away, so nothing is pushed before the settings have been looked at.
+- A workspace's settings page has a `Backups` switch after Daily log. On, it shows how often (15, 30,
+  60 min; default 30), and the name and email to commit as if the repository has none. The switch is
+  kept in Hibi's preferences on this Mac, not in the workspace, so a cloned folder never starts
+  pushing.
+- Turning backups on puts the first scheduled run a whole interval away, so nothing is pushed before
+  the settings have been looked at.
 - **⌘G**: with the left sidebar open and backups on for this workspace, it shows the Backups view.
   Otherwise it opens Version History for the note, as before. Pressed while the Backups view is
   already showing, it goes back to the view that was there before, like the other view shortcuts do. The
@@ -142,8 +167,8 @@ hooks and signature). Never force-push, reset, stash, clean or discard.
   quarter of the workspace's tracked files, commits and pushes nothing: the result is `failed` with
   reason `held`, and the message gives the count. A moved or renamed file is not deleted. The panel
   says `142 notes are gone. Back up anyway?`, with a button that goes ahead once, and "Back up now"
-  asks first. Agreeing covers the count that was shown and no more. A command is told it in
-  `HIBI_BACKUP_DELETIONS`, and a scheduled job that follows the contract holds the same way.
+  asks first. Agreeing covers the count that was shown and no more. `hibi-backup` holds the same way
+  until run with `--allow-deletions`.
 - Files over GitHub's 100 MB limit block every later push: leave such a file out of the run, list it as
   `left out`, too large, and go on.
 - New files that look like secrets (`.env`, private keys) are left out and listed with the reason, until
@@ -158,25 +183,10 @@ hooks and signature). Never force-push, reset, stash, clean or discard.
 - A file over the limit that was committed before keeps its old copy in the backup, and is listed. A
   secret that was committed before keeps being backed up, also when renamed.
 - Worktrees and `.git` files: always ask Git for the git dir.
-- Two Hibi windows, or Hibi and an outside job, at once: the lock decides; the loser waits for the status
+- Two Hibi windows, or Hibi and `hibi-backup`, at once: the lock decides; the loser waits for the status
   to change instead of failing.
 - A clock that jumps back: `next` more than two intervals ahead is treated as due.
-- Quitting during a run: let the commit finish, then drop the push; the next run pushes. A command is
-  not stopped: it has its own process group and finishes by itself.
+- Quitting during a run: let the commit finish, then drop the push; the next run pushes.
 - A pull that changes an open note: the normal outside-change handling, never overwriting unsaved text.
 - An empty repository, a branch without upstream, a read-only remote, a renamed branch.
 - Names with quotes, newlines, emoji or a leading dash: `-z` output and `--` everywhere.
-
-## Outside this repository
-
-`~/config/home/weft/sync.nu` follows the contract: it takes the lock, honors `HIBI_BACKUP_MESSAGE`, exits at
-once unless due (a run by hand is always due), and writes the status. `weft.nix` wakes it every minute.
-The person rebuilds their own system.
-
-## Tasks
-
-1. **Engine** in `hibi-workspace` (`src/backup.rs`): contract, lock, status, run, both implementations. Tests use temporary
-   repositories with a local bare remote, never the network or a real vault.
-2. **App**: settings, sidebar view, split button, ⌘G, scheduling, docs, captures.
-3. **`sync.nu`** and `weft.nix`, tested against a copy of a scratch repository.
-4. **Review** by a fresh agent that tries to lose or misplace text.

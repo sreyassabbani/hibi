@@ -265,8 +265,11 @@ blocks closed by `%% END %%`. Only those blocks change.
   its path when the name is shared or the note is deleted.
 - The lists update about two seconds after the folder changes. An open note
   takes them into its buffer, after you stop typing in it.
-- When a workspace opens and at midnight, the latest earlier day that has lists
-  gains the entries its Git history shows and it lacks. Nothing is removed.
+- When a workspace opens and at midnight, finished days get their lists from
+  Git history, also days Hibi was never open. The latest earlier day that has
+  lists gains what it lacks, and each day after it gets its lists if anything
+  changed, back to 60 days; without any lists, only yesterday. Nothing is
+  removed.
 
 In the formatted view the lists show under small **Created**, **Modified** and
 **Deleted** labels, and empty ones don't show. Put the caret in a list to see its
@@ -301,9 +304,42 @@ files and more than a quarter of the workspace are gone, nothing is committed
 until you agree. Quitting lets a commit finish and leaves the push for next
 time.
 
-**Run by** a command runs your own program for **Back up now** instead, never on
-a schedule, with a typed message in `HIBI_BACKUP_MESSAGE`. If another tool is
-already backing the repository up, Hibi says so and doesn't schedule.
+### Without Hibi open
+
+`hibi-backup` is the same backup in a small program, for a terminal or a timer.
+It shares Hibi's lock and schedule, so the two never run at once, and Hibi shows
+what it did. Build it with
+`cargo install --locked --path crates/hibi-workspace --bin hibi-backup`.
+
+    hibi-backup ~/notes                    # back up now
+    hibi-backup -m "Before the trip" ~/notes
+    hibi-backup --due --notify ~/notes     # only when due, for a timer
+    hibi-backup --pull ~/notes             # bring the remote's commits in first
+
+With cron, waking every minute and keeping a log:
+
+    * * * * * "$HOME/.cargo/bin/hibi-backup" --due --notify "$HOME/notes" >>"$HOME/Library/Logs/hibi-backup.log" 2>&1
+
+With launchd, save this as `~/Library/LaunchAgents/local.hibi-backup.plist`,
+with your own paths, and `launchctl load` it:
+
+    <plist version="1.0"><dict>
+      <key>Label</key><string>local.hibi-backup</string>
+      <key>ProgramArguments</key><array>
+        <string>/Users/you/.cargo/bin/hibi-backup</string>
+        <string>--due</string><string>--notify</string>
+        <string>/Users/you/notes</string>
+      </array>
+      <key>StartInterval</key><integer>60</integer>
+      <key>StandardOutPath</key><string>/Users/you/Library/Logs/hibi-backup.log</string>
+      <key>StandardErrorPath</key><string>/Users/you/Library/Logs/hibi-backup.log</string>
+    </dict></plist>
+
+A second job with `RunAtLoad` and `--pull` brings the other computer's work in
+at login. The job runs as often as **How often** says, or every 30 minutes,
+whether or not Hibi's switch is on. It backs up what is saved to disk, not what
+is only typed. `hibi-backup --help` lists the exit codes, and
+[Backups](backups-plan.md) says the rest.
 
 ## History and recovery
 
