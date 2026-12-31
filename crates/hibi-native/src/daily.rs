@@ -246,9 +246,11 @@ fn receive(s: &mut State) {
     s.daily.memory.deleted.extend(memory.deleted);
     s.daily.memory.born.extend(memory.born);
     s.daily.memory.old.extend(memory.old);
-    // An earlier day still to be written stays.
-    if report.past.is_none() {
-        report.past = s.daily.waiting.take().and_then(|waiting| waiting.past);
+    // Earlier days still to be written stay.
+    if report.past.is_empty()
+        && let Some(waiting) = s.daily.waiting.take()
+    {
+        report.past = waiting.past;
     }
     s.daily.waiting = Some(report);
 }
@@ -295,11 +297,21 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut retry = false;
     if let Some(report) = s.daily.waiting.take() {
         let today = update(s, &root, &report.today, false, now, tx);
-        let past = report.past.as_ref().map_or(Updated::Unchanged, |day| {
-            update(s, &root, day, true, now, tx)
-        });
-        visible = today == Updated::Changed || past == Updated::Changed;
-        if today == Updated::Later || past == Updated::Later {
+        visible = today == Updated::Changed;
+        let mut later = today == Updated::Later;
+        // Oldest first, and none after one that couldn't be written: it would hide that one
+        // from the next look.
+        for day in &report.past {
+            match update(s, &root, day, true, now, tx) {
+                Updated::Unchanged => {}
+                Updated::Changed => visible = true,
+                stopped => {
+                    later |= stopped == Updated::Later;
+                    break;
+                }
+            }
+        }
+        if later {
             retry = true;
             s.daily.waiting = Some(report);
         }
@@ -336,15 +348,17 @@ enum Updated {
     Changed,
     /// Someone is typing in it.
     Later,
+    /// It has something to settle first.
+    Blocked,
 }
 
 /// Brings one daily note's lists up to date, in its buffer if it is open. An earlier day's note
-/// only gains entries.
+/// only gains them or entries in them.
 fn update(s: &mut State, root: &Path, day: &Day, earlier: bool, now: f64, tx: &mut Tx) -> Updated {
     let path = root.join(&day.path);
     let edits = |text: &str| {
         if earlier {
-            notes::add_missing(text, &day.lists)
+            notes::backfill(text, &day.lists)
         } else {
             notes::rewrite(text, &day.lists)
         }
@@ -360,8 +374,11 @@ fn update(s: &mut State, root: &Path, day: &Day, earlier: bool, now: f64, tx: &m
         let note = &s.notes[i];
         let changes = edits(&note.edit.text);
         // A conflicted buffer isn't saved, and an undone step is still to be redone.
-        if changes.is_empty() || note.conflict.is_some() || note.edit.history_len().1 > 0 {
+        if changes.is_empty() {
             return Updated::Unchanged;
+        }
+        if note.conflict.is_some() || note.edit.history_len().1 > 0 {
+            return Updated::Blocked;
         }
         let typed = s.daily.typed.get(&i).copied();
         if note.edit.is_composing() || typed.is_some_and(|at| now - at < TYPING) {
@@ -382,6 +399,25 @@ fn update(s: &mut State, root: &Path, day: &Day, earlier: bool, now: f64, tx: &m
             s.write_note(i, true);
         }
         return Updated::Changed;
+    }
+    if earlier {
+        let new = !path.exists();
+        return match notes::write_day(root, day) {
+            Ok(false) => Updated::Unchanged,
+            Ok(true) => {
+                if new {
+                    s.rescan();
+                }
+                Updated::Changed
+            }
+            Err(err) => {
+                // Read again, in case it was only changing just then.
+                s.daily.changed = true;
+                s.daily.past = true;
+                eprintln!("Hibi: Couldn’t update {}. {err}", day.path);
+                Updated::Blocked
+            }
+        };
     }
     let before = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),

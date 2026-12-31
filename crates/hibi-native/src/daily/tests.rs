@@ -751,6 +751,27 @@ fn the_latest_earlier_day_only_gains_what_its_history_shows() {
 }
 
 #[test]
+fn days_hibi_was_closed_get_their_lists_at_launch() {
+    let dir = repository();
+    let listed = note_of(&days(-4));
+    dir.file(&listed, EMPTY);
+    dir.file("Plan.md", "three days ago\n");
+    dir.commit(&days(-3));
+    // Nothing happened two days ago. Yesterday has a note of its own already.
+    let yesterday = note_of(&days(-1));
+    dir.file(&yesterday, "diary\n");
+    dir.file("Array.md", "yesterday\n");
+    dir.commit(&days(-1));
+    let mut rt = open(&dir, true, true, true);
+    let expected = format!("diary\n\n{}", lists(&[], &["Array"], &[]));
+    wait(&mut rt, "the days", |_| dir.read(&yesterday) == expected);
+    rest(&mut rt);
+    assert_eq!(dir.read(&note_of(&days(-3))), lists(&[], &["Plan"], &[]));
+    assert!(!dir.0.join(note_of(&days(-2))).exists());
+    assert_eq!(dir.read(&listed), EMPTY);
+}
+
+#[test]
 fn midnight_starts_a_new_day_and_finishes_the_last_one() {
     let dir = repository();
     let today = note_of(&Zoned::now());

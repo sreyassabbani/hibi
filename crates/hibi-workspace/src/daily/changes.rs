@@ -29,7 +29,7 @@ pub struct Memory {
 pub struct Request {
     pub root: PathBuf,
     pub now: Zoned,
-    /// Also look at the latest earlier day that has lists.
+    /// Also look at the earlier days whose notes may lack lists.
     pub past: bool,
     pub memory: Memory,
 }
@@ -45,8 +45,8 @@ pub struct Day {
 pub struct Report {
     pub date: Date,
     pub today: Day,
-    /// What Git says the latest earlier day with lists should hold at least.
-    pub past: Option<Day>,
+    /// What Git says earlier days' lists should hold at least, oldest first.
+    pub past: Vec<Day>,
     pub memory: Memory,
 }
 
@@ -223,6 +223,15 @@ fn by_time(
     changes
 }
 
+/// The workspace's Markdown files.
+pub(super) fn notes(root: &Path) -> io::Result<Vec<String>> {
+    Ok(crate::scan(root, false)?
+        .into_iter()
+        .filter(|entry| !entry.dir && entry.path.ends_with(".md"))
+        .map(|entry| entry.path)
+        .collect())
+}
+
 /// Reads what changed. Runs off the UI thread.
 pub fn collect(request: Request) -> io::Result<Report> {
     let Request {
@@ -231,11 +240,7 @@ pub fn collect(request: Request) -> io::Result<Report> {
         past,
         mut memory,
     } = request;
-    let notes: Vec<String> = crate::scan(&root, false)?
-        .into_iter()
-        .filter(|entry| !entry.dir && entry.path.ends_with(".md"))
-        .map(|entry| entry.path)
-        .collect();
+    let notes = notes(&root)?;
     let layout = Layout::detect(notes.iter().map(String::as_str));
     let date = now.date();
     let today = layout.path(date);
@@ -250,33 +255,13 @@ pub fn collect(request: Request) -> io::Result<Report> {
         lists: lists(changes, &notes, &layout),
     };
     let past = match &git {
-        Some(git) if past => {
-            let mut earlier: Vec<(Date, &String)> = notes
-                .iter()
-                .filter_map(|path| Some((layout.date(path)?, path)))
-                .filter(|(day, _)| *day < date)
-                .collect();
-            earlier.sort_by(|a, b| b.cmp(a));
-            let logged = earlier.into_iter().find(|(_, path)| {
-                fs::read_to_string(root.join(path)).is_ok_and(|text| !blocks(&text).is_empty())
-            });
-            match logged {
-                Some((that, path)) => {
-                    let next = that.tomorrow().map_err(io::Error::other)?;
-                    let base = before(git, &midnight(that, &now)?)?;
-                    let end = before(git, &midnight(next, &now)?)?;
-                    let changes = changed(git, &root, &base, Some(&end))?;
-                    Some(day(path.clone(), &changes))
-                }
-                None => None,
-            }
-        }
-        _ => None,
+        Some(git) if past => super::past::days(git, &root, &notes, &layout, &now)?,
+        _ => Vec::new(),
     };
     Ok(Report {
         date,
         today: day(today, &changes),
-        past: past.filter(|day| !day.lists.is_empty()),
+        past,
         memory,
     })
 }
@@ -435,10 +420,18 @@ mod tests {
         dir.write(&day(2), "no lists\n");
         commit(dir.path(), &ago(&now, 2));
 
-        let past = read(dir.path(), &now, true).past.unwrap();
-        assert_eq!(past.path, day(3));
-        assert_eq!(links(&past), [strings(&["b"]), strings(&[]), strings(&[])]);
-        assert!(read(dir.path(), &now, false).past.is_none());
+        let past = read(dir.path(), &now, true).past;
+        let paths: Vec<&String> = past.iter().map(|day| &day.path).collect();
+        assert_eq!(paths, [&day(3), &day(2)]);
+        assert_eq!(
+            links(&past[0]),
+            [strings(&["b"]), strings(&[]), strings(&[])]
+        );
+        assert_eq!(
+            links(&past[1]),
+            [strings(&[]), strings(&["a"]), strings(&[])]
+        );
+        assert!(read(dir.path(), &now, false).past.is_empty());
     }
 
     #[test]
@@ -463,7 +456,7 @@ mod tests {
             .unwrap();
         }
         let report = read(dir.path(), &now, true);
-        assert!(report.past.is_none());
+        assert!(report.past.is_empty());
         assert_eq!(
             links(&report.today),
             [strings(&["new"]), strings(&[]), strings(&[])]

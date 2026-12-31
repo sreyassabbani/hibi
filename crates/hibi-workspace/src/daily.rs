@@ -17,6 +17,7 @@
 //! blocks, so every other byte of a note stays as it is.
 
 mod changes;
+mod past;
 mod phrases;
 
 use std::collections::{BTreeMap, HashMap};
@@ -27,6 +28,7 @@ pub use jiff::{Span, Zoned, civil::Date};
 use unicode_normalization::UnicodeNormalization;
 
 pub use changes::{Day, Memory, Report, Request, collect};
+pub use past::{backfill, logs, write_day, write_past};
 pub use phrases::{LONGEST, named_days, quick_open_days};
 
 /// How a daily note's date reads everywhere: `2026.12.20`.
@@ -422,7 +424,8 @@ fn scan(text: &str) -> Scan {
     }
     Scan {
         blocks,
-        fenced: fenced.is_some(),
+        // Nor in front matter that never ends, which would be added to again and again.
+        fenced: fenced.is_some() || frontmatter,
     }
 }
 
