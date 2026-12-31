@@ -92,6 +92,22 @@ fn crash(dir: &Dir, typed: &str) -> String {
 }
 
 #[test]
+fn an_ended_run_lets_go_of_its_copies_while_a_program_it_started_still_holds_the_lock_file() {
+    let dir = Dir::new();
+    let mut rt = start(&dir, |s| s.ui.prefs.autosave.enabled = false);
+    open(&mut rt, &dir.path("notes/Alpha.md"));
+    type_text(&mut rt, "Unsaved. ");
+    keep(&mut rt);
+    // A program being started holds every open file for a moment, as this second handle does.
+    let held = rt.state.recovery.lock.as_ref().unwrap().0.try_clone();
+    drop(rt);
+
+    let rt = start(&dir, |_| {});
+    assert!(rt.state.recovery.offering());
+    drop(held);
+}
+
+#[test]
 fn unsaved_text_comes_back_over_an_unchanged_file_and_waits_for_an_edit_to_autosave() {
     let dir = Dir::new();
     let typed = crash(&dir, "Not yet saved. ");

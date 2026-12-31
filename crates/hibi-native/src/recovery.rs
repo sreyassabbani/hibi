@@ -133,7 +133,6 @@ struct Written {
 pub struct Journal {
     folder: Option<PathBuf>,
     run: String,
-    lock: Option<File>,
     /// This run's copies, by note.
     written: HashMap<usize, Written>,
     pub waiting: Vec<Waiting>,
@@ -148,6 +147,19 @@ pub struct Journal {
     pub writer: disk::Writer,
     pub days_select: SelectState,
     pub size_select: SelectState,
+    /// Declared after `writer`, so it is let go only once this run's last copy is written.
+    lock: Option<Lock>,
+}
+
+/// The lock a running window holds on its copies.
+struct Lock(File);
+
+impl Drop for Lock {
+    /// Closing the file isn't enough: a program being started just then holds it open for a
+    /// moment more, and the copies would look like a running window's.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -223,13 +235,13 @@ fn expired(offered: Option<u64>, days: u64, now: u64) -> bool {
     days > 0 && offered.is_some_and(|time| now.saturating_sub(time) >= days * DAY)
 }
 
-fn lock(folder: &Path, run: &str) -> Option<File> {
+fn lock(folder: &Path, run: &str) -> Option<Lock> {
     let file = File::options()
         .create(true)
         .append(true)
         .open(folder.join(format!("{run}.lock")))
         .ok()?;
-    file.try_lock().is_ok().then_some(file)
+    file.try_lock().is_ok().then(|| Lock(file))
 }
 
 impl Journal {
@@ -252,7 +264,7 @@ impl Journal {
         self.folder = Some(folder.clone());
         self.waiting.clear();
         // Runs whose lock can be taken have ended.
-        let mut ended: HashMap<String, Option<File>> = HashMap::new();
+        let mut ended: HashMap<String, Option<Lock>> = HashMap::new();
         let names: Vec<String> = fs::read_dir(&folder)?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
             .collect();
