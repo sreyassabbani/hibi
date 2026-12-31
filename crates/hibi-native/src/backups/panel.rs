@@ -29,16 +29,10 @@ pub fn countdown(s: &State, root: &Path) -> Option<String> {
     let Some(Summary::Repository(overview)) = &known.summary else {
         return None;
     };
-    let by_command = super::by_command(s, root);
-    let blocked = overview
-        .blocker
-        .as_ref()
-        .is_some_and(|blocker| !(by_command && *blocker == Blocker::NoIdentity));
-    if s.backups.running(root) || blocked || overview.gone.is_some() {
+    if s.backups.running(root) || overview.blocker.is_some() || overview.gone.is_some() {
         return None;
     }
-    let interval = super::minutes(super::prefs(s, root)) * 60;
-    words::until(known.status.as_ref(), by_command, interval)
+    Some(words::until(known.status.as_ref()))
 }
 
 /// What the title row holds at its right.
@@ -171,10 +165,10 @@ fn line_row(line: &Line, lower: bool, theme: &Colors, k: &Kit) -> El {
 }
 
 /// The lines under the button, the most pressing first.
-fn lines(known: &Known, overview: &Overview, running: bool, by_command: bool) -> Vec<Line> {
+fn lines(known: &Known, overview: &Overview, running: bool) -> Vec<Line> {
     let mut lines = Vec::new();
     if let Some(blocker) = &overview.blocker {
-        lines.extend(words::blocked(blocker, by_command));
+        lines.extend(words::blocked(blocker));
     }
     if let Some(error) = &overview.error {
         lines.push(Line::danger(
@@ -247,8 +241,7 @@ fn repository(
 ) -> El {
     let lower = s.ui.prefs.lowercase_ui;
     let running = s.backups.running(root);
-    let by_command = super::by_command(s, root);
-    let blocked = !by_command && overview.blocker.is_some();
+    let blocked = overview.blocker.is_some();
     let main = Button::new(ui::case(
         lower,
         if running {
@@ -294,7 +287,7 @@ fn repository(
             .child(split),
     );
 
-    for line in lines(known, overview, running, by_command) {
+    for line in lines(known, overview, running) {
         body = body.child(line_row(&line, lower, theme, k));
         if line.key == "backup-identity" {
             let target = root.to_owned();
@@ -309,21 +302,6 @@ fn repository(
                 ),
             );
         }
-    }
-    if by_command && super::command_text(s, root).trim().is_empty() {
-        let target = root.to_owned();
-        body = body
-            .child(plain("backup-no-command", "No command yet.", lower, k))
-            .child(
-                row().px(metrics::SPACE_4).pt(metrics::SPACE_1).child(
-                    Button::new(ui::case(lower, "Add one"))
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            super::settings::open(s, target.clone(), tx)
-                        })
-                        .build(k)
-                        .key("backup-add-command"),
-                ),
-            );
     }
     if let Some(gone) = overview.gone.filter(|_| !running) {
         body = body.child(
@@ -382,7 +360,7 @@ fn repository(
     if count > 0 {
         let listed = rows.iter().filter(|row| !row.unsaved).count();
         let more = overview.total.saturating_sub(listed);
-        body = body.child(list(rows, more, by_command, lower, theme, k));
+        body = body.child(list(rows, more, lower, theme, k));
     }
     body.children(footer(overview, lower, theme))
 }
@@ -537,14 +515,7 @@ fn rows(s: &State, root: &Path, overview: &Overview) -> Vec<Item> {
     rows
 }
 
-fn list(
-    rows: Vec<Item>,
-    more: usize,
-    by_command: bool,
-    lower: bool,
-    theme: &Colors,
-    k: &Kit,
-) -> El {
+fn list(rows: Vec<Item>, more: usize, lower: bool, theme: &Colors, k: &Kit) -> El {
     let rows = Rc::new(rows);
     let count = rows.len() + usize::from(more > 0);
     let keys = rows.clone();
@@ -618,7 +589,7 @@ fn list(
             } else {
                 out = out.role("listitem");
             }
-            if item.secret && !by_command {
+            if item.secret {
                 let path = item.path.clone();
                 out = out.on_secondary_press(move |s: &mut State, at, _: &mut Tx| {
                     menus::open(s, Target::BackupSecret(path.clone()), at);

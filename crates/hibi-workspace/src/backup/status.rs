@@ -1,5 +1,5 @@
-//! `<git dir>/hibi-backup.json`, which whoever backed up last writes. Another tool can write it,
-//! so reading trusts none of it: sizes and numbers are bounded and anything odd is ignored.
+//! `<git dir>/hibi-backup.json`, which whoever backed up last writes. It holds the schedule that
+//! every waker goes by. Anything can have written the file, so reading trusts none of it: sizes and numbers are bounded and anything odd is ignored.
 
 use std::fs;
 use std::io::{self, Read};
@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{DEFAULT_INTERVAL, HIBI};
+use super::DEFAULT_INTERVAL;
 
 const FILE: &str = "hibi-backup.json";
 const VERSION: u64 = 1;
@@ -40,7 +40,7 @@ impl StatusResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub version: u64,
-    /// `hibi`, or the other tool's name.
+    /// Who ran last. Nothing is decided by it.
     pub by: String,
     pub interval: u64,
     pub started: u64,
@@ -132,14 +132,6 @@ impl Status {
     /// intervals away because the clock jumped back.
     pub fn due(&self, now: u64) -> bool {
         due(self.next, self.interval, now)
-    }
-
-    /// Whether another tool is looking after backups: its `next` is not over two intervals away,
-    /// in either direction. A tool that stopped, or one that wrote no `next`, is not current.
-    pub fn other_tool(&self, now: u64) -> Option<&str> {
-        let window = self.interval.saturating_mul(2);
-        let current = self.next.is_some_and(|next| next.abs_diff(now) <= window);
-        (self.by != HIBI && current).then_some(&self.by)
     }
 }
 

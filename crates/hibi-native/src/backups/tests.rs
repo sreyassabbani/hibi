@@ -876,7 +876,6 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
     assert!(!there(&rt, "ws-backup-every"));
     rt.click("ws-backups");
     settle(&mut rt);
-    shows(&rt, "Run by");
     shows(&rt, "How often");
     shows(&rt, "Not run yet.");
     // There is time to choose before anything is committed or pushed.
@@ -891,29 +890,18 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
         "nothing travels"
     );
 
+    assert_eq!(world.status().unwrap().interval, 1800);
+
     click_label(&mut rt, "15 min");
     settle(&mut rt);
     assert_eq!(
         rt.state.ui.prefs.workspace_prefs(&root).backup_minutes,
         Some(15)
     );
-    click_label(&mut rt, "Command");
-    settle(&mut rt);
-    shows(
-        &rt,
-        "Hibi will run this program when you press Back up now.",
-    );
-    assert!(!there(&rt, "ws-backup-every"));
-    rt.click("ws-backup-command");
-    rt.ime(Ime::Commit("./sync".into()));
-    rt.frame(DT);
-    shows(&rt, "Use a program’s name, its full path or ~/.");
-    command(&mut rt, 'a');
-    rt.ime(Ime::Commit("weft sync".into()));
-    rt.frame(DT);
-    assert!(!has(&rt, "Use a program’s name"));
-    let saved = fs::read_to_string(world.home.join("app/preferences.json")).unwrap();
-    assert!(saved.contains("weft sync"), "{saved}");
+    // Written where every waker reads it, and the shorter wait starts at once.
+    let status = world.status().unwrap();
+    assert_eq!(status.interval, 900);
+    assert!(status.next.unwrap() <= now() + 900);
     assert!(!root.join(".hibi/workspace.json").exists());
 
     // Read back by another launch.
@@ -923,13 +911,12 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
     let mut prefs = again.ui.prefs.clone();
     prefs.read_workspace(&root).unwrap();
     let kept = prefs.workspace_prefs(&root);
-    assert!(kept.backups && kept.backup_by_command);
-    assert_eq!(kept.backup_command.as_deref(), Some("weft sync"));
+    assert!(kept.backups && kept.backup_minutes == Some(15));
 
     // Off again, the daily settings are untouched and nothing runs.
     rt.click("ws-backups");
     settle(&mut rt);
-    assert!(!there(&rt, "ws-backup-by"));
+    assert!(!there(&rt, "ws-backup-every"));
     let head = world.head();
     world.write("Note.md", "x\n");
     a_minute(&mut rt);
@@ -937,91 +924,134 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
 }
 
 #[test]
-fn a_command_runs_by_hand_with_the_message_and_never_on_a_schedule() {
+fn the_interval_in_the_repository_goes_before_what_was_chosen_here() {
     let world = World::new();
-    let ran = world.home.join("ran");
-    let job = world.home.join("job");
-    world.script(
-        &job,
-        &format!("echo \"$HIBI_BACKUP_MESSAGE\" >> '{}'", ran.display()),
-    );
     let mut rt = world.app(true);
     let root = rt.state.workspace.as_ref().unwrap().root.clone();
-    rt.state.ui.prefs.edit_workspace(&root, |w| {
-        w.backup_by_command = true;
-        w.backup_command = Some(job.display().to_string());
-    });
-    world.write("Note.md", "by command\n");
-    for _ in 0..3 {
-        a_minute(&mut rt);
-    }
-    assert!(!ran.exists(), "never on a schedule");
+    rt.state
+        .ui
+        .prefs
+        .edit_workspace(&root, |w| w.backup_minutes = Some(15));
+    let mut status = world.status().unwrap();
+    status.interval = 3600;
+    status.next = Some(now() + 3000);
+    status.write(&world.vault.join(".git")).unwrap();
     open_view(&mut rt);
-    assert!(!there(&rt, "backup-countdown"), "no schedule to count to");
-    rt.click("backup-more");
-    rt.frame(DT);
-    rt.ime(Ime::Commit("by hand".into()));
-    rt.frame(DT);
-    press(&mut rt, Key::Enter);
-    settle(&mut rt);
-    assert_eq!(fs::read_to_string(&ran).unwrap(), "by hand\n");
-    assert!(!has(&rt, "failed"));
-
-    world.script(&job, "echo it broke >&2; exit 1");
+    shows(&rt, "in 50 min");
+    world.write("Note.md", "x\n");
     rt.click("backup-now");
     rt.frame(DT);
     settle(&mut rt);
-    shows(&rt, "The backup failed.");
-    shows(&rt, "it broke");
-
-    rt.state.ui.prefs.edit_workspace(&root, |w| {
-        w.backup_command = Some("no-such-program-here".into());
-    });
-    rt.click("backup-now");
-    rt.frame(DT);
+    // A run keeps it.
+    assert_eq!(world.status().unwrap().interval, 3600);
+    crate::backups::settings::open(&mut rt.state, root, &mut Default::default());
     settle(&mut rt);
-    shows(&rt, "no-such-program-here wasn’t found.");
+    let tree = rt.accessibility_tree();
+    let chosen: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(_, node)| format!("{:?}", node.toggled()) == "Some(True)")
+        .filter_map(|(_, node)| node.label())
+        .filter(|label| label.ends_with(" min"))
+        .collect();
+    assert_eq!(chosen, ["60 min"]);
 }
 
 #[test]
-fn another_tool_backing_up_is_named_offered_and_left_alone() {
+fn settings_saved_for_a_command_are_ignored() {
     let world = World::new();
-    let status = Status {
-        version: 1,
-        by: "weft".into(),
-        interval: 1800,
-        started: now() - 60,
-        finished: now() - 50,
-        next: Some(now() + 700),
-        result: Some(StatusResult::Ok),
-        reason: None,
-        message: String::new(),
-    };
-    status.write(&world.vault.join(".git")).unwrap();
-    let mut rt = world.app_due(false);
-    world.write("Note.md", "x\n");
-    let head = world.head();
-    let root = rt.state.workspace.as_ref().unwrap().root.clone();
-    crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
-    settle(&mut rt);
-    // Turning it on picks the command, and says why.
-    rt.click("ws-backups");
-    settle(&mut rt);
-    assert!(rt.state.ui.prefs.workspace_prefs(&root).backup_by_command);
-    shows(&rt, "weft is backing this up.");
-    shows(&rt, "by weft");
-    click_label(&mut rt, "Hibi");
-    settle(&mut rt);
-    shows(&rt, "weft is backing this up, so Hibi isn’t scheduling.");
+    let root = world.vault.clone();
+    let prefs = serde_json::json!({ "workspaces": { root.to_str().unwrap(): {
+        "backups": true,
+        "backupByCommand": true,
+        "backupCommand": "my-job sync",
+    } } });
+    write(&world.home.join("app/preferences.json"), &prefs.to_string());
+    world.not_due();
+    world.write("Note.md", "by Hibi\n");
+    let mut rt = world.app_over(&root, false);
+    assert!(rt.state.ui.error.is_none(), "{:?}", rt.state.ui.error);
+    world.overdue();
     a_minute(&mut rt);
-    assert_eq!(world.head(), head);
-    rt.click("ws-backup-use");
-    settle(&mut rt);
-    assert!(rt.state.ui.prefs.workspace_prefs(&root).backup_by_command);
+    assert_eq!(world.head(), world.remote_head());
+    assert_eq!(world.git(&["show", "HEAD:Note.md"]), "by Hibi");
+}
 
-    rt.click("settings-back");
+/// The `hibi-backup` built beside these tests, if this run built the whole workspace.
+fn hibi_backup(world: &World, args: &[&str]) -> Option<Command> {
+    let exe = std::env::current_exe().ok()?;
+    let program = exe.parent()?.parent()?.join("hibi-backup");
+    if !program.is_file() {
+        eprintln!("skipped: {} isn’t built", program.display());
+        return None;
+    }
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .arg(&world.vault)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .envs(environment(&world.home));
+    Some(command)
+}
+
+#[test]
+fn hibi_backup_runs_beside_the_app_and_the_view_shows_it() {
+    let world = World::new();
+    let mut rt = world.app(true);
     open_view(&mut rt);
-    shows(&rt, "in 12 min");
+    world.write("Note.md", "from a job\n");
+    world.overdue();
+    let Some(mut job) = hibi_backup(&world, &["--due"]) else {
+        return;
+    };
+    let mut job = job.stdout(std::process::Stdio::null()).spawn().unwrap();
+    // The app looks while the job runs: whoever gets the lock backs up, once.
+    a_minute(&mut rt);
+    assert!(job.wait().unwrap().success());
+    rt.state.backups.changed();
+    settle(&mut rt);
+    assert_eq!(world.head(), world.remote_head());
+    assert_eq!(world.git(&["rev-list", "--count", "HEAD"]), "2");
+    shows(&rt, "Nothing to back up");
+    assert!(!has(&rt, "failed"));
+}
+
+#[test]
+fn what_is_typed_and_unsaved_survives_a_pull_by_hibi_backup() {
+    let world = World::new();
+    world.git_at(&world.home, &["clone", "-q", "remote.git", "other"]);
+    for (key, value) in [("user.name", "Other"), ("user.email", "o@x.invalid")] {
+        world.git_at(&world.other, &["config", key, value]);
+    }
+    write(&world.other.join("Note.md"), "theirs\ntwo\nthree\n");
+    world.git_at(&world.other, &["commit", "-qam", "elsewhere"]);
+    world.git_at(&world.other, &["push", "-q"]);
+    let mut rt = world.app(true);
+    rt.state.ui.prefs.autosave.enabled = false;
+    open_note(&mut rt, &world, "Note.md");
+    rt.ime(Ime::Commit("typed here ".into()));
+    rt.frame(DT);
+    let typed = rt.state.notes[0].edit.text.clone();
+    assert!(typed.contains("typed here"));
+    let Some(mut job) = hibi_backup(&world, &["--pull"]) else {
+        return;
+    };
+    assert!(job.output().unwrap().status.success());
+    let on_disk = fs::read_to_string(world.vault.join("Note.md")).unwrap();
+    assert_eq!(on_disk, "theirs\ntwo\nthree\n");
+    let deadline = Instant::now();
+    while rt.state.notes[0].conflict.is_none() {
+        assert!(deadline.elapsed() < Duration::from_secs(10), "no conflict");
+        std::thread::sleep(Duration::from_millis(20));
+        rt.frame(0.1);
+    }
+    assert_eq!(rt.state.notes[0].edit.text, typed);
+    assert_eq!(
+        fs::read_to_string(world.vault.join("Note.md")).unwrap(),
+        on_disk,
+        "neither side is written over"
+    );
 }
 
 #[test]

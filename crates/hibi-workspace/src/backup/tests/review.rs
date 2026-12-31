@@ -82,70 +82,91 @@ fn holds(world: &World, rev: &str, tree: &Tree) {
 
 #[test]
 fn random_changes_on_two_computers_never_lose_a_file() {
-    let mut seen = [0; 3];
-    for seed in 1..=6u64 {
-        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let world = World::new();
-        let base: String = (0..12).map(|i| format!("line {i}\n")).collect();
-        for name in NAMES {
-            world.write(name, &base);
-        }
-        world.run();
-        for round in 0..5 {
-            if dice.roll(3) > 0 {
-                world.other_git(&["pull", "-q"]);
-                meddle(&mut dice, &world.other, &format!("there {seed} {round}"));
-                world.other_git(&["add", "-A"]);
-                let (ok, _) = super::git_in(
-                    world.home(),
-                    &world.other,
-                    &["commit", "-q", "-m", "elsewhere"],
-                );
-                if ok {
-                    world.other_git(&["push", "-q"]);
-                }
+    // `HIBI_LONG=1` walks more histories.
+    let seeds = if std::env::var_os("HIBI_LONG").is_some() {
+        24
+    } else {
+        4
+    };
+    let seen = std::thread::scope(|scope| {
+        let walks: Vec<_> = (1..=seeds)
+            .map(|seed| scope.spawn(move || two_computers(seed)))
+            .collect();
+        walks.into_iter().fold([0; 3], |mut all, walk| {
+            for (total, n) in all.iter_mut().zip(walk.join().unwrap()) {
+                *total += n;
             }
-            meddle(&mut dice, &world.mac, &format!("here {seed} {round}"));
-            if dice.roll(4) == 0 {
-                world.git(&["add", "-A"]);
-                meddle(&mut dice, &world.mac, &format!("after add {seed} {round}"));
-            }
-            let before = world.tree();
-            let remote = world.remote_head();
-            let report = world.run();
-            let context = format!("seed {seed} round {round}: {:?}", report.end);
-            let ours = report.committed.clone().unwrap_or_else(|| {
-                // Nothing of ours was new.
-                world.git(&["rev-parse", "HEAD"])
-            });
-            if report.committed.is_some() {
-                holds(&world, &ours, &before);
-            }
-            match &report.end {
-                End::Pushed | End::Nothing => {
-                    seen[0] += 1;
-                    if !report.merged {
-                        assert_eq!(world.tree(), before, "{context}");
-                    }
-                }
-                End::Conflict(_) => {
-                    seen[1] += 1;
-                    assert_eq!(world.tree(), before, "{context}");
-                    assert_eq!(world.remote_head(), remote, "{context}");
-                    // The next round starts from agreement again.
-                    world.git(&["reset", "-q", "--hard", "origin/main"]);
-                }
-                other => panic!("{context} {other:?}"),
-            }
-            if report.merged {
-                seen[2] += 1;
-                let (ok, _) = world.try_git(&["merge-base", "--is-ancestor", &ours, "HEAD"]);
-                assert!(ok, "{context}");
-                assert_eq!(world.remote_head(), world.head(), "{context}");
-            }
-            assert_eq!(world.git(&["status", "--porcelain"]), "", "{context}");
-            world.assert_tidy();
-        }
-    }
+            all
+        })
+    });
+    eprintln!("pushes, conflicts, merges: {seen:?}");
     assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+}
+
+/// One seed's walk: how often it pushed, met a conflict and merged.
+fn two_computers(seed: u64) -> [usize; 3] {
+    let mut seen = [0; 3];
+    let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let world = World::new();
+    let base: String = (0..12).map(|i| format!("line {i}\n")).collect();
+    for name in NAMES {
+        world.write(name, &base);
+    }
+    world.run();
+    for round in 0..5 {
+        if dice.roll(3) > 0 {
+            world.other_git(&["pull", "-q"]);
+            meddle(&mut dice, &world.other, &format!("there {seed} {round}"));
+            world.other_git(&["add", "-A"]);
+            let (ok, _) = super::git_in(
+                world.home(),
+                &world.other,
+                &["commit", "-q", "-m", "elsewhere"],
+            );
+            if ok {
+                world.other_git(&["push", "-q"]);
+            }
+        }
+        meddle(&mut dice, &world.mac, &format!("here {seed} {round}"));
+        if dice.roll(4) == 0 {
+            world.git(&["add", "-A"]);
+            meddle(&mut dice, &world.mac, &format!("after add {seed} {round}"));
+        }
+        let before = world.tree();
+        let remote = world.remote_head();
+        let report = world.run();
+        let context = format!("seed {seed} round {round}: {:?}", report.end);
+        let ours = report.committed.clone().unwrap_or_else(|| {
+            // Nothing of ours was new.
+            world.git(&["rev-parse", "HEAD"])
+        });
+        if report.committed.is_some() {
+            holds(&world, &ours, &before);
+        }
+        match &report.end {
+            End::Pushed | End::Nothing => {
+                seen[0] += 1;
+                if !report.merged {
+                    assert_eq!(world.tree(), before, "{context}");
+                }
+            }
+            End::Conflict(_) => {
+                seen[1] += 1;
+                assert_eq!(world.tree(), before, "{context}");
+                assert_eq!(world.remote_head(), remote, "{context}");
+                // The next round starts from agreement again.
+                world.git(&["reset", "-q", "--hard", "origin/main"]);
+            }
+            other => panic!("{context} {other:?}"),
+        }
+        if report.merged {
+            seen[2] += 1;
+            let (ok, _) = world.try_git(&["merge-base", "--is-ancestor", &ours, "HEAD"]);
+            assert!(ok, "{context}");
+            assert_eq!(world.remote_head(), world.head(), "{context}");
+        }
+        assert_eq!(world.git(&["status", "--porcelain"]), "", "{context}");
+        world.assert_tidy();
+    }
+    seen
 }

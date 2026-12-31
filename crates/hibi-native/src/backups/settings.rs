@@ -1,9 +1,9 @@
-//! The rows of a folder's settings page: whether it is backed up, how often and who does it.
+//! The rows of a folder's settings page: whether it is backed up, how often, and as whom.
 
 use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics};
-use hibi_workspace::backup::{Identity, Status, StatusResult, Summary, now, parse_command};
+use hibi_workspace::backup::{Identity, Status, StatusResult, Summary};
 use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Button, Kit, SegmentedControl, Switch, TextInput};
 
@@ -12,14 +12,12 @@ use crate::session::State;
 use crate::settings::{change, detail_text, setting, setting_with_detail};
 use crate::{color, ui};
 
-const COMMAND: &str = "ws-backup-command";
 const INTERVALS: [u32; 3] = [15, 30, 60];
 
 /// What is being typed on the settings page.
 #[derive(Default)]
 pub struct Fields {
-    pub(super) folder: Option<PathBuf>,
-    pub(super) command: TextEdit,
+    folder: Option<PathBuf>,
     name: TextEdit,
     email: TextEdit,
 }
@@ -37,7 +35,6 @@ pub(super) fn sync(s: &mut State) {
     let path = path.clone();
     let identity = super::suggested();
     s.backups.fields = Fields {
-        command: TextEdit::new(&super::command_text(s, &path)),
         name: TextEdit::new(&identity.name),
         email: TextEdit::new(&identity.email),
         folder: Some(path),
@@ -51,8 +48,6 @@ pub fn open(s: &mut State, root: PathBuf, tx: &mut Tx) {
     tx.scroll_into_view_in("settings-content", "ws-setting-backups");
     tx.focus("ws-backups", tx.by_keys());
 }
-
-const COMMAND_WIDTH: f32 = 240.0;
 
 fn switch(s: &State, path: &Path, on: bool, k: &Kit) -> El {
     let target = path.to_path_buf();
@@ -74,11 +69,6 @@ fn switch(s: &State, path: &Path, on: bool, k: &Kit) -> El {
 
 fn status_words(status: &Status) -> String {
     let at = words::when(status.finished);
-    let by = if status.by == hibi_workspace::backup::HIBI {
-        String::new()
-    } else {
-        format!(" by {}", status.by)
-    };
     let went = match status.result {
         Some(StatusResult::NotPushed) => ", not pushed",
         Some(StatusResult::Conflict) => ", with a conflict",
@@ -86,7 +76,7 @@ fn status_words(status: &Status) -> String {
         Some(StatusResult::Nothing) => ", with nothing new",
         _ => "",
     };
-    format!("Last run {at}{by}{went}.")
+    format!("Last run {at}{went}.")
 }
 
 /// The one line under the switch.
@@ -109,11 +99,6 @@ fn about(s: &State, path: &Path, on: bool) -> String {
     }
 }
 
-/// Another tool's name, when it is looking after this repository's backups.
-fn other_tool<'a>(s: &'a State, path: &Path) -> Option<&'a str> {
-    s.backups.known(path)?.status.as_ref()?.other_tool(now())
-}
-
 pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     let low = s.ui.prefs.lowercase_ui;
     let on = super::enabled_for(s, path);
@@ -127,19 +112,13 @@ pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     if !on {
         return rows;
     }
-    let by_command = super::by_command(s, path);
-    rows.push(runner(s, path, by_command, theme, k));
-    if by_command {
-        rows.push(command(s, path, theme, k));
-    } else {
-        rows.push(interval(s, path, theme, k));
-        let unnamed = matches!(
-            s.backups.known(path).and_then(|known| known.summary.as_ref()),
-            Some(Summary::Repository(overview)) if overview.identity.is_none()
-        );
-        if unnamed {
-            rows.push(identity(s, path, theme, k));
-        }
+    rows.push(interval(s, path, theme, k));
+    let unnamed = matches!(
+        s.backups.known(path).and_then(|known| known.summary.as_ref()),
+        Some(Summary::Repository(overview)) if overview.identity.is_none()
+    );
+    if unnamed {
+        rows.push(identity(s, path, theme, k));
     }
     if let Some(problem) = s
         .backups
@@ -158,59 +137,9 @@ pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     rows
 }
 
-fn runner(s: &State, path: &Path, by_command: bool, theme: &Colors, k: &Kit) -> El {
-    let low = s.ui.prefs.lowercase_ui;
-    let target = path.to_path_buf();
-    let choice = SegmentedControl::new(
-        &[&ui::case(low, "Hibi"), &ui::case(low, "Command")],
-        Some(usize::from(by_command)),
-    )
-    .label(ui::case(low, "Run by"))
-    .fit()
-    .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
-        choose(s, &target, i == 1);
-    })
-    .build(k)
-    .key("ws-backup-by");
-    let tool = other_tool(s, path).map(str::to_owned);
-    let detail = match &tool {
-        Some(tool) if !by_command => Some(format!(
-            "{tool} is backing this up, so Hibi isn’t scheduling."
-        )),
-        Some(tool) => Some(format!("{tool} is backing this up.")),
-        None => None,
-    };
-    let offer = tool.filter(|_| !by_command).map(|_| {
-        let target = path.to_path_buf();
-        Button::new(ui::case(low, "Use it"))
-            .on_press(move |s: &mut State, _: &mut Tx| choose(s, &target, true))
-            .build(k)
-            .key("ws-backup-use")
-    });
-    setting(
-        theme,
-        "ws-setting-backup-by",
-        &ui::case(low, "Run by"),
-        detail.map_or_else(String::new, |detail| ui::case(low, detail)),
-        row()
-            .gap(metrics::SPACE_2)
-            .center_y()
-            .children(offer)
-            .child(choice),
-    )
-}
-
-fn choose(s: &mut State, path: &Path, by_command: bool) {
-    change(s, |prefs| {
-        prefs.edit_workspace(path, |w| w.backup_by_command = by_command);
-    });
-    super::first_run_later(s, path);
-    s.backups.changed();
-}
-
 fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
     let low = s.ui.prefs.lowercase_ui;
-    let chosen = super::minutes(super::prefs(s, path));
+    let chosen = super::minutes(s, path);
     let target = path.to_path_buf();
     let choice = SegmentedControl::new(
         &["15 min", "30 min", "60 min"],
@@ -220,10 +149,11 @@ fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
     .fit()
     .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
         let minutes = INTERVALS.get(i).copied().filter(|&m| m != 30);
-        change(s, |prefs| {
+        if change(s, |prefs| {
             prefs.edit_workspace(&target, |w| w.backup_minutes = minutes);
-        });
-        s.backups.changed();
+        }) {
+            super::chose_interval(s, &target);
+        }
     })
     .build(k)
     .key("ws-backup-every");
@@ -233,61 +163,6 @@ fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
         &ui::case(low, "How often"),
         String::new(),
         choice,
-    )
-}
-
-/// The command, which only this Mac's preferences hold.
-fn command(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
-    let low = s.ui.prefs.lowercase_ui;
-    let ours = s.backups.fields.folder.as_deref() == Some(path);
-    let empty = TextEdit::default();
-    let edit = if ours {
-        &s.backups.fields.command
-    } else {
-        &empty
-    };
-    let target = path.to_path_buf();
-    let field = TextInput::new(edit)
-        .label(ui::case(low, "Command"))
-        .placeholder("weft sync")
-        .width(None)
-        .on_edit(|s: &mut State| &mut s.backups.fields.command)
-        .on_change(move |s: &mut State, _: &mut Tx| {
-            let text = s.backups.fields.command.text.clone();
-            change(s, |prefs| {
-                prefs.edit_workspace(&target, |w| {
-                    w.backup_command = (!text.trim().is_empty()).then_some(text);
-                });
-            });
-        })
-        .build(k)
-        .key(COMMAND);
-    let text = super::command_text(s, path);
-    let wrong = (!text.trim().is_empty())
-        .then(|| parse_command(&text).err())
-        .flatten();
-    let detail = match wrong {
-        Some(err) => {
-            detail_text(theme, ui::case(low, err.to_string())).color(color(theme.status_danger))
-        }
-        None => detail_text(
-            theme,
-            ui::case(
-                low,
-                "Hibi will run this program when you press Back up now.",
-            ),
-        ),
-    };
-    setting_with_detail(
-        theme,
-        "ws-setting-backup-command",
-        &ui::case(low, "Command"),
-        Some(detail.key("ws-backup-command-detail")),
-        row()
-            .w(COMMAND_WIDTH)
-            .shrink_by(1.0)
-            .min_w(0.0)
-            .child(field),
     )
 }
 

@@ -538,14 +538,6 @@ fn app(mut state: State) -> App<State> {
                 s.ui.forced = Some(DEFAULT_LIGHT);
                 backups::scenes::settings_scene(s);
             }),
-            (
-                "backups-settings-command",
-                backups::scenes::settings_command_scene,
-            ),
-            ("backups-settings-command-light", |s| {
-                s.ui.forced = Some(DEFAULT_LIGHT);
-                backups::scenes::settings_command_scene(s);
-            }),
             ("backups-wide", |s| {
                 backups::scenes::changes_scene(s);
                 s.ui.prefs.sidebar_width = Some(360);

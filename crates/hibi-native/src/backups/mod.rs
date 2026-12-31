@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use hibi_workspace::Watcher;
 use hibi_workspace::backup::{
-    Backup, Cancel, CommandBackup, CreateError, DEFAULT_INTERVAL, End, Engine, Failure, Identity,
-    OpenNotes, Report, Request, SUGGESTED_IDENTITY, Status, Summary, Trigger, now, parse_command,
+    Cancel, CreateError, DEFAULT_INTERVAL, End, Engine, Identity, OpenNotes, Report, Request,
+    SUGGESTED_IDENTITY, Status, Summary, Trigger,
 };
 use rune::{TextEdit, Tx, WakeKey, Waker};
 
@@ -57,8 +57,6 @@ pub struct Known {
     pub problem: Option<Line>,
     /// The message typed for the next backup.
     pub message: TextEdit,
-    /// Turning backups on should pick the command if another tool is backing up.
-    pick_runner: bool,
 }
 
 /// A run that is waiting its turn.
@@ -130,7 +128,7 @@ pub struct Backups {
     pub previous: View,
     /// The countdown as last drawn.
     shown_time: String,
-    /// The command and identity fields of the settings page, and the folder they are for.
+    /// The identity fields of the settings page, and the folder they are for.
     pub fields: settings::Fields,
 }
 
@@ -218,24 +216,25 @@ fn enabled_roots(s: &State) -> Vec<PathBuf> {
     roots
 }
 
-fn minutes(prefs: Option<&WorkspacePrefs>) -> u64 {
-    prefs
-        .and_then(|prefs| prefs.backup_minutes)
-        .map_or(DEFAULT_INTERVAL / 60, u64::from)
-}
-
-pub fn by_command(s: &State, root: &Path) -> bool {
-    prefs(s, root).is_some_and(|prefs| prefs.backup_by_command)
-}
-
-fn command_text(s: &State, root: &Path) -> String {
-    prefs(s, root)
-        .and_then(|prefs| prefs.backup_command.clone())
-        .unwrap_or_default()
+/// How often `root` is backed up: what its repository says, or what was chosen here.
+fn minutes(s: &State, root: &Path) -> u64 {
+    let said = s
+        .backups
+        .known(root)
+        .and_then(|known| known.status.as_ref())
+        .map(|status| status.interval / 60);
+    said.unwrap_or_else(|| {
+        prefs(s, root)
+            .and_then(|prefs| prefs.backup_minutes)
+            .map_or(DEFAULT_INTERVAL / 60, u64::from)
+    })
 }
 
 fn engine(s: &State, root: &Path) -> Engine {
-    let mut engine = Engine::new(root).every(minutes(prefs(s, root)) * 60);
+    let mut engine = Engine::new(root);
+    if let Some(minutes) = prefs(s, root).and_then(|prefs| prefs.backup_minutes) {
+        engine = engine.every(u64::from(minutes) * 60);
+    }
     for (key, value) in &s.backups.env {
         engine = engine.env(key.clone(), value.clone());
     }
@@ -292,23 +291,21 @@ fn schedule(s: &mut State, now: f64, tx: &mut Tx) {
     }
     s.backups.next_check = Some(now + EVERY);
     tx.wake_at_key(TICK, now + EVERY);
-    let engines: Vec<(PathBuf, Engine, bool)> = roots
+    let engines: Vec<(PathBuf, Engine)> = roots
         .into_iter()
         .map(|root| {
             let engine = engine(s, &root);
-            let by_command = by_command(s, &root);
-            (root, engine, by_command)
+            (root, engine)
         })
         .collect();
     s.backups.checking = Some(s.backups.spawn(move || {
         engines
             .into_iter()
-            .map(|(root, engine, by_command)| {
+            .map(|(root, engine)| {
                 let git_dir = engine.git_dir();
                 Checked {
                     status: git_dir.as_deref().and_then(Status::read),
-                    // A command keeps its own schedule.
-                    due: !by_command && engine.due(hibi_workspace::backup::now()),
+                    due: engine.due(hibi_workspace::backup::now()),
                     root,
                     git_dir,
                 }
@@ -352,15 +349,14 @@ fn finish_check(s: &mut State) -> bool {
         let Some(git_dir) = checked.git_dir.as_deref() else {
             continue;
         };
-        if !due.contains(&git_dir) || by_command(s, &checked.root) || !enabled_for(s, &checked.root)
-        {
+        if !due.contains(&git_dir) || !enabled_for(s, &checked.root) {
             continue;
         }
         let waiting = s.backups.queue.iter().any(|run| run.root == checked.root)
             || (s.backups.running.as_ref()).is_some_and(|run| run.root == checked.root);
         if !waiting {
             // The first run of a repository is the scheduled one, which yields to whoever got
-            // there first. It writes the next time into the status, so the rest can't be
+            // there first, such as `hibi-backup`. It writes the next time into the status, so the rest can't be
             // scheduled too.
             let first = !led.contains(&git_dir);
             led.push(git_dir);
@@ -456,7 +452,6 @@ fn start(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             }
         };
         let engine = engine(s, &root);
-        let command = by_command(s, &root).then(|| command_text(s, &root));
         let message = pending
             .by_hand
             .then(|| s.backups.known_mut(&root).message.text.clone())
@@ -468,10 +463,13 @@ fn start(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             include: pending.include,
             allow_gone: pending.allow_gone,
             cancel: cancel.clone(),
+            // Lists are the daily log's to write, in the notes as they are open here.
+            ..Request::default()
         };
-        let done = s
-            .backups
-            .spawn(move || run(engine, command, notes, &request));
+        let done = s.backups.spawn(move || Done {
+            report: engine.run(notes, &request),
+            status: engine.status(),
+        });
         s.backups.running = Some(Running {
             root,
             by_hand: pending.by_hand,
@@ -481,42 +479,6 @@ fn start(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         });
     }
     changed
-}
-
-/// One run, on its own thread.
-fn run(engine: Engine, command: Option<String>, notes: OpenNotes, request: &Request) -> Done {
-    let report = match command {
-        None => engine.run(notes, request),
-        Some(command) => match parse_command(&command) {
-            Ok(args) => {
-                // A command can't be told to hold back, so it isn't run until a person has
-                // agreed.
-                let gone = match engine.summary(&request.cancel) {
-                    Summary::Repository(overview) => overview.gone.map_or(0, |gone| gone.count),
-                    _ => 0,
-                };
-                if gone > request.allow_gone {
-                    ended(End::Held(gone))
-                } else {
-                    CommandBackup::new(engine.clone(), args).run(notes, request)
-                }
-            }
-            Err(err) => ended(End::Failed(Failure::Other(err.to_string()))),
-        },
-    };
-    Done {
-        report,
-        status: engine.status(),
-    }
-}
-
-fn ended(end: End) -> Report {
-    Report {
-        end,
-        committed: None,
-        merged: false,
-        left_out: Vec::new(),
-    }
 }
 
 fn finish_run(s: &mut State, now: f64, tx: &mut Tx) -> bool {
@@ -539,7 +501,7 @@ fn finish_run(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         ));
         return true;
     };
-    // The status file says this itself unless a command left it alone.
+    // The status file says this itself unless the run never got as far as writing it.
     let said = status
         .as_ref()
         .is_some_and(|status| s.backups.known_mut(&root).status.as_ref() != Some(status));
@@ -556,8 +518,8 @@ fn finish_run(s: &mut State, now: f64, tx: &mut Tx) -> bool {
                 s.backups.confirm = Some((root, count));
             }
         }
-        // Another window or tool got there first, for the whole repository.
-        End::NotDue | End::OtherTool(_) | End::Busy => {
+        // Another window or `hibi-backup` got there first, for the whole repository.
+        End::NotDue | End::Busy => {
             s.backups.queue.retain(|run| run.by_hand);
         }
         _ => {}
@@ -673,21 +635,10 @@ fn take_look(s: &mut State, root: PathBuf, summary: Summary, git_dir: Option<Pat
         None => s.backups.watcher = None,
     }
     let known = s.backups.known_mut(&root);
-    let mut pick = false;
     if let Summary::Repository(overview) = &summary {
         known.status.clone_from(&overview.status);
-        let other = overview
-            .status
-            .as_ref()
-            .is_some_and(|status| status.other_tool(now()).is_some());
-        pick = std::mem::take(&mut known.pick_runner) && other;
     }
     known.summary = Some(summary);
-    if pick {
-        crate::settings::change(s, |prefs| {
-            prefs.edit_workspace(&root, |w| w.backup_by_command = true)
-        });
-    }
 }
 
 /// Redraws the countdown as the minutes pass, while it is on screen.
@@ -839,32 +790,22 @@ pub fn show(s: &mut State, tx: &mut Tx) {
 
 /// Backups were turned on for `root`.
 fn turned_on(s: &mut State, root: &Path) {
-    let now = hibi_workspace::backup::now();
-    let known = s.backups.known_mut(root);
-    let other = known
-        .status
-        .as_ref()
-        .is_some_and(|status| status.other_tool(now).is_some());
-    known.pick_runner = !other;
-    known.problem = None;
-    if other {
-        crate::settings::change(s, |prefs| {
-            prefs.edit_workspace(root, |w| w.backup_by_command = true)
-        });
-    }
-    first_run_later(s, root);
-    s.backups.changed();
-}
-
-/// Hibi has just been put in charge of `root`'s backups.
-fn first_run_later(s: &mut State, root: &Path) {
-    if by_command(s, root) {
-        return;
-    }
+    s.backups.known_mut(root).problem = None;
     // Here and not on a thread: the once-a-minute check must not get in first.
     if let Err(err) = engine(s, root).postpone(hibi_workspace::backup::now()) {
         s.ui.error = Some(format!("Couldn’t schedule backups. {err}"));
     }
+    s.backups.changed();
+}
+
+/// How often was chosen for `root`: every waker goes by what the repository says.
+fn chose_interval(s: &mut State, root: &Path) {
+    let engine = engine(s, root);
+    if let Err(err) = engine.reschedule(hibi_workspace::backup::now()) {
+        s.ui.error = Some(format!("Couldn’t schedule backups. {err}"));
+    }
+    s.backups.known_mut(root).status = engine.status();
+    s.backups.changed();
 }
 
 /// Before the app ends: a commit under way may finish, and the network is left for next time.
@@ -875,10 +816,7 @@ pub fn quit(s: &mut State) {
     }
     if let Some(running) = s.backups.running.take() {
         running.cancel.cancel();
-        // A command goes on by itself, in its own process group.
-        if !by_command(s, &running.root) {
-            let _ = running.done.recv_timeout(QUIT_WAIT);
-        }
+        let _ = running.done.recv_timeout(QUIT_WAIT);
     }
 }
 

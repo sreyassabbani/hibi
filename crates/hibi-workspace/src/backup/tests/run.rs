@@ -537,30 +537,21 @@ fn a_scheduled_run_waits_its_turn() {
     // The clock jumped back.
     assert!(world.engine().due(now() - 4000));
     // A shorter interval chosen since applies at once.
-    assert!(world.engine().every(300).due(now()));
+    world.engine().every(300).reschedule(now() - 301).unwrap();
+    assert!(world.engine().due(now()));
     // By hand it runs anyway, and starts the period again.
     assert_eq!(world.run().end, End::Pushed);
-
+    let after = world.engine().status().unwrap();
+    assert_eq!(after.next, Some(after.finished + 300));
+    // Whoever ran last, the schedule is the same.
     let git_dir = world.engine().git_dir().unwrap();
-    let mut status = world.engine().status().unwrap();
-    status.by = "weft".into();
+    let mut status = after;
+    status.by = "elsewhere".into();
     status.next = Some(now() - 60);
     status.write(&git_dir).unwrap();
     world.write("note.md", "3");
-    assert!(!world.engine().due(now()));
-    assert_eq!(world.scheduled().end, End::OtherTool("weft".into()));
-    // By hand, the other tool stays in charge and its period starts again.
-    assert_eq!(world.run().end, End::Pushed);
-    let after = world.engine().status().unwrap();
-    assert_eq!(
-        (after.by.as_str(), after.next),
-        ("weft", Some(after.finished + 1800))
-    );
-    world.write("note.md", "4");
-    // Silent for over two intervals, it no longer counts.
-    status.next = Some(now() - 3601);
-    status.write(&git_dir).unwrap();
     assert_eq!(world.scheduled().end, End::Pushed);
+    assert_eq!(world.engine().status().unwrap().by, "hibi");
 }
 
 #[test]

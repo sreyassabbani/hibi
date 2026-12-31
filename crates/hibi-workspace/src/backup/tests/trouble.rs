@@ -168,41 +168,47 @@ pub(super) fn child(world: &World, die_at: &str) -> Command {
     command
 }
 
+fn killed_at(step: &str) {
+    use std::os::unix::process::ExitStatusExt;
+    let world = World::new();
+    world.elsewhere(&[("theirs.md", "t")]);
+    world.write("note.md", "mine");
+    world.write("new.md", "n");
+    let status = child(&world, step).output().unwrap().status;
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{step}");
+    assert_eq!(world.read("note.md"), "mine", "{step}");
+    assert_eq!(world.read("new.md"), "n", "{step}");
+    assert!(!world.mac.join(".git/MERGE_HEAD").exists(), "{step}");
+
+    let report = world.run();
+    assert!(
+        matches!(report.end, End::Pushed | End::Nothing),
+        "{step}: {report:?}"
+    );
+    world.assert_tidy();
+    assert_eq!(world.head(), world.remote_head(), "{step}");
+    assert_eq!(world.git(&["status", "--porcelain"]), "", "{step}");
+    assert_eq!(world.committed("note.md"), "mine", "{step}");
+    assert_eq!(world.read("theirs.md"), "t", "{step}");
+}
+
 #[test]
 fn a_run_killed_at_any_step_is_finished_by_the_next() {
-    use std::os::unix::process::ExitStatusExt;
-    for step in [
-        "locked",
-        "stage",
-        "commit",
-        "publish",
-        "push",
-        "fetch",
-        "fast-forward",
-        "publish-merge",
-        "push-again",
-    ] {
-        let world = World::new();
-        world.elsewhere(&[("theirs.md", "t")]);
-        world.write("note.md", "mine");
-        world.write("new.md", "n");
-        let status = child(&world, step).output().unwrap().status;
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{step}");
-        assert_eq!(world.read("note.md"), "mine", "{step}");
-        assert_eq!(world.read("new.md"), "n", "{step}");
-        assert!(!world.mac.join(".git/MERGE_HEAD").exists(), "{step}");
-
-        let report = world.run();
-        assert!(
-            matches!(report.end, End::Pushed | End::Nothing),
-            "{step}: {report:?}"
-        );
-        world.assert_tidy();
-        assert_eq!(world.head(), world.remote_head(), "{step}");
-        assert_eq!(world.git(&["status", "--porcelain"]), "", "{step}");
-        assert_eq!(world.committed("note.md"), "mine", "{step}");
-        assert_eq!(world.read("theirs.md"), "t", "{step}");
-    }
+    std::thread::scope(|scope| {
+        for step in [
+            "locked",
+            "stage",
+            "commit",
+            "publish",
+            "push",
+            "fetch",
+            "fast-forward",
+            "publish-merge",
+            "push-again",
+        ] {
+            scope.spawn(move || killed_at(step));
+        }
+    });
 }
 
 #[test]
@@ -441,9 +447,15 @@ fn random_history(seed: u64, rounds: usize) -> [usize; 4] {
 
 #[test]
 fn no_text_is_lost_in_random_histories() {
+    // `HIBI_LONG=1` walks each history further.
+    let rounds = if std::env::var_os("HIBI_LONG").is_some() {
+        25
+    } else {
+        11
+    };
     let totals = std::thread::scope(|scope| {
         let runs: Vec<_> = (1..=8u64)
-            .map(|seed| scope.spawn(move || random_history(seed * 0x9e37_79b9, 25)))
+            .map(|seed| scope.spawn(move || random_history(seed * 0x9e37_79b9, rounds)))
             .collect();
         runs.into_iter().fold([0; 4], |mut all, run| {
             for (total, n) in all.iter_mut().zip(run.join().unwrap()) {

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::{Backup, Engine, OpenNotes, Report, Request, Trigger};
+use super::{Engine, OpenNotes, Report, Request, Trigger};
 use crate::testing::TempDir;
 
 pub(super) const NAME: &str = "Hibi Backup";

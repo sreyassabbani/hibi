@@ -12,8 +12,8 @@ use super::repo::{OpenError, Repo, fields};
 use super::stage::{self, Plan, StageError, Staged};
 use super::status::due;
 use super::{
-    Backup, Blocker, Cancel, DEFAULT_INTERVAL, End, Failure, HIBI, LeftOut, OpenNotes, PushProblem,
-    Report, Request, Status, StatusResult, Summary, Trigger, now,
+    Blocker, Cancel, DEFAULT_INTERVAL, End, Failure, HIBI, LeftOut, OpenNotes, PushProblem, Report,
+    Request, Status, StatusResult, Summary, Trigger, now,
 };
 
 /// The identity to suggest for a repository that has none.
@@ -66,7 +66,10 @@ impl Default for Limits {
 #[derive(Clone, Debug)]
 pub struct Engine {
     folder: PathBuf,
-    pub(super) interval: u64,
+    /// How often this waker's person chose, if it has such a setting. The status file's interval
+    /// goes before it, so that every waker agrees.
+    chosen: Option<u64>,
+    by: &'static str,
     pub(super) max_file: u64,
     pub(super) env: Vec<(OsString, OsString)>,
     pub(super) limits: Limits,
@@ -76,16 +79,24 @@ impl Engine {
     pub fn new(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
-            interval: DEFAULT_INTERVAL,
+            chosen: None,
+            by: HIBI,
             max_file: stage::MAX_FILE,
             env: Vec::new(),
             limits: Limits::default(),
         }
     }
 
-    /// Backs up every `seconds`.
+    /// The person chose to back up every `seconds`. It is written where there is no schedule yet,
+    /// and by [`Self::reschedule`] and [`Self::postpone`] when they choose.
     pub fn every(mut self, seconds: u64) -> Self {
-        self.interval = seconds.max(60);
+        self.chosen = Some(seconds.max(60));
+        self
+    }
+
+    /// Who the status file says ran.
+    pub fn by(mut self, name: &'static str) -> Self {
+        self.by = name;
         self
     }
 
@@ -109,42 +120,67 @@ impl Engine {
         Status::read(&self.git_dir()?)
     }
 
-    /// Whether the once-a-minute check should start a run. False while another tool backs up.
+    /// Whether a run on a timer has anything to do.
     pub fn due(&self, now: u64) -> bool {
         self.git_dir()
             .is_some_and(|git_dir| self.scheduled(&git_dir, now).is_ok())
     }
 
+    /// [`Self::due`] without starting Git, for a program woken every minute. True when in doubt,
+    /// as for a folder that is no repository, so that a run finds out.
+    pub fn may_be_due(&self, now: u64) -> bool {
+        find_git_dir(&self.folder).is_none_or(|git_dir| self.scheduled(&git_dir, now).is_ok())
+    }
+
+    /// The person chose how often: writes it where every waker reads it. A shorter period takes
+    /// effect at once, and a run that is owed stays owed.
+    pub fn reschedule(&self, now: u64) -> io::Result<()> {
+        let Some(git_dir) = self.git_dir() else {
+            return Ok(());
+        };
+        let mut status = Status::read(&git_dir).unwrap_or_else(|| self.blank());
+        status.interval = self.chosen.unwrap_or(DEFAULT_INTERVAL);
+        status.next = status.next.map(|next| next.min(now + status.interval));
+        status.write(&git_dir)
+    }
+
     /// Puts the first scheduled run a whole interval away, as when backups are turned on, so
-    /// that nothing is committed or pushed before the person has looked at the settings. Leaves
-    /// another tool's schedule alone, and a killed run's repair still doesn't wait.
+    /// that nothing is committed or pushed before the person has looked at the settings. A killed
+    /// run's repair still doesn't wait.
     pub fn postpone(&self, now: u64) -> io::Result<()> {
         let Some(git_dir) = self.git_dir() else {
             return Ok(());
         };
         let before = Status::read(&git_dir);
-        if before
-            .as_ref()
-            .is_some_and(|status| status.other_tool(now).is_some())
-        {
-            return Ok(());
-        }
-        let mut status = before
-            .filter(|status| status.by == HIBI)
-            .unwrap_or_else(|| Status {
-                version: 1,
-                by: HIBI.to_owned(),
-                interval: self.interval,
-                started: 0,
-                finished: 0,
-                next: None,
-                result: None,
-                reason: None,
-                message: String::new(),
-            });
-        status.interval = self.interval;
-        status.next = Some(now + self.interval);
+        let interval = self
+            .chosen
+            .or(before.as_ref().map(|status| status.interval));
+        let mut status = before.unwrap_or_else(|| self.blank());
+        status.interval = interval.unwrap_or(DEFAULT_INTERVAL);
+        status.next = Some(now + status.interval);
         status.write(&git_dir)
+    }
+
+    /// The schedule of a repository that has never been backed up.
+    fn blank(&self) -> Status {
+        Status {
+            version: 1,
+            by: self.by.to_owned(),
+            interval: self.interval(None),
+            started: 0,
+            finished: 0,
+            next: None,
+            result: None,
+            reason: None,
+            message: String::new(),
+        }
+    }
+
+    fn interval(&self, status: Option<&Status>) -> u64 {
+        status
+            .map(|status| status.interval)
+            .or(self.chosen)
+            .unwrap_or(DEFAULT_INTERVAL)
     }
 
     fn scheduled(&self, git_dir: &Path, now: u64) -> Result<(), End> {
@@ -152,17 +188,9 @@ impl Engine {
         if git_dir.join(merge::JOURNAL).exists() {
             return Ok(());
         }
-        let Some(status) = Status::read(git_dir) else {
-            return Ok(());
-        };
-        if let Some(tool) = status.other_tool(now) {
-            return Err(End::OtherTool(tool.to_owned()));
-        }
-        // A shorter interval chosen since takes effect at once.
-        if due(status.next, self.interval, now) {
-            Ok(())
-        } else {
-            Err(End::NotDue)
+        match Status::read(git_dir) {
+            Some(status) if !due(status.next, status.interval, now) => Err(End::NotDue),
+            _ => Ok(()),
         }
     }
 
@@ -253,6 +281,21 @@ impl Engine {
             return Ok(End::Blocked(blocker));
         }
         merge::recover(repo)?;
+        // What is here is committed before anything is merged into it.
+        if request.pull
+            && let Some(upstream) = merge::upstream(repo)
+        {
+            if let Some(end) = self.commit(repo, request, report)? {
+                return Ok(end);
+            }
+            if let Some(end) = self.pull(repo, &upstream, request, report)? {
+                return Ok(end);
+            }
+        }
+        // After a pull, so that another computer's lists are there to add to.
+        if let Some(now) = &request.lists {
+            self.write_lists(repo, now, report);
+        }
         if let Some(end) = self.commit(repo, request, report)? {
             return Ok(end);
         }
@@ -272,6 +315,55 @@ impl Engine {
                 Sync::Failed(failure) => End::Failed(failure),
             },
         )
+    }
+
+    /// Brings the remote's commits in. `Some` ends the run.
+    fn pull(
+        &self,
+        repo: &Repo,
+        upstream: &merge::Upstream,
+        request: &Request,
+        report: &mut Report,
+    ) -> Result<Option<End>, StageError> {
+        // A repository without a commit has nothing to merge into.
+        if repo.resolve("HEAD").is_none() {
+            return Ok(None);
+        }
+        let failed = merge::pull(repo, self, upstream, &request.cancel, &mut report.merged)?;
+        Ok(match failed {
+            None => None,
+            // No trouble yet, when nothing here is waiting to go.
+            Some(Sync::NotPushed(problem @ (PushProblem::Offline | PushProblem::TimedOut)))
+                if merge::unpushed(repo) == 0 =>
+            {
+                report.pull_failed = Some(problem);
+                None
+            }
+            Some(Sync::Pushed) => None,
+            Some(Sync::NotPushed(problem)) => Some(End::NotPushed(problem)),
+            Some(Sync::Conflict(files)) => Some(End::Conflict(files)),
+            Some(Sync::Failed(failure)) => Some(End::Failed(failure)),
+        })
+    }
+
+    /// Writes finished days' change lists, once a day and after a pull brought something.
+    fn write_lists(&self, repo: &Repo, now: &jiff::Zoned, report: &mut Report) {
+        if !crate::daily::logs(&self.folder) {
+            return;
+        }
+        // Once a day is enough, and leaves alone what a person then takes out of a list.
+        let marker = repo.git_dir.join("hibi-backup.lists");
+        let today = format!("{}\n{}", now.date(), self.folder.display());
+        if !report.merged && fs::read_to_string(&marker).is_ok_and(|done| done == today) {
+            return;
+        }
+        match crate::daily::write_past(&self.folder, now) {
+            Ok(written) => {
+                report.listed = written;
+                let _ = crate::write_atomic(&marker, &today);
+            }
+            Err(err) => report.lists_error = Some(err.to_string()),
+        }
     }
 
     /// Commits what changed in the folder. `Some` ends the run.
@@ -381,8 +473,9 @@ impl Engine {
     }
 }
 
-impl Backup for Engine {
-    fn run(&self, _notes: OpenNotes, request: &Request) -> Report {
+impl Engine {
+    /// Runs one backup. Blocks until it ends.
+    pub fn run(&self, _notes: OpenNotes, request: &Request) -> Report {
         let repo = match Repo::open(self) {
             Ok(repo) => repo,
             Err(OpenError::GitMissing) => return Report::new(End::Blocked(Blocker::GitMissing)),
@@ -418,21 +511,18 @@ impl Backup for Engine {
         if scheduled && let Err(end) = self.scheduled(&repo.git_dir, now()) {
             return Report::new(end);
         }
+        let previous = Status::read(&repo.git_dir);
         let started = now();
         failpoint("locked");
-        let report = self.back_up(&repo, request);
+        let mut report = self.back_up(&repo, request);
+        report.previous = previous;
         let finished = now();
         let (result, reason, message) = describe(&report);
-        // A run by hand while another tool backs up restarts its period and leaves it in
-        // charge, so that the two don't start competing.
-        let other =
-            Status::read(&repo.git_dir).filter(|status| status.other_tool(started).is_some());
-        let (by, interval) = other.map_or((HIBI.to_owned(), self.interval), |status| {
-            (status.by, status.interval)
-        });
+        // Read again: how often may have been chosen while this ran.
+        let interval = self.interval(Status::read(&repo.git_dir).as_ref());
         let status = Status {
             version: 1,
-            by,
+            by: self.by.to_owned(),
             interval,
             started,
             finished,
@@ -449,6 +539,21 @@ impl Backup for Engine {
         let _ = status.write(&repo.git_dir);
         report
     }
+}
+
+/// The Git folder of the repository `folder` is in, found the way Git does but without it.
+fn find_git_dir(folder: &Path) -> Option<PathBuf> {
+    let folder = folder.canonicalize().ok()?;
+    folder.ancestors().find_map(|dir| {
+        let dot_git = dir.join(".git");
+        if dot_git.join("HEAD").is_file() {
+            return Some(dot_git);
+        }
+        // A worktree or submodule points at it.
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let target = text.strip_prefix("gitdir:")?.trim();
+        Some(dir.join(target))
+    })
 }
 
 /// A commit's tree and first parent.
@@ -588,7 +693,13 @@ fn commit_message(subject: &str, staged: &[Staged]) -> String {
     message
 }
 
-/// The status file's words for how a run ended.
+impl Report {
+    /// The status file's words for how a run ended.
+    pub fn outcome(&self) -> (StatusResult, Option<&'static str>, String) {
+        describe(self)
+    }
+}
+
 fn describe(report: &Report) -> (StatusResult, Option<&'static str>, String) {
     use StatusResult::{Conflict, Failed, NotPushed, Nothing, Ok};
     let text = |text: &str| text.to_owned();
@@ -632,8 +743,7 @@ fn describe(report: &Report) -> (StatusResult, Option<&'static str>, String) {
                 Failure::Commit(said) => ("commit", said.as_str()),
                 Failure::Signing(_) => ("signing", "The commit couldn’t be signed"),
                 Failure::TimedOut => ("timed-out", "Git took too long"),
-                Failure::ProgramNotFound(_) => ("not-found", "The program wasn’t found"),
-                Failure::Command(said) | Failure::Other(said) => ("other", said.as_str()),
+                Failure::Other(said) => ("other", said.as_str()),
             };
             (Failed, Some(reason), text(message))
         }
@@ -643,9 +753,7 @@ fn describe(report: &Report) -> (StatusResult, Option<&'static str>, String) {
             format!("{count} files are gone, so nothing was backed up"),
         ),
         End::Cancelled => (Failed, Some("cancelled"), text("Stopped")),
-        End::Nothing | End::NotDue | End::OtherTool(_) | End::Busy | End::CommandDone => {
-            (Nothing, None, text("Nothing to back up"))
-        }
+        End::Nothing | End::NotDue | End::Busy => (Nothing, None, text("Nothing to back up")),
     }
 }
 

@@ -1,7 +1,7 @@
 //! What the panel says: one line for each thing to know, and times a person reads.
 
 use hibi_workspace::backup::{
-    Blocker, End, Failure, HIBI, Overview, PushProblem, Status, StatusResult, now,
+    Blocker, End, Failure, Overview, PushProblem, Status, StatusResult, now,
 };
 
 use crate::history_timeline::{month, system_zone, time_of_day};
@@ -98,8 +98,7 @@ pub(super) fn problem(end: &End, said: bool) -> Option<Line> {
     }
     let failed = |detail: &str| Some(Line::danger("backup-problem", "The backup failed.", detail));
     match end {
-        End::Failed(Failure::ProgramNotFound(name)) => failed(&format!("{name} wasn’t found.")),
-        End::Failed(Failure::Command(said) | Failure::Other(said)) => failed(said),
+        End::Failed(Failure::Other(said)) => failed(said),
         End::Failed(Failure::Commit(said) | Failure::Signing(said)) => failed(said),
         End::Failed(Failure::TimedOut) => failed("It took too long."),
         End::NotPushed(problem) => {
@@ -121,7 +120,7 @@ pub(super) fn problem(end: &End, said: bool) -> Option<Line> {
 }
 
 /// What stops the repository from being backed up, and what to do about it.
-pub(super) fn blocked(blocker: &Blocker, by_command: bool) -> Option<Line> {
+pub(super) fn blocked(blocker: &Blocker) -> Option<Line> {
     let under_way = |what: &str| {
         Some(Line::danger(
             "backup-blocked",
@@ -150,14 +149,13 @@ pub(super) fn blocked(blocker: &Blocker, by_command: bool) -> Option<Line> {
             "Files have conflicts.",
             "Resolve them with Git, then back up.",
         )),
-        // A command brings its own name.
-        Blocker::NoIdentity if !by_command => Some(Line::warn(
+        Blocker::NoIdentity => Some(Line::warn(
             "backup-identity",
             "Backups need a name and email.",
             "",
         )),
         // The panel says these in place of everything else.
-        Blocker::NoIdentity | Blocker::GitMissing | Blocker::NotARepository => None,
+        Blocker::GitMissing | Blocker::NotARepository => None,
     }
 }
 
@@ -225,24 +223,14 @@ pub(super) fn waiting(overview: &Overview) -> Option<Line> {
 }
 
 /// How long until the next run, such as `in 12 min`.
-pub(super) fn until(status: Option<&Status>, by_command: bool, interval: u64) -> Option<String> {
-    let status = status.filter(|status| !by_command || status.by != HIBI);
-    let Some(status) = status else {
-        // Never run: Hibi does at its next look. A command is on nobody's schedule.
-        return (!by_command).then(|| "soon".to_owned());
+pub(super) fn until(status: Option<&Status>) -> String {
+    // Never run, or owed: Hibi does at its next look.
+    let Some((status, next)) = status.and_then(|status| Some((status, status.next?))) else {
+        return "soon".to_owned();
     };
-    let interval = if status.by == HIBI && !by_command {
-        interval
-    } else {
-        status.interval
-    };
-    let now = now();
-    let Some(next) = status.next else {
-        return (!by_command).then(|| "soon".to_owned());
-    };
-    let left = next.saturating_sub(now);
+    let left = next.saturating_sub(now());
     let minutes = left.div_ceil(60);
-    Some(if left < 60 || left > interval.saturating_mul(2) {
+    if left < 60 || left > status.interval.saturating_mul(2) {
         "soon".to_owned()
     } else if minutes < 100 {
         format!("in {minutes} min")
@@ -250,7 +238,7 @@ pub(super) fn until(status: Option<&Status>, by_command: bool, interval: u64) ->
         format!("in {} h", minutes / 60)
     } else {
         format!("in {} days", minutes / 60 / 24)
-    })
+    }
 }
 
 /// A time on the local clock: `8:44 PM` today, and `Dec 18` before that.

@@ -58,6 +58,30 @@ pub enum Sync {
     Failed(Failure),
 }
 
+/// Brings the remote's branch in without pushing. `None` when that went well, including when the
+/// remote has no such branch yet.
+pub fn pull(
+    repo: &Repo,
+    engine: &Engine,
+    to: &Upstream,
+    cancel: &Cancel,
+    merged: &mut bool,
+) -> io::Result<Option<Sync>> {
+    if cancel.is_cancelled() {
+        return Ok(Some(Sync::NotPushed(PushProblem::Cancelled)));
+    }
+    Ok(match merge(repo, engine, to, cancel, merged)? {
+        Some(Sync::NotPushed(PushProblem::Other(said)))
+            if said.contains("couldn't find remote ref") =>
+        {
+            None
+        }
+        end => end,
+    })
+}
+
+const SSH: &str = "/usr/bin/ssh";
+
 /// SSH must fail where it would ask for something.
 fn ssh(repo: &Repo) -> Option<String> {
     let set = |name: &str| {
@@ -73,9 +97,12 @@ fn ssh(repo: &Repo) -> Option<String> {
     if chosen.is_none() && set("GIT_SSH").is_some() {
         return None;
     }
+    // macOS's own, which reads passphrases from the Keychain as `~/.ssh/config` may ask it to.
+    // Others, such as Nix's, refuse that configuration.
+    let ours = if Path::new(SSH).exists() { SSH } else { "ssh" };
     Some(format!(
         "{} -o BatchMode=yes",
-        chosen.as_deref().unwrap_or("ssh")
+        chosen.as_deref().unwrap_or(ours)
     ))
 }
 

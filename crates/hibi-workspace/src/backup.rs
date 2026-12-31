@@ -1,5 +1,6 @@
 //! Git backups of a workspace: what the next one will hold, when it is due, and running it.
-//! `docs/backups-plan.md` describes the contract that lets another tool do the backing up.
+//! One [`Engine`] does every backup, whoever wakes it: the app, or the `hibi-backup` program from
+//! launchd, cron or a terminal. `docs/backups-plan.md` describes how they share a repository.
 //!
 //! Nothing here prompts, and everything blocks, so call it from a background thread. Every
 //! outcome is a value for the panel to word.
@@ -13,7 +14,6 @@
 //! - Working files are only ever written by that fast-forward. Nothing resets, stashes, cleans or
 //!   checks out over them.
 
-mod command;
 mod engine;
 mod lock;
 mod merge;
@@ -31,14 +31,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use command::{CommandBackup, CommandError, parse_command};
 pub use engine::{CreateError, Engine, Identity, SUGGESTED_IDENTITY};
 pub use stage::Gone;
 pub use status::{Status, StatusResult};
 pub use summary::{Change, ChangeKind, LastBackup, Overview, Summary};
 
-/// The `by` of a status that Hibi's own engine wrote.
+/// Who the status file says ran last: the app, or the `hibi-backup` program. Information only.
 pub const HIBI: &str = "hibi";
+pub const HIBI_BACKUP: &str = "hibi-backup";
 /// How often a backup runs unless the person chooses otherwise, in seconds.
 pub const DEFAULT_INTERVAL: u64 = 30 * 60;
 
@@ -47,12 +47,6 @@ pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())
-}
-
-/// Something that can back a workspace up: Hibi's [`Engine`], or a [`CommandBackup`].
-pub trait Backup: Send + Sync {
-    /// Runs one backup. Blocks until it ends.
-    fn run(&self, notes: OpenNotes, request: &Request) -> Report;
 }
 
 /// What was settled about the workspace's open notes, which a run needs: it backs up what is on
@@ -73,6 +67,12 @@ impl OpenNotes {
     /// The notes stay as they are, because the person saves by hand and didn't ask for this run.
     /// It backs up what is on disk, without what they haven't saved.
     pub fn kept_unsaved() -> Self {
+        Self(())
+    }
+
+    /// The caller is another program, which can't know what is typed in an open Hibi and saves
+    /// nothing. It backs up what is on disk.
+    pub fn unseen() -> Self {
         Self(())
     }
 }
@@ -97,7 +97,7 @@ pub enum Trigger {
     /// "Back up now": runs whether or not a backup is due.
     #[default]
     Manual,
-    /// The once-a-minute check: runs only when due and no other tool is backing up.
+    /// A waker on a timer: runs only when due.
     Scheduled,
 }
 
@@ -112,6 +112,12 @@ pub struct Request {
     /// How many deleted files a person has agreed to back up. A run that would delete more, when
     /// that is many and a large part of the folder, commits nothing: [`End::Held`].
     pub allow_gone: usize,
+    /// Bring in the remote's commits even when there is nothing to push, as a login job does.
+    pub pull: bool,
+    /// Before committing, write the change lists of the finished days that have none into their
+    /// daily notes, if the workspace keeps a daily log. The time it is now. The app leaves this
+    /// out, as it writes them itself.
+    pub lists: Option<jiff::Zoned>,
     pub cancel: Cancel,
 }
 
@@ -125,6 +131,15 @@ pub struct Report {
     pub merged: bool,
     /// Changed files that were left out, by path from the workspace folder.
     pub left_out: Vec<(String, LeftOut)>,
+    /// The status file as this run found it, once it held the lock.
+    pub previous: Option<Status>,
+    /// Why a pull that was asked for didn't happen, when that alone is no problem: the remote
+    /// couldn't be reached and nothing was waiting to be pushed.
+    pub pull_failed: Option<PushProblem>,
+    /// Daily notes that change lists were written into, by path from the workspace folder.
+    pub listed: Vec<String>,
+    /// Why the change lists couldn't be written. The backup goes on.
+    pub lists_error: Option<String>,
 }
 
 impl Report {
@@ -134,6 +149,10 @@ impl Report {
             committed: None,
             merged: false,
             left_out: Vec::new(),
+            previous: None,
+            pull_failed: None,
+            listed: Vec::new(),
+            lists_error: None,
         }
     }
 }
@@ -159,14 +178,10 @@ pub enum End {
     Failed(Failure),
     /// A scheduled run before its time.
     NotDue,
-    /// A scheduled run while this other tool is backing up.
-    OtherTool(String),
     /// Another run holds the lock. Its status will say how it went.
     Busy,
     /// Cancelled before anything was committed.
     Cancelled,
-    /// A command ended well without writing a status.
-    CommandDone,
 }
 
 /// Why commits didn't reach the remote.
@@ -215,10 +230,6 @@ pub enum Failure {
     Signing(String),
     /// Something took too long, usually a password prompt nobody could see.
     TimedOut,
-    /// The command's program isn't installed.
-    ProgramNotFound(String),
-    /// The command ran and failed. Holds what it said.
-    Command(String),
     Other(String),
 }
 

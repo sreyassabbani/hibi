@@ -189,12 +189,10 @@ settings! {
         typst: Option<PathBuf> = None, "typst";
         tectonic: Option<PathBuf> = None, "tectonic";
         /// Git backups. All of them are about this Mac: a cloned folder must not start
-        /// pushing, or name a program to run.
+        /// pushing.
         backups: bool = false, "backups";
-        /// Minutes between runs, when it isn't 30.
+        /// Minutes between runs, when it isn't 30. The repository's status file goes first.
         backup_minutes: Option<u32> = None, "backupMinutes";
-        backup_by_command: bool = false, "backupByCommand";
-        backup_command: Option<String> = None, "backupCommand";
     }
 }
 

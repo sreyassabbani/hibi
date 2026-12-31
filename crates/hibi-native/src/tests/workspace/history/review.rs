@@ -76,8 +76,29 @@ fn edit(dice: &mut Dice, rt: &mut Runtime<State>) {
 
 #[test]
 fn any_order_of_history_writes_is_one_undo_each_and_never_over_an_outside_change() {
+    // Each seed is an app and a folder of its own, so they walk side by side.
+    let counts = std::thread::scope(|scope| {
+        let walks: Vec<_> = (0..6)
+            .map(|first| scope.spawn(move || history_walks(first, 6)))
+            .collect();
+        walks.into_iter().fold([0; 4], |mut all, walk| {
+            for (total, n) in all.iter_mut().zip(walk.join().unwrap()) {
+                *total += n;
+            }
+            all
+        })
+    });
+    let [puts, restores, passages, stale] = counts;
+    eprintln!(
+        "{puts} put back, {restores} restored ({passages} passages), {stale} outside changes"
+    );
+    assert!(puts > 20 && restores > 20 && passages > 5 && stale > 20);
+}
+
+/// The walks of every `step`th seed from `first`: how often each thing happened.
+fn history_walks(first: u64, step: usize) -> [usize; 4] {
     let (mut puts, mut restores, mut stale, mut passages) = (0, 0, 0, 0);
-    for seed in 1..=60u64 {
+    for seed in (first + 1..=60).step_by(step) {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let dir = Dir::new();
         dir.file(
@@ -203,8 +224,5 @@ fn any_order_of_history_writes_is_one_undo_each_and_never_over_an_outside_change
             }
         }
     }
-    eprintln!(
-        "{puts} put back, {restores} restored ({passages} passages), {stale} outside changes"
-    );
-    assert!(puts > 20 && restores > 20 && passages > 5 && stale > 20);
+    [puts, restores, passages, stale]
 }

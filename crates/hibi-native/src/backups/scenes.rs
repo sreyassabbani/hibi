@@ -235,14 +235,3 @@ pub fn settings_scene(s: &mut State) {
     s.ui.section = crate::settings::Section::Workspace;
     s.ui.selected_workspace = Some(root);
 }
-
-pub fn settings_command_scene(s: &mut State) {
-    settings_scene(s);
-    let Some(root) = super::root(s) else { return };
-    s.ui.prefs.edit_workspace(&root, |w| {
-        w.backup_by_command = true;
-        w.backup_command = Some("weft sync".into());
-    });
-    s.backups.fields.folder = Some(root);
-    s.backups.fields.command = TextEdit::new("weft sync");
-}

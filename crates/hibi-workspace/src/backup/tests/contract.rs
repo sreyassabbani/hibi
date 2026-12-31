@@ -1,12 +1,13 @@
-//! The status file, the lock and typed commands.
+//! The status file, the lock and the schedule.
 
 use std::fs::{self, File};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
+use super::super::Request;
 use super::super::lock::Lock;
 use super::super::stage::looks_secret;
-use super::super::{CommandError, Status, StatusResult, now, parse_command};
+use super::super::{Status, StatusResult, now};
 use super::World;
 use crate::testing::TempDir;
 
@@ -21,7 +22,7 @@ fn a_status_survives_writing_and_anything_wrong_with_it() {
     assert_eq!(Status::read(dir.path()), None);
     let written = Status {
         version: 1,
-        by: "weft".into(),
+        by: "elsewhere".into(),
         interval: 900,
         started: 10,
         finished: 20,
@@ -117,14 +118,8 @@ fn due_times_allow_for_clocks_that_jump() {
     assert!(hibi.due(799));
     assert!(at("", "hibi").due(0));
 
-    assert_eq!(hibi.other_tool(1000), None);
-    let weft = at(",\"next\":1000", "weft");
-    assert_eq!(weft.other_tool(1000), Some("weft"));
-    assert_eq!(weft.other_tool(1200), Some("weft"));
-    assert_eq!(weft.other_tool(1201), None);
-    assert_eq!(weft.other_tool(800), Some("weft"));
-    assert_eq!(weft.other_tool(799), None);
-    assert_eq!(at("", "weft").other_tool(1000), None);
+    // Who wrote it changes nothing.
+    assert!(!at(",\"next\":1000", "elsewhere").due(999));
 }
 
 fn owner(dir: &TempDir, pid: u64, started: u64) {
@@ -236,36 +231,6 @@ fn many_contenders_never_hold_it_together() {
 }
 
 #[test]
-fn typed_commands_split_like_a_shell_without_being_one() {
-    let home = std::env::home_dir().unwrap().to_string_lossy().into_owned();
-    let words = |text: &str| parse_command(text).unwrap();
-    assert_eq!(words("weft sync"), ["weft", "sync"]);
-    assert_eq!(
-        words("  a   'b c' \"d \\\" \\\\ \\n\" e\\ f "),
-        ["a", "b c", "d \" \\ \\n", "e f"]
-    );
-    assert_eq!(words("a '' \"\" x''y"), ["a", "", "", "xy"]);
-    assert_eq!(
-        words("~/bin/x ~ '~/q' a~ ~b"),
-        [format!("{home}/bin/x").as_str(), &home, "~/q", "a~", "~b"]
-    );
-    assert_eq!(words("a $HOME | b; *"), ["a", "$HOME", "|", "b;", "*"]);
-    assert_eq!(words("'/Program Files/x' -v"), ["/Program Files/x", "-v"]);
-    for (text, error) in [
-        ("", CommandError::Empty),
-        ("   ", CommandError::Empty),
-        ("''", CommandError::Empty),
-        ("a 'b", CommandError::UnterminatedQuote),
-        ("a \"b\\\"", CommandError::UnterminatedQuote),
-        ("a \\", CommandError::TrailingBackslash),
-        ("./sync.sh", CommandError::RelativePath),
-        ("tools/sync", CommandError::RelativePath),
-    ] {
-        assert_eq!(parse_command(text), Err(error), "{text}");
-    }
-}
-
-#[test]
 fn secrets_are_told_by_name_or_first_line() {
     let key = b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n";
     for (path, head) in [
@@ -300,7 +265,7 @@ fn secrets_are_told_by_name_or_first_line() {
 }
 
 #[test]
-fn turning_backups_on_waits_a_whole_interval_and_leaves_another_tool_alone() {
+fn turning_backups_on_waits_a_whole_interval() {
     let world = World::new();
     let engine = world.engine().every(900);
     let now = now();
@@ -308,12 +273,88 @@ fn turning_backups_on_waits_a_whole_interval_and_leaves_another_tool_alone() {
     engine.postpone(now).unwrap();
     assert!(!engine.due(now + 899));
     assert!(engine.due(now + 900));
+    // Without a setting of its own, it keeps the period the repository has.
+    world.engine().postpone(now).unwrap();
+    assert_eq!(world.engine().status().unwrap().interval, 900);
+}
 
-    let git_dir = engine.git_dir().unwrap();
-    let mut theirs = Status::read(&git_dir).unwrap();
-    theirs.by = "weft-sync".to_owned();
-    theirs.next = Some(now + 60);
-    theirs.write(&git_dir).unwrap();
+#[test]
+fn every_waker_goes_by_the_interval_in_the_status_file() {
+    let world = World::new();
+    let now = now();
+    // Never run: the choice is written, and the run is still owed.
+    world.engine().every(900).reschedule(now).unwrap();
+    let status = world.engine().status().unwrap();
+    assert_eq!(
+        (status.interval, status.next, status.result),
+        (900, None, None)
+    );
+
+    // A waker with another setting, or none, keeps the file's.
+    world.write("note.md", "1");
+    for engine in [world.engine(), world.engine().every(3600)] {
+        super::back_up(&engine, &Request::default());
+        let status = engine.status().unwrap();
+        assert_eq!(status.interval, 900);
+        assert_eq!(status.next, Some(status.finished + 900));
+    }
+
+    // A longer period doesn't bring the next run closer; a shorter one does at once.
+    let next = world.engine().status().unwrap().next;
+    world.engine().every(3600).reschedule(now).unwrap();
+    assert_eq!(world.engine().status().unwrap().next, next);
+    world.engine().every(300).reschedule(now).unwrap();
+    assert_eq!(world.engine().status().unwrap().next, Some(now + 300));
+    assert!(!world.engine().due(now + 299));
+    assert!(world.engine().due(now + 300));
+}
+
+#[test]
+fn how_often_chosen_during_a_run_is_kept() {
+    let world = World::new();
+    world.engine().every(1800).reschedule(now()).unwrap();
+    let go = world.home().join("go");
+    let started = world.home().join("started");
+    world.hook(
+        "pre-commit",
+        &format!(
+            "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done",
+            started.display(),
+            go.display()
+        ),
+    );
+    world.write("note.md", "1");
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| world.run());
+        while !started.exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        world.engine().every(900).reschedule(now()).unwrap();
+        fs::write(&go, "").unwrap();
+        run.join().unwrap();
+    });
+    assert_eq!(world.engine().status().unwrap().interval, 900);
+}
+
+#[test]
+fn the_cheap_look_agrees_with_the_one_that_asks_git() {
+    let world = World::new();
+    let now = now();
+    let engine = world.engine();
+    assert!(engine.may_be_due(now));
     engine.postpone(now).unwrap();
-    assert_eq!(Status::read(&git_dir), Some(theirs));
+    assert!(!engine.may_be_due(now));
+    assert!(engine.may_be_due(now + 1800));
+    // From a folder inside, and from a worktree, whose schedule is its own.
+    world.write("sub/a.md", "a");
+    assert!(!world.engine_in(&world.mac.join("sub")).may_be_due(now));
+    world.git(&["worktree", "add", "-q", "-b", "side", "../tree"]);
+    let tree = world.engine_in(&world.home().join("tree"));
+    assert!(tree.may_be_due(now));
+    tree.postpone(now).unwrap();
+    assert!(!tree.may_be_due(now));
+    // A killed run's repair doesn't wait, and a folder that is no repository is looked into.
+    fs::write(world.mac.join(".git/hibi-backup.merge"), "").unwrap();
+    assert!(engine.may_be_due(now));
+    assert!(world.engine_in(world.home()).may_be_due(now));
 }

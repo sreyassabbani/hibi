@@ -52,7 +52,11 @@ pub(crate) fn system_folders() -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> =
         env::var_os("PATH").map_or_else(Vec::new, |path| env::split_paths(&path).collect());
     let home = env::home_dir().unwrap_or_default();
-    let user = env::var("USER").unwrap_or_default();
+    // launchd may give a job `HOME` and `PATH` and nothing else.
+    let user = env::var("USER").ok().unwrap_or_else(|| {
+        let name = home.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    });
     folders.extend([
         home.join(".nix-profile/bin"),
         home.join(".local/state/nix/profile/bin"),

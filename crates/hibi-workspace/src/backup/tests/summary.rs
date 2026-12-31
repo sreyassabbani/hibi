@@ -1,12 +1,9 @@
-//! What the panel is told, and the command backup.
+//! What the panel is told.
 
 use std::fs;
 use std::time::{Duration, Instant};
 
-use super::super::{
-    Backup, Blocker, Cancel, ChangeKind, CommandBackup, End, Failure, LeftOut, OpenNotes, Overview,
-    PushProblem, Request, Summary, Trigger, now,
-};
+use super::super::{Blocker, Cancel, ChangeKind, End, LeftOut, Overview, Summary, now};
 use super::{World, write};
 
 fn overview(world: &World, folder: &str) -> Box<Overview> {
@@ -183,133 +180,4 @@ fn stays_quick_and_bounded_with_thousands_of_files() {
     let started = Instant::now();
     assert_eq!(world.run().end, End::Pushed);
     eprintln!("run, 5000 files, 20 changed: {:?}", started.elapsed());
-}
-
-fn command(world: &World, args: &[&str]) -> CommandBackup {
-    CommandBackup::new(
-        world.engine(),
-        args.iter().map(|a| (*a).to_owned()).collect(),
-    )
-}
-
-fn run(backup: &CommandBackup, request: &Request) -> super::super::Report {
-    backup.run(OpenNotes::saved::<()>(Ok(())).unwrap(), request)
-}
-
-#[test]
-fn a_command_runs_without_a_shell_in_the_folder() {
-    let world = World::new();
-    let job = world.script(
-        "job",
-        "printf '%s\\n' \"$PWD\" \"${HIBI_BACKUP_MESSAGE-unset}\" \"$@\" > \"$HOME/ran\"",
-    );
-    let backup = command(&world, &[job.to_str().unwrap(), "a b", "$HOME;", "*"]);
-    let ran = |message: Option<&str>| {
-        let request = Request {
-            message: message.map(str::to_owned),
-            ..Request::default()
-        };
-        assert_eq!(run(&backup, &request).end, End::CommandDone);
-        fs::read_to_string(world.home().join("ran")).unwrap()
-    };
-    let folder = world.mac.canonicalize().unwrap().display().to_string();
-    assert_eq!(
-        ran(Some("-n 'trip'")),
-        format!("{folder}\n-n 'trip'\na b\n$HOME;\n*\n")
-    );
-    assert_eq!(ran(None), format!("{folder}\nunset\na b\n$HOME;\n*\n"));
-
-    let scheduled = Request {
-        trigger: Trigger::Scheduled,
-        ..Request::default()
-    };
-    assert_eq!(run(&backup, &scheduled).end, End::NotDue);
-    let gone = command(&world, &["hibi-no-such-program"]);
-    assert_eq!(
-        run(&gone, &Request::default()).end,
-        End::Failed(Failure::ProgramNotFound("hibi-no-such-program".into()))
-    );
-    // A bare name is never looked for in the workspace.
-    super::script(&world.mac.join("hibi-planted"), "exit 0");
-    let planted = command(&world, &["hibi-planted"]);
-    assert!(matches!(
-        run(&planted, &Request::default()).end,
-        End::Failed(_)
-    ));
-}
-
-#[test]
-fn a_commands_status_says_how_it_went() {
-    let world = World::new();
-    let status = |result: &str, reason: &str, then: &str| {
-        world.script(
-            "job",
-            &format!(
-                "printf '{{\"version\":1,\"by\":\"weft\",\"finished\":%s,\"result\":\"{result}\",\
-                 \"reason\":\"{reason}\",\"message\":\"said\"}}' \"$(date +%s)\" \
-                 > .git/hibi-backup.json\n{then}"
-            ),
-        )
-    };
-    let job = world.home().join("job");
-    let backup = command(&world, &[job.to_str().unwrap()]);
-    for (result, reason, then, end) in [
-        ("ok", "", "git commit -q --allow-empty -m x", End::Pushed),
-        ("nothing", "", "", End::Nothing),
-        (
-            "not-pushed",
-            "offline",
-            "exit 1",
-            End::NotPushed(PushProblem::Offline),
-        ),
-        ("conflict", "", "exit 1", End::Conflict(Vec::new())),
-        (
-            "failed",
-            "",
-            "exit 1",
-            End::Failed(Failure::Command("said".into())),
-        ),
-        (
-            "ok",
-            "",
-            "echo boom >&2; exit 3",
-            End::Failed(Failure::Command("boom".into())),
-        ),
-    ] {
-        status(result, reason, then);
-        let report = run(&backup, &Request::default());
-        assert_eq!(report.end, end, "{result}");
-        assert_eq!(report.committed.is_some(), then.starts_with("git"));
-    }
-    // An old status says nothing about this run.
-    world.script("job", "echo nope >&2; exit 1");
-    let old = world.mac.join(".git/hibi-backup.json");
-    write(
-        &old,
-        "{\"version\":1,\"by\":\"weft\",\"finished\":5,\"result\":\"ok\"}",
-    );
-    assert_eq!(
-        run(&backup, &Request::default()).end,
-        End::Failed(Failure::Command("nope".into()))
-    );
-}
-
-#[test]
-fn a_command_that_hangs_is_stopped_with_its_children() {
-    let world = World::new();
-    let survivor = world.home().join("survivor");
-    let job = world.script(
-        "job",
-        &format!("(sleep 2; touch '{}') &\nsleep 60", survivor.display()),
-    );
-    let mut backup = command(&world, &[job.to_str().unwrap()]);
-    backup.limit = Duration::from_millis(400);
-    let started = Instant::now();
-    assert_eq!(
-        run(&backup, &Request::default()).end,
-        End::Failed(Failure::TimedOut)
-    );
-    assert!(started.elapsed() < Duration::from_secs(20));
-    std::thread::sleep(Duration::from_secs(3));
-    assert!(!survivor.exists());
 }
