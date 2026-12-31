@@ -178,7 +178,7 @@ pub struct Ui {
 
 impl Ui {
     pub fn new(prefs: Prefs) -> Self {
-        let keymap = Keymap::new(&prefs.hotkeys);
+        let keymap = Keymap::layered(&prefs.hotkeys, &prefs.config().hotkeys);
         let listed_all = prefs.all_files;
         let log = menu_log(&commands::menu(&keymap, false, false));
         Self {
@@ -235,7 +235,7 @@ impl Ui {
     /// Rebuilds the keymap after the saved shortcuts changed.
     fn rekey(&mut self) {
         let epoch = self.keymap.epoch + 1;
-        self.keymap = Keymap::new(&self.prefs.hotkeys);
+        self.keymap = Keymap::layered(&self.prefs.hotkeys, &self.prefs.config().hotkeys);
         self.keymap.epoch = epoch;
     }
 

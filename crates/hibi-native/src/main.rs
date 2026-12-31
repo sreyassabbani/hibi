@@ -94,7 +94,7 @@ const MONO: TextStyle = TextStyle::new(type_scale::EDITOR * 0.9, 400.0)
     .lh(type_scale::EDITOR * preview::LEADING);
 #[cfg(test)]
 const EDITOR: &str = "note-editor";
-const DEFAULT_THEME: &str = "catppuccin-frappe";
+const DEFAULT_THEME: &str = hibi_workspace::settings::DEFAULT_DARK;
 const TITLEBAR_HEIGHT: f32 = 36.0;
 
 fn color(value: Rgba8) -> Color {

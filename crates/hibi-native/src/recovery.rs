@@ -21,8 +21,10 @@ use crate::history_points::date_time;
 use crate::session::{Origin, State};
 use crate::{UI, color, disk, editing};
 
-pub const DAYS: [u64; 6] = [7, 14, 30, 90, 365, 0];
-pub const MEGABYTES: [u64; 5] = [128, 256, 512, 1024, 4096];
+pub use hibi_workspace::settings::Recovery as Settings;
+
+pub const DAYS: [u64; 6] = Settings::DAYS;
+pub const MEGABYTES: [u64; 5] = Settings::MEGABYTES;
 /// Past this many at launch, the rest wait in the prompt.
 const OPEN_LIMIT: usize = 20;
 const WAKE: WakeKey = WakeKey::new(0x4849_4252);
@@ -37,54 +39,6 @@ const LONGEST_GAP: f64 = 30.0;
 /// about the same as small ones.
 const BYTES_PER_GAP_SECOND: f64 = 8.0 * MIB as f64;
 const PREVIEW_CHARS: usize = 120;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Settings {
-    pub keep: bool,
-    /// Days a copy nobody claimed stays after it was first offered; 0 keeps it until the size
-    /// limit needs the room.
-    pub days: u64,
-    pub megabytes: u64,
-    pub open_at_launch: bool,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            keep: true,
-            days: 30,
-            megabytes: 512,
-            open_at_launch: false,
-        }
-    }
-}
-
-impl Settings {
-    /// Anything but an allowed value takes the default's.
-    pub fn from_json(value: Option<&Value>) -> Self {
-        let get = |key: &str| value.and_then(|v| v.get(key));
-        let defaults = Self::default();
-        let allowed = |key: &str, list: &[u64], or: u64| {
-            get(key)
-                .and_then(Value::as_u64)
-                .filter(|n| list.contains(n))
-                .unwrap_or(or)
-        };
-        Self {
-            keep: get("keep").and_then(Value::as_bool) != Some(false),
-            days: allowed("days", &DAYS, defaults.days),
-            megabytes: allowed("megabytes", &MEGABYTES, defaults.megabytes),
-            open_at_launch: get("openAtLaunch").and_then(Value::as_bool) == Some(true),
-        }
-    }
-
-    pub fn to_json(self) -> Value {
-        json!({
-            "keep": self.keep, "days": self.days, "megabytes": self.megabytes,
-            "openAtLaunch": self.open_at_launch,
-        })
-    }
-}
 
 /// Whether the note's file still holds the text a copy's edits began from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

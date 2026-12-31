@@ -10,6 +10,7 @@ pub mod ops;
 mod recents;
 pub mod relink;
 mod scan;
+pub mod settings;
 pub mod tools;
 mod vault;
 mod watch;

@@ -803,6 +803,33 @@ pub fn refusal(command: usize, shortcut: &Shortcut) -> Option<ShortcutError> {
         .then(|| ShortcutError::InvalidAccelerator("reserved".into()))
 }
 
+/// Whether the config file may give command `id` these keys.
+pub fn check_shortcut(id: &str, keys: &str) -> Result<(), String> {
+    let Some(command) = position(id) else {
+        return Err("There is no such command.".into());
+    };
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let Ok(shortcut) = keys.parse::<Shortcut>() else {
+        return Err(format!("“{keys}” isn’t a shortcut."));
+    };
+    // As the recorder asks: a bare key would take it away from typing.
+    let mut parts = keys.split('+');
+    let key = parts.next_back().unwrap_or_default();
+    let function = key.len() > 1 && key.starts_with(['f', 'F']);
+    if !function && !parts.any(|part| !part.eq_ignore_ascii_case("shift")) {
+        return Err(format!("“{keys}” needs ⌘, ⌃ or ⌥."));
+    }
+    match refusal(command, &shortcut)
+        .as_ref()
+        .and_then(refusal_message)
+    {
+        Some(why) => Err(why.into()),
+        None => Ok(()),
+    }
+}
+
 /// Why a refused shortcut was refused, in Electron's words.
 pub fn refusal_message(error: &ShortcutError) -> Option<&'static str> {
     match error {
@@ -848,23 +875,36 @@ pub struct Keymap {
 
 impl Keymap {
     pub fn new(overrides: &BTreeMap<String, String>) -> Self {
+        Self::layered(overrides, &BTreeMap::new())
+    }
+
+    /// As [`Self::new`], where the shortcuts `config` sets keep theirs against any other.
+    pub fn layered(
+        overrides: &BTreeMap<String, String>,
+        config: &BTreeMap<String, String>,
+    ) -> Self {
         let mut chosen: Vec<Option<Slot>> = vec![None; COMMANDS.len()];
         let mut claimed: Vec<Shortcut> = Vec::new();
         // Chosen shortcuts win over defaults, as in Electron's `restoreHotkeys`. Among chosen
-        // ones the earlier command keeps a duplicate.
-        for (i, c) in COMMANDS.iter().enumerate() {
-            let Some(key) = overrides.get(c.id) else {
-                continue;
-            };
-            let slot = Slot::parse(key);
-            if let Some(shortcut) = &slot.shortcut {
-                if claimed.contains(shortcut) {
-                    chosen[i] = Some(Slot::parse(""));
+        // ones the earlier command keeps a duplicate, after those of the config file.
+        for from_config in [true, false] {
+            for (i, c) in COMMANDS.iter().enumerate() {
+                if config.contains_key(c.id) != from_config {
                     continue;
                 }
-                claimed.push(shortcut.clone());
+                let Some(key) = overrides.get(c.id) else {
+                    continue;
+                };
+                let slot = Slot::parse(key);
+                if let Some(shortcut) = &slot.shortcut {
+                    if claimed.contains(shortcut) {
+                        chosen[i] = Some(Slot::parse(""));
+                        continue;
+                    }
+                    claimed.push(shortcut.clone());
+                }
+                chosen[i] = Some(slot);
             }
-            chosen[i] = Some(slot);
         }
         let slots = COMMANDS
             .iter()

@@ -15,6 +15,8 @@ unicode-normalization = "0.1"
 # FSEvents on macOS. Recursion and event coalescing come from the OS.
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 serde_json = "1"
+# Colorscheme ids and editor metrics, for the settings table.
+hibi-theme = { path = "../hibi-theme" }
 # Exclusive renames, and stopping process groups.
 libc = "0.2"
 trash = { version = "5", default-features = false }

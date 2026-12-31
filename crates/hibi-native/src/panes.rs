@@ -2,6 +2,7 @@
 //! text, over the same buffer. A split has two pages. Every editor and the column it scrolls in
 //! keep fixed keys, so moving between them keeps their caret and scroll position.
 
+pub use hibi_workspace::settings::View;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -15,33 +16,6 @@ use rune_kit::Kit;
 use crate::preview::{self, Preview};
 use crate::session::{State, Tab};
 use crate::{BODY, MONO, SANS, color, commands, editor_find, other_file, shell, ui, workspace};
-
-/// How a note shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum View {
-    #[default]
-    Normal,
-    /// The source and the formatted text next to each other.
-    Beside,
-    Source,
-}
-
-impl View {
-    pub const ALL: [Self; 3] = [Self::Normal, Self::Beside, Self::Source];
-
-    /// Electron's name for the view, kept in `settings.json` and used as its command's id.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::Beside => "side-by-side",
-            Self::Source => "markdown",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|view| view.id() == id)
-    }
-}
 
 /// A page of a split. Without one, the only page is the left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
