@@ -21,6 +21,8 @@ decides which value wins (`over`, and [the plan](settings-plan.md)). It has no R
 `hibi-backup` reads the same values. In the app, `prefs` adds what needs commands and themes,
 `config_file` watches the file on a thread, and `settings/from_config` marks what came from it.
 `settings::took_effect` applies a change that didn't come from a control.
+A setting that does nothing while another is off is that one's child: `settings/nest` draws the
+pair as one group, closes the child up without unmounting it, and tells the search.
 
 ## The editor
 

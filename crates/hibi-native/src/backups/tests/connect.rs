@@ -511,3 +511,45 @@ fn what_is_under_a_switch_closes_up_keeps_its_value_and_leaves_focus() {
     assert_eq!(height(&rt), open);
     assert!(when_closed(&rt), "the value was kept");
 }
+
+#[test]
+fn a_child_setting_is_found_with_its_parent_and_leads_to_it_while_closed() {
+    let world = World::new();
+    let mut rt = world.app(false);
+    rt.state.ui.prefs.autosave.enabled = false;
+    command(&mut rt, ',');
+    rt.click("settings-search");
+    rt.ime(Ime::Commit("save after".into()));
+    settle(&mut rt);
+    assert!(there(&rt, "search-hit-setting-autosave-enabled"));
+    rt.click("search-hit-setting-autosave-delay");
+    settle(&mut rt);
+    assert!(element(&rt, "setting-autosave-delay").inert);
+    let parent = element(&rt, "setting-autosave-enabled").rect;
+    assert!(parent[1] >= 0.0 && parent[1] < 720.0, "{parent:?}");
+    let under = element(&rt, "group-autosave-under");
+    assert_eq!(under.label.as_deref(), Some("Autosave"));
+
+    rt.click("autosave-enabled");
+    settle(&mut rt);
+    assert!(!element(&rt, "setting-autosave-delay").inert);
+}
+
+#[test]
+fn modal_options_show_wherever_modal_keys_are_used() {
+    let world = World::new();
+    let mut rt = world.app(false);
+    command(&mut rt, ',');
+    rt.click("settings-editor");
+    settle(&mut rt);
+    assert!(element(&rt, "setting-modal-insert").inert);
+    // A folder with Vim keys of its own is reason enough.
+    let root = root(&rt);
+    rt.update(move |s: &mut State, _| {
+        s.ui.prefs.edit_workspace(&root, |w| {
+            w.keys = Some(crate::prefs::Keybindings::Vim);
+        });
+    });
+    settle(&mut rt);
+    assert!(!element(&rt, "setting-modal-insert").inert);
+}

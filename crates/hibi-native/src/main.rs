@@ -683,6 +683,41 @@ fn app(mut state: State) -> App<State> {
                 settings::scenes::config_hotkeys(s);
                 s.ui.forced = Some(DEFAULT_LIGHT);
             }),
+            ("nest-saving-on", settings::scenes::nest_saving_on),
+            ("nest-saving-on-light", |s| {
+                settings::scenes::nest_saving_on(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("nest-saving-off", settings::scenes::nest_saving_off),
+            ("nest-saving-off-light", |s| {
+                settings::scenes::nest_saving_off(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("nest-keys-on", settings::scenes::nest_keys_on),
+            ("nest-keys-on-light", |s| {
+                settings::scenes::nest_keys_on(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("nest-keys-off", settings::scenes::nest_keys_off),
+            ("nest-keys-off-light", |s| {
+                settings::scenes::nest_keys_off(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("nest-justfile-on", settings::scenes::nest_justfile_on),
+            ("nest-justfile-on-light", |s| {
+                settings::scenes::nest_justfile_on(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("nest-justfile-off", settings::scenes::nest_justfile_off),
+            ("nest-justfile-off-light", |s| {
+                settings::scenes::nest_justfile_off(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("nest-search", settings::scenes::nest_search),
+            ("nest-search-light", |s| {
+                settings::scenes::nest_search(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
             ("config-list", settings::scenes::config_list),
             ("config-list-light", |s| {
                 settings::scenes::config_list(s);

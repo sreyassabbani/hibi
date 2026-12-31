@@ -164,3 +164,58 @@ pub fn config_broken(s: &mut State) {
     s.ui.open = true;
     s.ui.section = Section::Appearance;
 }
+
+/// A page with the settings that have children switched on or off.
+fn nest(s: &mut State, section: Section, on: bool) {
+    s.ui = Ui::new(Prefs::default());
+    s.ui.prefs.mode = hibi_theme::Mode::Dark;
+    s.ui.prefs.autosave.enabled = on;
+    s.ui.prefs.recovery.keep = on;
+    s.ui.prefs.editor.keys = if on {
+        crate::prefs::Keybindings::Helix
+    } else {
+        crate::prefs::Keybindings::Standard
+    };
+    s.ui.open = true;
+    s.ui.section = section;
+    s.samples();
+}
+
+pub fn nest_saving_on(s: &mut State) {
+    nest(s, Section::Workspace, true);
+}
+
+pub fn nest_saving_off(s: &mut State) {
+    nest(s, Section::Workspace, false);
+}
+
+pub fn nest_keys_on(s: &mut State) {
+    nest(s, Section::Editor, true);
+}
+
+pub fn nest_keys_off(s: &mut State) {
+    nest(s, Section::Editor, false);
+}
+
+/// A folder with a justfile, using it or not.
+fn justfile(s: &mut State, on: bool) {
+    let (_, math) = folders(s);
+    s.ui.prefs.lowercase_ui = false;
+    s.ui.prefs
+        .edit_workspace(&math, |w| w.justfile_enabled = on);
+    show(s, math);
+}
+
+pub fn nest_justfile_on(s: &mut State) {
+    justfile(s, true);
+}
+
+pub fn nest_justfile_off(s: &mut State) {
+    justfile(s, false);
+}
+
+/// A search that finds a child whose parent is off.
+pub fn nest_search(s: &mut State) {
+    nest(s, Section::Workspace, false);
+    s.ui.search = rune::TextEdit::new("recovery");
+}

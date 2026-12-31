@@ -9,7 +9,7 @@ use rune::{El, Key, KeyEvent, TextStyle, Tx, col, icon, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Kit, TextInput};
 
-use super::{Section, nav_row};
+use super::{Section, nav_row, nest};
 use crate::session::State;
 use crate::{SANS, color, commands, icons, ui};
 
@@ -341,15 +341,21 @@ fn matches(s: &State) -> Vec<(Section, Vec<Entry>)> {
     let terms = terms(s);
     let mut found = Vec::new();
     for section in Section::ALL {
-        let hits: Vec<Entry> = index()
+        let matched = |e: &Entry| {
+            let haystack = format!("{} {} {}", section.label(), e.label, e.keywords).to_lowercase();
+            terms.iter().all(|t| haystack.contains(t))
+        };
+        let mut hits: Vec<Entry> = index()
             .into_iter()
             .filter(|e| e.section == section)
-            .filter(|e| {
-                let haystack =
-                    format!("{} {} {}", section.label(), e.label, e.keywords).to_lowercase();
-                terms.iter().all(|t| haystack.contains(t))
-            })
             .collect();
+        // A child that matches brings its parent, so it makes sense.
+        let parents: Vec<&str> = hits
+            .iter()
+            .filter(|e| matched(e))
+            .filter_map(|e| nest::parent_of(&e.key))
+            .collect();
+        hits.retain(|e| matched(e) || parents.contains(&e.key.as_str()));
         if !hits.is_empty() {
             found.push((section, hits));
         }
@@ -381,7 +387,12 @@ fn pick(s: &mut State, section: Section, key: &str, tx: &mut Tx) {
     s.ui.picked = Some((section, key.to_owned()));
     // A hotkey filter would hide the row, so it gives way.
     s.ui.hotkey_filter = Default::default();
-    tx.scroll_into_view_in("settings-content", key.to_owned());
+    // A child that is closed up has no place to scroll to, so its parent is shown.
+    let row = match nest::parent_of(key) {
+        Some(parent) if !nest::is_open(s, parent) => parent,
+        _ => key,
+    };
+    tx.scroll_into_view_in("settings-content", row.to_owned());
 }
 
 /// The sidebar rows for the current query: a muted page heading over each page's matches.
@@ -415,6 +426,7 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
         for hit in hits {
             let key = hit.key.clone();
             let selected = s.ui.picked.as_ref() == Some(&(section, key.clone()));
+            let inset = nest::parent_of(&key).map_or(0.0, |_| nest::INDENT);
             let mut row = SidebarRow::new(&hit.label)
                 .height(metrics::SIDEBAR_ROW_HEIGHT)
                 .selected(selected)
@@ -422,7 +434,7 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
                 .build(k)
                 .key(format!("search-hit-{}", hit.key))
                 .radius(0.0)
-                .pl(metrics::SPACE_4 + metrics::SPACE_5)
+                .pl(metrics::SPACE_4 + metrics::SPACE_5 + inset)
                 .pr(metrics::SPACE_3);
             if selected {
                 row = ui::selected(row, super::SELECTION, k.c.pressed, 0.0);

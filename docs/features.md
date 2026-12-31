@@ -485,6 +485,12 @@ objects or syntax-aware motions, no jump list, no LSP/picker UI beyond
 Hibi's own palettes and outline, and no soft-wrap or multi-pane Helix
 window commands.
 
+## Settings
+
+A setting that only matters while another is on, such as **Save after** under **Autosave** or
+**How often** under **Backups**, sits indented beneath it and closes up while it is off, keeping
+its value.
+
 ## Config file
 
 Hibi reads `~/.config/hibi/config.json` if you make one, and never writes it. Use it to keep

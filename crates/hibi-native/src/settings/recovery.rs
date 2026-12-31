@@ -5,6 +5,7 @@ use hibi_workspace::settings::Place;
 use rune::{El, Tx, row};
 use rune_kit::{Button, Dialog, Kit, Select, SelectAppearance, SelectOption, Switch};
 
+use super::nest::{child, nested};
 use super::{change, setting};
 use crate::recovery::{DAYS, MEGABYTES, Settings};
 use crate::session::State;
@@ -28,7 +29,8 @@ fn choose(s: &mut State, edit: impl FnOnce(&mut Settings), tx: &mut Tx) {
     }
 }
 
-pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<El> {
+/// Keeping unsaved text, and under it how long and how much.
+pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     let settings = s.ui.prefs.recovery;
     let days = Select::options(
         "recovery-days",
@@ -44,7 +46,6 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
     .current(Some(&settings.days.to_string()))
     .appearance(SelectAppearance::Field)
     .width(160.0)
-    .disabled(!settings.keep)
     .open_state(&s.recovery.days_select, |s: &mut State| {
         &mut s.recovery.days_select
     })
@@ -69,7 +70,6 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
     .current(Some(&settings.megabytes.to_string()))
     .appearance(SelectAppearance::Field)
     .width(160.0)
-    .disabled(!settings.keep)
     .open_state(&s.recovery.size_select, |s: &mut State| {
         &mut s.recovery.size_select
     })
@@ -84,37 +84,37 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
         "recovery.megabytes",
         crate::ui::select(megabytes, k, overlays),
     );
-    vec![
-        setting(
-            theme,
-            "setting-keep-recovery",
-            "Keep unsaved text for recovery",
-            "If Hibi or your computer stops suddenly, you can get unsaved text back. Hibi keeps \
+    let parent = setting(
+        theme,
+        "setting-keep-recovery",
+        "Keep unsaved text for recovery",
+        "If Hibi or your computer stops suddenly, you can get unsaved text back. Hibi keeps \
              it as plain text in its app data until you save or discard it, and backups of your \
              user folder can include it. Turning this off deletes these copies."
-                .into(),
-            mark(
-                s,
-                k,
-                "recovery.keep",
-                Switch::new(settings.keep)
-                    .label("Keep unsaved text for recovery")
-                    .hide_label()
-                    .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
-                        choose(s, |next| next.keep = !next.keep, tx);
-                    })
-                    .build(k)
-                    .key("keep-recovery"),
-            ),
+            .into(),
+        mark(
+            s,
+            k,
+            "recovery.keep",
+            Switch::new(settings.keep)
+                .label("Keep unsaved text for recovery")
+                .hide_label()
+                .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
+                    choose(s, |next| next.keep = !next.keep, tx);
+                })
+                .build(k)
+                .key("keep-recovery"),
         ),
-        setting(
+    );
+    let children = vec![
+        child(
             theme,
             "setting-recovery-days",
             "Delete unclaimed copies after",
             "Counted from the first time Hibi offers a copy.".into(),
             days,
         ),
-        setting(
+        child(
             theme,
             "setting-recovery-megabytes",
             "Recovery copies size limit",
@@ -123,7 +123,7 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
                 .into(),
             megabytes,
         ),
-        setting(
+        child(
             theme,
             "setting-recovery-open",
             "Open unsaved text at launch",
@@ -144,7 +144,15 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
                     .key("recovery-open"),
             ),
         ),
-    ]
+    ];
+    nested(
+        theme,
+        "group-recovery",
+        "Keep unsaved text for recovery",
+        parent,
+        settings.keep,
+        children,
+    )
 }
 
 fn mark(s: &State, k: &Kit, key: &'static str, control: El) -> El {

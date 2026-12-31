@@ -6,10 +6,11 @@ use hibi_workspace::settings::Place;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch};
 
+use super::nest::{child, nested};
 use super::{change, group, setting, subheading, toggle_row};
 use crate::UI;
 use crate::panes::View;
-use crate::prefs::{Autosave, Editor, Indent, Keybindings};
+use crate::prefs::{Autosave, Editor, Indent, Keybindings, Prefs};
 use crate::session::State;
 
 fn delay_label(seconds: u64) -> String {
@@ -29,7 +30,8 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
     .current(Some(prefs.editor.indent.label()))
     .appearance(SelectAppearance::Field)
     .width(160.0)
-    .disabled(!prefs.editor.tab_indents)
+    // Helix's `>` indents with it whatever Tab does.
+    .disabled(!prefs.editor.tab_indents && !super::nest::helix_keys(s))
     .open_state(&s.ui.indent_select, |s: &mut State| &mut s.ui.indent_select)
     .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
         if let Some(indent) = Indent::ALL.into_iter().find(|i| i.label() == id) {
@@ -250,7 +252,6 @@ pub(super) fn saving(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
         .current(Some(&prefs.autosave.delay.to_string()))
         .appearance(SelectAppearance::Field)
         .width(160.0)
-        .disabled(!prefs.autosave.enabled)
         .open_state(&s.ui.delay_select, |s: &mut State| &mut s.ui.delay_select)
         .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
             if let Ok(delay) = id.parse()
@@ -265,32 +266,33 @@ pub(super) fn saving(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
         "autosave.delay",
         crate::ui::select(delay, k, overlays),
     );
-    let recovery = super::recovery::rows(s, theme, k, overlays);
+    let autosave = nested(
+        theme,
+        "group-autosave",
+        "Autosave",
+        toggle_row(
+            s,
+            theme,
+            k,
+            "autosave-enabled",
+            "Autosave",
+            "Save new drafts once before using autosave.",
+            |p| &mut p.autosave.enabled,
+        ),
+        prefs.autosave.enabled,
+        vec![child(
+            theme,
+            "setting-autosave-delay",
+            "Save after",
+            String::new(),
+            delay,
+        )],
+    );
     section(
         theme,
         "Saving",
         "saving-group",
-        vec![
-            toggle_row(
-                s,
-                theme,
-                k,
-                "autosave-enabled",
-                "Autosave",
-                "Save new drafts once before using autosave.",
-                |p| &mut p.autosave.enabled,
-            ),
-            setting(
-                theme,
-                "setting-autosave-delay",
-                "Save after",
-                String::new(),
-                delay,
-            ),
-        ]
-        .into_iter()
-        .chain(recovery)
-        .collect(),
+        vec![autosave, super::recovery::rows(s, theme, k, overlays)],
     )
 }
 
@@ -321,35 +323,46 @@ fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
     };
     let elsewhere =
         super::workspaces::exceptions(s, theme, |w| w.keys.map(|keys| keys.label().to_owned()));
-    let mut rows = vec![super::setting_with_detail(
+    let parent = super::setting_with_detail(
         theme,
         "setting-keybindings",
         "Keybindings",
         elsewhere
             .or_else(|| (!description.is_empty()).then(|| super::detail_text(theme, description))),
         mark(s, k, "editor.keybindings", picker),
-    )];
-    if chosen != Keybindings::Standard {
-        rows.push(toggle_row(
-            s,
+    );
+    let option = |key, label, description: &str, field| {
+        child(
             theme,
-            k,
+            &format!("setting-{key}"),
+            label,
+            description.to_owned(),
+            super::flip(s, k, key, label, field),
+        )
+    };
+    let options = vec![
+        option(
             "modal-insert",
             "Start in Insert mode",
             "Start new buffers ready to type.",
-            |p| &mut p.editor.start_in_insert,
-        ));
-        rows.push(toggle_row(
-            s,
-            theme,
-            k,
+            |p: &mut Prefs| &mut p.editor.start_in_insert,
+        ),
+        option(
             "modal-status",
             "Show the mode",
             "Show the mode and pending command in the status bar.",
-            |p| &mut p.editor.mode_status,
-        ));
-    }
-    rows
+            |p: &mut Prefs| &mut p.editor.mode_status,
+        ),
+    ];
+    // A folder may use modal keys while everywhere else doesn't, and these apply there too.
+    vec![nested(
+        theme,
+        "group-keybindings",
+        "Keybindings",
+        parent,
+        super::nest::modal_keys(s),
+        options,
+    )]
 }
 
 fn padding(points: u64, theme: &Colors, k: &Kit) -> El {

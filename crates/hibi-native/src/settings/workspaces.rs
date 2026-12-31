@@ -402,7 +402,7 @@ fn build_section(
     let file = justfile::find(path)?;
     let low = s.ui.prefs.lowercase_ui;
     let enabled = s.ui.prefs.workspace_prefs(path).justfile_enabled;
-    let mut rows = vec![setting_with_detail(
+    let parent = setting_with_detail(
         theme,
         "ws-justfile-row",
         &ui::case(low, "Use justfile actions"),
@@ -427,13 +427,19 @@ fn build_section(
                 k,
             ),
         ),
+    );
+    let recipes = justfile::recipes(path);
+    let choices = [Action::Build, Action::Export, Action::Clean]
+        .map(|action| recipe_row(s, path, action, &recipes, theme, k, overlays))
+        .into();
+    let rows = vec![nested(
+        theme,
+        "ws-group-justfile",
+        &ui::case(low, "Use justfile actions"),
+        parent,
+        enabled,
+        choices,
     )];
-    if enabled {
-        let recipes = justfile::recipes(path);
-        for action in [Action::Build, Action::Export, Action::Clean] {
-            rows.push(recipe_row(s, path, action, &recipes, theme, k, overlays));
-        }
-    }
     let status = s
         .just
         .running
@@ -917,7 +923,7 @@ fn recipe_row(
         (None, None) => "Asks the first time.",
         _ => "",
     };
-    setting(
+    child(
         theme,
         &format!("setting-{key}"),
         &ui::case(low, action.label()),

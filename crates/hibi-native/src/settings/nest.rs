@@ -2,10 +2,14 @@
 //! indented under their parent, beside a thin guide, and close up out of the way while it is off, keeping their
 //! values. Dividers go between groups, never inside one.
 
+use std::path::Path;
+
 use hibi_theme::{Colors, metrics, motion};
 use rune::{El, col, el, row};
 
 use super::{detail_text, row_of};
+use crate::prefs::Keybindings;
+use crate::session::State;
 use crate::{color, ui};
 
 /// How far a child is set in from its parent.
@@ -64,4 +68,51 @@ pub(crate) fn child(
 ) -> El {
     let detail = (!description.is_empty()).then(|| detail_text(theme, description));
     child_with_detail(theme, key, label, detail, control)
+}
+
+/// Whether Vim or Helix keys are in use anywhere: everywhere, or in a folder that chose them.
+pub(super) fn modal_keys(s: &State) -> bool {
+    any_keys(s, |keys| keys != Keybindings::Standard)
+}
+
+pub(super) fn helix_keys(s: &State) -> bool {
+    any_keys(s, |keys| keys == Keybindings::Helix)
+}
+
+fn any_keys(s: &State, wanted: impl Fn(Keybindings) -> bool) -> bool {
+    wanted(s.ui.prefs.editor.keys)
+        || s.ui.prefs.workspace_keys().into_iter().any(|folder| {
+            s.ui.prefs
+                .canonical_workspace_prefs(Path::new(&folder))
+                .and_then(|prefs| prefs.keys)
+                .is_some_and(&wanted)
+        })
+}
+
+/// The general settings that are children, by the keys of their rows: child, then parent.
+const UNDER: [(&str, &str); 6] = [
+    ("setting-autosave-delay", "setting-autosave-enabled"),
+    ("setting-recovery-days", "setting-keep-recovery"),
+    ("setting-recovery-megabytes", "setting-keep-recovery"),
+    ("setting-recovery-open", "setting-keep-recovery"),
+    ("setting-modal-insert", "setting-keybindings"),
+    ("setting-modal-status", "setting-keybindings"),
+];
+
+/// The row a child's row is under.
+pub(super) fn parent_of(row: &str) -> Option<&'static str> {
+    UNDER
+        .iter()
+        .find(|(child, _)| *child == row)
+        .map(|(_, parent)| *parent)
+}
+
+/// Whether the row `parent` has its children out.
+pub(super) fn is_open(s: &State, parent: &str) -> bool {
+    match parent {
+        "setting-autosave-enabled" => s.ui.prefs.autosave.enabled,
+        "setting-keep-recovery" => s.ui.prefs.recovery.keep,
+        "setting-keybindings" => modal_keys(s),
+        _ => true,
+    }
 }
