@@ -7,7 +7,7 @@ Hibi is one Rust workspace. The window, text layout and controls come from
 | Crate | What it owns |
 | --- | --- |
 | `hibi-native` | The app: views, editing, commands, settings, export |
-| `hibi-workspace` | Files: scanning, watching, atomic writes, moves, link rewriting, finding tools |
+| `hibi-workspace` | Files: scanning, watching, atomic writes, moves, link rewriting, finding tools, Git history and backups |
 | `hibi-semantics` | Outline, word count and fuzzy matching |
 | `hibi-lezer-md` | The Markdown parser |
 | `hibi-typeset` | LaTeX math, and running Typst, Tectonic and Pandoc |

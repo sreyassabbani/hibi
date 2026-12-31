@@ -46,7 +46,9 @@ fn project_tool(dir: &Path, name: &str, root: &Path) -> Option<PathBuf> {
     })
 }
 
-fn system_folders() -> Vec<PathBuf> {
+/// `PATH` and then where the common package managers install, which is where a program run by
+/// the app should look: an app opened from the Dock has a much shorter `PATH` than a shell.
+pub(crate) fn system_folders() -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> =
         env::var_os("PATH").map_or_else(Vec::new, |path| env::split_paths(&path).collect());
     let home = env::home_dir().unwrap_or_default();

@@ -3,6 +3,7 @@
 //! about the UI, so every piece is tested over temporary directories.
 
 mod atomic;
+pub mod backup;
 pub mod daily;
 pub mod git;
 pub mod ops;

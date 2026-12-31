@@ -56,6 +56,14 @@ impl Git {
         (git.text(&["rev-parse", "--is-inside-work-tree"]).ok()? == "true").then_some(git)
     }
 
+    /// Git for `root`, which need not be a repository yet.
+    pub(crate) fn at(program: PathBuf, root: &Path) -> Self {
+        Self {
+            program,
+            root: root.to_owned(),
+        }
+    }
+
     pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command
