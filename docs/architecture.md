@@ -7,11 +7,20 @@ Hibi is one Rust workspace. The window, text layout and controls come from
 | Crate | What it owns |
 | --- | --- |
 | `hibi-native` | The app: views, editing, commands, settings, export |
-| `hibi-workspace` | Files: scanning, watching, atomic writes, moves, link rewriting, finding tools, Git history and backups |
+| `hibi-workspace` | Files and settings: scanning, watching, atomic writes, moves, link rewriting, finding tools, Git history and backups |
 | `hibi-semantics` | Outline, word count and fuzzy matching |
 | `hibi-lezer-md` | The Markdown parser |
 | `hibi-typeset` | LaTeX math, and running Typst, Tectonic and Pandoc |
 | `hibi-theme` | Colorschemes, type scale, spacing and motion |
+
+## Settings
+
+`hibi_workspace::settings` declares every setting once (`table`), reads `config.json` (`config`),
+keeps `preferences.json` and `state.json` (`store`) and each folder's settings (`workspaces`), and
+decides which value wins (`over`, and [the plan](settings-plan.md)). It has no Rune, so
+`hibi-backup` reads the same values. In the app, `prefs` adds what needs commands and themes,
+`config_file` watches the file on a thread, and `settings/from_config` marks what came from it.
+`settings::took_effect` applies a change that didn't come from a control.
 
 ## The editor
 

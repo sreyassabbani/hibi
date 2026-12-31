@@ -48,6 +48,8 @@ mod prefs;
 mod preview;
 mod recovery;
 mod remote;
+#[cfg(test)]
+mod schema_tests;
 mod session;
 mod settings;
 #[cfg(test)]
@@ -633,6 +635,36 @@ fn app(mut state: State) -> App<State> {
             ("settings-folder", settings::scenes::folder),
             ("settings-folder-trouble", settings::scenes::trouble),
             ("math-offer", settings::scenes::math_offer),
+            ("config-appearance", settings::scenes::config_appearance),
+            ("config-appearance-light", |s| {
+                settings::scenes::config_appearance(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("config-general", settings::scenes::config_general),
+            ("config-general-light", |s| {
+                settings::scenes::config_general(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("config-hotkeys", settings::scenes::config_hotkeys),
+            ("config-hotkeys-light", |s| {
+                settings::scenes::config_hotkeys(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("config-list", settings::scenes::config_list),
+            ("config-list-light", |s| {
+                settings::scenes::config_list(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("config-folder", settings::scenes::config_folder),
+            ("config-folder-light", |s| {
+                settings::scenes::config_folder(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
+            ("config-broken", settings::scenes::config_broken),
+            ("config-broken-light", |s| {
+                settings::scenes::config_broken(s);
+                s.ui.forced = Some(DEFAULT_LIGHT);
+            }),
             ("settings-hotkeys-daily-off", |s| {
                 settings_workspace_scene(s, settings::Section::Hotkeys);
                 s.ui.hotkey_filter = rune::TextEdit::new("to");

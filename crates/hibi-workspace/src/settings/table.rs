@@ -376,7 +376,7 @@ macro_rules! settings {
             }
 
             /// Each setting's key with its JSON, `Null` when it is left out.
-            pub(super) fn encode(&self) -> Vec<(&'static str, Value)> {
+            pub fn encode(&self) -> Vec<(&'static str, Value)> {
                 vec![
                     $(($sk, <$st as Stored<$($sc)?>>::write(&self.$shared)),)*
                     $(($lk, <$lt as Stored>::write(&self.$local)),)*

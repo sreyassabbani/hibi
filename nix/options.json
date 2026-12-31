@@ -1,0 +1,634 @@
+{
+  "about": "Written by `HIBI_WRITE_SCHEMA=1 cargo test --release -p hibi-native schema`. General options are at path in config.json; workspace options are under workspaces.<folder>. A null default means unset.",
+  "options": [
+    {
+      "default": "system",
+      "description": "Light, dark, or the same as macOS.",
+      "path": [
+        "colorscheme",
+        "mode"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    {
+      "default": "hibi-light",
+      "description": "The colorscheme used when light.",
+      "path": [
+        "colorscheme",
+        "light"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        "hibi-light",
+        "vscode-light",
+        "catppuccin-latte"
+      ]
+    },
+    {
+      "default": "catppuccin-frappe",
+      "description": "The colorscheme used when dark.",
+      "path": [
+        "colorscheme",
+        "dark"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        "hibi-dark",
+        "hibsy",
+        "vscode-dark",
+        "catppuccin-frappe",
+        "catppuccin-macchiato",
+        "catppuccin-mocha",
+        "nord"
+      ]
+    },
+    {
+      "default": true,
+      "description": "Save notes as you write.",
+      "path": [
+        "autosave",
+        "enabled"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": 2,
+      "description": "Seconds after the last edit before a note is saved.",
+      "path": [
+        "autosave",
+        "delay"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        1,
+        2,
+        5,
+        10,
+        30
+      ]
+    },
+    {
+      "default": true,
+      "description": "Keep a copy of unsaved text in case Hibi quits unexpectedly.",
+      "path": [
+        "recovery",
+        "keep"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": 30,
+      "description": "Days an unclaimed copy is kept. 0 keeps it until the space is needed.",
+      "path": [
+        "recovery",
+        "days"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        7,
+        14,
+        30,
+        90,
+        365,
+        0
+      ]
+    },
+    {
+      "default": 512,
+      "description": "The most space recovery copies may take, in megabytes.",
+      "path": [
+        "recovery",
+        "megabytes"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        128,
+        256,
+        512,
+        1024,
+        4096
+      ]
+    },
+    {
+      "default": false,
+      "description": "Open recovered text at launch without asking.",
+      "path": [
+        "recovery",
+        "openAtLaunch"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Open the last workspace at launch.",
+      "path": [
+        "startup",
+        "reopenWorkspace"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Underline misspelled words.",
+      "path": [
+        "editor",
+        "spellCheck"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Show a note's title above it, where it can be renamed.",
+      "path": [
+        "editor",
+        "inlineTitle"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Show Markdown syntax on the line being edited.",
+      "path": [
+        "editor",
+        "markdownMarkers"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Show formatting buttons over selected text.",
+      "path": [
+        "editor",
+        "formattingToolbar"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Typing / offers things to insert.",
+      "path": [
+        "editor",
+        "slashCommands"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": "standard",
+      "description": "The keys that edit a note.",
+      "path": [
+        "editor",
+        "keybindings"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        "standard",
+        "vim",
+        "helix"
+      ]
+    },
+    {
+      "default": false,
+      "description": "With Vim or Helix, open notes in insert mode.",
+      "path": [
+        "editor",
+        "vimStartInInsert"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "With Vim or Helix, show the mode in the status bar.",
+      "path": [
+        "editor",
+        "vimStatus"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Keep undo history after Hibi quits.",
+      "path": [
+        "editor",
+        "keepUndoHistory"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": "normal",
+      "description": "How notes open.",
+      "path": [
+        "editor",
+        "defaultView"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        "normal",
+        "side-by-side",
+        "markdown"
+      ]
+    },
+    {
+      "default": true,
+      "description": "Scroll both sides of Side-by-side view together.",
+      "path": [
+        "editor",
+        "syncPreviewScrolling"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": false,
+      "description": "Fade the cursor instead of blinking it.",
+      "path": [
+        "editor",
+        "smoothCursor"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Tab indents. Off, it moves to the next control.",
+      "path": [
+        "editor",
+        "tabIndents"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": "\t",
+      "description": "What Tab inserts in a note with no indentation yet.",
+      "path": [
+        "editor",
+        "indent"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        "\t",
+        "  ",
+        "    "
+      ]
+    },
+    {
+      "default": 48,
+      "description": "Points of space beside the text.",
+      "path": [
+        "editor",
+        "padding"
+      ],
+      "range": [
+        0,
+        96
+      ],
+      "scope": "general",
+      "type": "int"
+    },
+    {
+      "default": 0,
+      "description": "The most tabs kept open. 0 is no limit.",
+      "path": [
+        "editor",
+        "tabLimit"
+      ],
+      "scope": "general",
+      "type": "enum",
+      "values": [
+        0,
+        5,
+        10,
+        20
+      ]
+    },
+    {
+      "default": true,
+      "description": "List every file in the sidebar, not only notes.",
+      "path": [
+        "workspace",
+        "showAllFiles"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": null,
+      "description": "The typst program to run.",
+      "path": [
+        "tools",
+        "typst"
+      ],
+      "scope": "general",
+      "type": "path"
+    },
+    {
+      "default": null,
+      "description": "The tectonic program to run.",
+      "path": [
+        "tools",
+        "tectonic"
+      ],
+      "scope": "general",
+      "type": "path"
+    },
+    {
+      "default": null,
+      "description": "The pandoc program to run.",
+      "path": [
+        "tools",
+        "pandoc"
+      ],
+      "scope": "general",
+      "type": "path"
+    },
+    {
+      "default": true,
+      "description": "Show the status bar.",
+      "path": [
+        "window",
+        "statusBar"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Outline the control that has keyboard focus.",
+      "path": [
+        "window",
+        "focusOutlines"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": false,
+      "description": "Write the interface in lowercase. Notes stay as written.",
+      "path": [
+        "window",
+        "lowercaseUi"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Leave .md off file names.",
+      "path": [
+        "window",
+        "hideMdExtensions"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": true,
+      "description": "Leave the icon off Markdown files.",
+      "path": [
+        "window",
+        "hideMdIcons"
+      ],
+      "scope": "general",
+      "type": "bool"
+    },
+    {
+      "default": null,
+      "description": "The name and email backups commit with.",
+      "format": "Name <email>",
+      "path": [
+        "backups",
+        "committer"
+      ],
+      "scope": "general",
+      "type": "str"
+    },
+    {
+      "default": {},
+      "description": "Shortcuts by command. An empty string leaves a command without one.",
+      "keys": [
+        "settings",
+        "new-tab",
+        "new",
+        "open",
+        "open-workspace",
+        "workspace-build",
+        "workspace-export-just",
+        "workspace-clean",
+        "export-pdf",
+        "export-notes-pdf",
+        "export-workspace",
+        "export-static-site",
+        "history",
+        "history-selection",
+        "quick-open",
+        "save",
+        "saveAs",
+        "open-today",
+        "close-tab",
+        "reopen-tab",
+        "toggle-pin",
+        "group-tabs",
+        "toggle-group",
+        "save-tabs-note",
+        "open-linked",
+        "switch-linked",
+        "copy-wikilinks",
+        "find",
+        "replace",
+        "normal",
+        "side-by-side",
+        "markdown",
+        "split-right",
+        "focus-split-left",
+        "focus-split-right",
+        "close-split",
+        "frontmatter.add",
+        "format.bold",
+        "format.italic",
+        "format.inline-code",
+        "format.strikethrough",
+        "format.bullet-list",
+        "format.numbered-list",
+        "format.checklist",
+        "format.cycle-task",
+        "format.quote",
+        "format.code-block",
+        "format.paragraph",
+        "format.heading-1",
+        "format.heading-2",
+        "format.heading-3",
+        "format.heading-4",
+        "format.heading-5",
+        "format.heading-6",
+        "show-tags",
+        "show-files",
+        "show-backups",
+        "workspace-search",
+        "show-backlinks",
+        "toggle-sidebar",
+        "toggle-right-sidebar",
+        "previous-tab",
+        "next-tab",
+        "extend-tabs-left",
+        "extend-tabs-right",
+        "toggle-word-count",
+        "toggle-zen",
+        "back",
+        "forward",
+        "palette"
+      ],
+      "path": [
+        "hotkeys"
+      ],
+      "scope": "general",
+      "type": "attrsOfStr"
+    },
+    {
+      "default": null,
+      "description": "The keys that edit notes in this workspace.",
+      "path": [
+        "keybindings"
+      ],
+      "scope": "workspace",
+      "type": "enum",
+      "values": [
+        "standard",
+        "vim",
+        "helix"
+      ]
+    },
+    {
+      "default": null,
+      "description": "What `$$` math is written in.",
+      "path": [
+        "displayMath"
+      ],
+      "scope": "workspace",
+      "type": "enum",
+      "values": [
+        "latex",
+        "typst"
+      ]
+    },
+    {
+      "default": true,
+      "description": "Offer the recipes of the workspace's justfile.",
+      "path": [
+        "justfileEnabled"
+      ],
+      "scope": "workspace",
+      "type": "bool"
+    },
+    {
+      "default": null,
+      "description": "The justfile recipe Build runs.",
+      "path": [
+        "buildRecipe"
+      ],
+      "scope": "workspace",
+      "type": "str"
+    },
+    {
+      "default": null,
+      "description": "The justfile recipe Export runs.",
+      "path": [
+        "exportRecipe"
+      ],
+      "scope": "workspace",
+      "type": "str"
+    },
+    {
+      "default": null,
+      "description": "The justfile recipe Clean runs.",
+      "path": [
+        "cleanRecipe"
+      ],
+      "scope": "workspace",
+      "type": "str"
+    },
+    {
+      "default": false,
+      "description": "A note for each day, and @ links to it.",
+      "path": [
+        "dailyNotes"
+      ],
+      "scope": "workspace",
+      "type": "bool"
+    },
+    {
+      "default": false,
+      "description": "Daily notes list the notes changed that day.",
+      "path": [
+        "dailyLog"
+      ],
+      "scope": "workspace",
+      "type": "bool"
+    },
+    {
+      "default": null,
+      "description": "The typst program this workspace runs.",
+      "path": [
+        "typst"
+      ],
+      "scope": "workspace",
+      "type": "path"
+    },
+    {
+      "default": null,
+      "description": "The tectonic program this workspace runs.",
+      "path": [
+        "tectonic"
+      ],
+      "scope": "workspace",
+      "type": "path"
+    },
+    {
+      "default": false,
+      "description": "Commit and push this workspace's changes with Git.",
+      "path": [
+        "backups"
+      ],
+      "scope": "workspace",
+      "type": "bool"
+    },
+    {
+      "default": null,
+      "description": "Minutes between backups. 30 when unset.",
+      "path": [
+        "backupMinutes"
+      ],
+      "range": [
+        1,
+        10080
+      ],
+      "scope": "workspace",
+      "type": "int"
+    }
+  ]
+}

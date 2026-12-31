@@ -17,58 +17,90 @@ repository without losing the Settings pages.
 | File | Written by | Holds |
 |---|---|---|
 | `~/.config/hibi/config.json` | the person, or Nix | choices, general and per workspace. Hibi only reads it |
-| `<data>/preferences.json` | Settings | only the choices that differ from the default |
-| `<data>/state.json` | Hibi | state |
+| `<data>/preferences.json` | Settings | the choices that differ from the default, and the changes made over the config file |
+| `<data>/state.json` | Hibi | state: the two sidebar widths, and that Electron's hotkeys were imported |
 | `<workspace>/.hibi/workspace.json` | Settings | what travels with the folder |
 | `<git dir>/config` | Git | remote, signing. Hibi asks Git and never keeps a copy |
 
 `<data>` is the Application Support folder, or `HIBI_NATIVE_DATA_DIR`. The config file's place is fixed,
 because an app opened from the Dock has no shell environment; `HIBI_CONFIG` overrides it for tests and
-captures, which never read the person's own file.
+captures (empty means none), and a capture never reads the person's own file.
 
 `config.json` and `preferences.json` have one shape, so anything can be moved between them:
 general settings by group, and `workspaces`, an object keyed by folder (`~/` allowed).
 
 ## Which value wins
 
-The more specific wins, and between equals the config file wins over Settings:
+**The last word wins, and a difference is never silent.** Nothing is locked: a setting the config file
+states is changed in Settings, by a command, a shortcut or a menu like any other. There are no rebuilds
+between trying a shortcut and keeping it.
 
-1. the config file, for this workspace
-2. Settings, for this workspace
-3. the folder's own `workspace.json` (never for settings of question 5)
-4. the config file, in general
-5. Settings, in general
-6. the default
+The more specific wins:
 
-A setting the config file decides is shown with a lock and can't be changed in Settings; the tooltip says
-`Set in ~/.config/hibi/config.json`. A value in Settings that is overridden is kept, and applies again when
-the config file stops saying it. Commands that change a locked setting (a shortcut, the palette, a menu)
-say so instead of doing nothing.
+1. a change made over the config file's current value, for this workspace
+2. the config file, for this workspace
+3. Settings, for this workspace
+4. the folder's own `workspace.json` (never for settings of question 5)
+5. a change made over the config file's current value, in general
+6. the config file, in general
+7. Settings, in general
+8. the default
+
+A change over the config file is kept in `preferences.json` under `overConfig`, with the value it was made
+over. It holds while the file still says that. When the file's value for that key changes, or the file
+starts stating it, the file has spoken last: its value applies and the change is dropped. When the file
+stops stating it, the person's value stays as an ordinary choice. Setting the config's value again by
+hand removes the change. Hotkeys do this per command, workspaces per key. A workspace or key the file
+doesn't mention behaves as if there were no file. State is never involved.
+
+A value from the file shows nothing but a tooltip, `From your config file`. A row changed over it has a
+small muted icon that goes back, with `Your config file says <value>`. While there are any, Settings shows
+`3 settings differ from your config file`, which opens the list, each with `Go back`, and one for all.
+`Settings::differences` gives the same list as data, for copying it out.
 
 The file is read at launch and again when it changes, including when it is a link that is swapped, as
-Home Manager does. A file that can't be parsed changes nothing: the last good values stay, or those from
-Settings at launch, and one quiet notice names the line. An unknown key or a wrong type is ignored alone and
-named in Settings; the rest applies. Hibi never writes, moves or repairs this file.
+Home Manager does. A thread watches it with kqueue; nothing polls. A file that can't be parsed changes
+nothing: the last good values stay, or those from Settings at launch, and one quiet notice names the line.
+An unknown key or a wrong type is ignored alone and named in Settings; the rest applies. While the file has
+such a problem, no change made over it is dropped for seeming unstated. Hibi never writes, moves or
+repairs this file.
+
+If the file is broken at launch and nothing else says whether to autosave, autosave stays off, as it does
+when Hibi's own preferences can't be read.
 
 ## One table
 
-Every setting is declared once: its key, type, default, allowed values or range, a one-line description,
-what it applies to, where it travels and whether a folder may set it. Reading, writing, locking, the
-Settings pages' search, "Copy as Nix" and the published schema all come from that table. A test
-fails when the committed schema (`nix/options.json`) no longer matches it.
+Every setting is declared once, in `hibi_workspace::settings`: its key, type, default, allowed values or
+range, a one-line description, what it applies to, where it travels and whether a folder may set it.
+Reading, writing, the config file's checks and the published schema come from that table. A test fails
+when the committed schema (`nix/options.json`) no longer matches it. After changing a setting:
+
+    HIBI_WRITE_SCHEMA=1 cargo test --release -p hibi-native schema
+
+The justfile recipes stay settings a folder may set: a recipe runs only when the person runs it.
 
 ## Moving existing files
 
-`preferences.json` holds every default today. Loading it once drops values equal to their default, moves
-state to `state.json`, keeps keys Hibi doesn't know, and leaves a copy as `preferences.before-split.json`.
-Nothing the person sees changes. An interrupted move is safe to run again.
+The old `preferences.json` held every default. Loading it once drops values equal to their default, moves
+state to `state.json`, turns `vim` and `sourceView` into the keys that replaced them, keeps keys Hibi
+doesn't know, and leaves a copy as `preferences.before-split.json`. Autosave is written out, and so is
+`backups: false`, which tells a timer to leave the folder alone. Nothing the person sees changes. An
+interrupted move is safe to run again, and so is a move after an older Hibi has written the file.
+
+A save writes only what that Hibi changed, onto what is on disk, under a lock (`preferences.lock`).
 
 ## Who commits backups
 
 The name belongs to the backup, not to the repository: with it in `.git/config`, a person who commits there
 by hand signs as the backup. So `backups.committer` is a setting (config file or this Mac's Settings), used
-only for the commits a backup makes. Without one, the repository's own `user.name` and `user.email` are used,
-as now, and still never the global identity. `hibi-backup` reads the same setting, and `--committer` overrides it.
+only for the commits a backup makes, as author and committer. Without one, the repository's own
+`user.name` and `user.email` are used, as now, and still never the global identity. A signed repository
+with no `user.signingkey` signs with the key of the repository's own name, so a different committer doesn't
+change the key. `hibi-backup` reads the same setting, and `--committer` overrides it.
+
+`hibi-backup` reads the config file and this Mac's preferences for the folder, so the interval and the
+committer match the app. `--due` does nothing for a folder whose backups were turned off; a folder nothing
+was ever said about still runs, as before. A run by hand always runs.
 
 ## Connecting to a remote
 
@@ -101,7 +133,8 @@ A flake at the repository's root:
   that workspace's settings. Options are generated from `nix/options.json`, so a wrong key or value fails the build
   with the setting's description. It writes `~/.config/hibi/config.json`, and `backups.whenClosed` adds the launchd job.
 - **Copy as Nix** in Settings copies what differs from the defaults as a `programs.hibi` block (and
-  **Copy as JSON** for a config file without Nix).
+  **Copy as JSON** for a config file without Nix). The list of differences from the config file has both,
+  for exactly those.
 
 A workspace has no flake or devenv of its own: those set up a shell, which an app opened from the Dock never
 sees, and a folder must not choose what runs. Pinning a compiler for one folder may come later, with the
@@ -109,7 +142,7 @@ person's approval for that folder.
 
 ## Tasks
 
-1. The table, the split, precedence, reloading, locks and `backups.committer`.
+1. The table, the split, precedence, reloading and `backups.committer`.
 2. Connecting to a remote, and backups while closed.
 3. The flake, the Home Manager module and Copy as Nix, checked by building a real configuration.
 4. A review by a fresh agent.

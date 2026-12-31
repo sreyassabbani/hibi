@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
+
 use super::{Section, Ui, workspaces};
+use crate::prefs::Prefs;
 use crate::session::State;
 
 const JUSTFILE: &str =
@@ -82,4 +85,82 @@ pub fn math_offer(s: &mut State) {
     if let Err(err) = s.open_file(&note) {
         s.error = Some(err.to_string());
     }
+}
+
+/// A config file over two folders, with some of what it says changed in Settings since.
+fn configured(s: &mut State) -> PathBuf {
+    let (thoughts, _) = folders(s);
+    let base = std::env::temp_dir().join("hibi-scene-config");
+    let _ = std::fs::remove_dir_all(&base);
+    let folder = thoughts.to_string_lossy().into_owned();
+    let config = json!({
+        "colorscheme": {"mode": "dark", "dark": "nord"},
+        "window": {"statusBar": false, "hideMdIcons": false},
+        "editor": {"keybindings": "vim"},
+        "backups": {"committer": "Ada Lovelace <ada@example.com>"},
+        "hotkeys": {"quick-open": "super+j", "close-tab": "super+w"},
+        "workspaces": {(folder.as_str()): {"backups": true, "backupMinutes": 15,
+            "displayMath": "typst", "dailyNotes": true}},
+    });
+    let over = |config: Value, yours: Value| json!({"config": config, "yours": yours});
+    let preferences = json!({"overConfig": {
+        "window.statusBar": over(false.into(), true.into()),
+        "colorscheme.dark": over("nord".into(), "catppuccin-mocha".into()),
+        "hotkeys": {"quick-open": over("super+j".into(), "super+p".into())},
+        "workspaces": {(folder.as_str()): {"backupMinutes": over(15.into(), 60.into())}},
+    }});
+    write(&base.join("config.json"), &config.to_string());
+    write(&base.join("preferences.json"), &preferences.to_string());
+    let config = crate::prefs::read_config(Some(&base.join("config.json")), None);
+    // The app watches this file, so it has to be the one read.
+    s.config_file.path = Some(base.join("config.json"));
+    s.ui.adopt(Prefs::load_with(
+        Some(base.join("preferences.json")),
+        config,
+    ));
+    let _ = s.ui.prefs.read_workspace(&thoughts);
+    thoughts
+}
+
+fn page(s: &mut State, section: Section) {
+    configured(s);
+    s.ui.open = true;
+    s.ui.section = section;
+}
+
+pub fn config_appearance(s: &mut State) {
+    page(s, Section::Appearance);
+}
+
+pub fn config_general(s: &mut State) {
+    page(s, Section::Workspace);
+}
+
+pub fn config_hotkeys(s: &mut State) {
+    page(s, Section::Hotkeys);
+    s.ui.hotkey_filter = rune::TextEdit::new("open");
+}
+
+pub fn config_list(s: &mut State) {
+    page(s, Section::Appearance);
+    s.ui.differences_open = true;
+}
+
+pub fn config_folder(s: &mut State) {
+    let thoughts = configured(s);
+    show(s, thoughts);
+}
+
+/// A file with a stray comma.
+pub fn config_broken(s: &mut State) {
+    let base = std::env::temp_dir().join("hibi-scene-broken");
+    let config = base.join("config.json");
+    write(&config, "{\n  \"editor\": {\"padding\": 40,},\n}\n");
+    s.ui.adopt(Prefs::load_with(
+        None,
+        crate::prefs::read_config(Some(&config), None),
+    ));
+    s.config_file.path = Some(config);
+    s.ui.open = true;
+    s.ui.section = Section::Appearance;
 }

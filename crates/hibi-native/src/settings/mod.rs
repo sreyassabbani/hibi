@@ -588,7 +588,13 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
                 .wrap()
                 .mb(metrics::SPACE_4)
         }))
-        .children(from_config::lines(s, theme));
+        // Under a folder's heading, which its page draws itself.
+        .children(
+            folder
+                .is_none()
+                .then(|| from_config::lines(s, theme))
+                .flatten(),
+        );
     from_config::dialog(s, theme, k, overlays);
     let page = match s.ui.section {
         Section::Workspace => page.child(match folder {

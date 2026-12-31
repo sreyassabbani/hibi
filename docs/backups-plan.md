@@ -46,12 +46,12 @@ it aside and delete it there. Releasing renames it aside too, and only if `owner
 Git's own `index.lock` still guards against other programs.
 
 Everything else is asked of Git, so it can't go stale: what changed (`git status`), the last backup
-(the newest commit by the repository's own `user.name`/`user.email`), and what isn't pushed
+(the newest commit by the backup's committer, or whose body starts `Affected files:`), and what isn't pushed
 (`@{upstream}..HEAD`).
 
 ## `hibi-backup`
 
-    hibi-backup [--due] [-m <text>] [--pull] [--allow-deletions] [--notify] [FOLDER]
+    hibi-backup [--due] [-m <text>] [--pull] [--allow-deletions] [--notify] [--committer <who>] [FOLDER]
 
 `--help` lists the options and exit codes. A run by a person says what it did; a `--due` run that
 finds nothing due says nothing and starts no `git`, and one that runs writes one block headed by the
@@ -62,6 +62,10 @@ It can't see what is typed in an open Hibi, so it backs up what is on disk. It w
 and `PATH`: SSH goes through `/usr/bin/ssh`, which reads keys from the Keychain, unless
 `GIT_SSH_COMMAND` or `core.sshCommand` says otherwise, and commits are signed as the Git
 configuration says.
+
+It reads `config.json` and this Mac's preferences for the folder's interval, committer and switch.
+A stated interval also replaces the one in the status file. `--due` leaves a folder whose backups were
+turned off alone.
 
 `--pull` fetches and merges with the safe merge below, also when there is nothing to push.
 `--notify` shows a macOS notification when a problem differs from the one the status file already
@@ -98,7 +102,8 @@ backs up (`daily/past.rs`, shared):
 4. The committer and author are the repository's **local** `user.name` and `user.email`. If the repository
    has none of its own, Settings asks for them when backups are turned on (suggesting `Hibi Backup` and
    `hibi-backup@local.invalid`) and writes them locally. `GIT_AUTHOR_*`, `GIT_COMMITTER_*` and the
-   global identity are never used.
+   global identity are never used. The `backups.committer` setting, when there is one, replaces that
+   name and email for the backup's commits only; signing keeps the key of the repository's own name.
 5. Push this branch to its upstream, if it has one. If the push is rejected because the remote has new
    commits, fetch and merge, then push once more. The merge is **not** `git merge`, which can leave
    conflict markers, or a merge under way when a hook or signer fails or the run is killed. It is computed

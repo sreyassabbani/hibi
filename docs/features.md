@@ -161,7 +161,7 @@ reset it to 256 pt, or drag 48 pt past the minimum to collapse it. In a
 workspace with backups the left sidebar is at least 283 pt, so the extra button
 fits; a narrower saved width is kept for other workspaces. The splitter
 also accepts keyboard focus (`←`/`→`, `⇧` for larger steps, `Home`, `End` and
-`Enter` to reset), and both widths are saved in `preferences.json`.
+`Enter` to reset), and both widths are saved in `state.json`.
 
 Differences from Electron in the file explorer: **New file** creates the empty
 file at once instead of keeping it in memory until the first save.
@@ -336,8 +336,9 @@ with your own paths, and `launchctl load` it:
     </dict></plist>
 
 A second job with `RunAtLoad` and `--pull` brings the other computer's work in
-at login. The job runs as often as **How often** says, or every 30 minutes,
-whether or not Hibi's switch is on. It backs up what is saved to disk, not what
+at login. It reads your config file and Hibi's preferences, so the interval and
+committer match the app, and `--committer "Name <email>"` overrides the latter. With `--due` it
+does nothing for a folder whose backups you turned off; one you never set up runs every 30 minutes. It backs up what is saved to disk, not what
 is only typed. `hibi-backup --help` lists the exit codes, and
 [Backups](backups-plan.md) says the rest.
 
@@ -461,6 +462,32 @@ hint popup, `gn`/`gp`/`ga` tab cycling, `Space` bindings for Hibi actions
 objects or syntax-aware motions, no jump list, no LSP/picker UI beyond
 Hibi's own palettes and outline, and no soft-wrap or multi-pane Helix
 window commands.
+
+## Config file
+
+Hibi reads `~/.config/hibi/config.json` if you make one, and never writes it. Use it to keep
+settings in a dotfiles repository or set them from Nix. It takes the same names as
+`preferences.json`; [`nix/options.json`](../nix/options.json) lists every one with its values.
+
+    {
+      "colorscheme": { "mode": "dark", "dark": "nord" },
+      "editor": { "keybindings": "vim" },
+      "backups": { "committer": "Notes backup <me@example.com>" },
+      "hotkeys": { "quick-open": "super+j" },
+      "workspaces": {
+        "~/notes": { "backups": true, "backupMinutes": 15 }
+      }
+    }
+
+Changes to the file apply while Hibi runs. A shortcut there needs ⌘, ⌃, ⌥ or a function key.
+
+Nothing in it is locked. Change a setting in Settings and your value applies until the file's
+value for it changes. Such a row has an icon that goes back to the file, and Settings shows how
+many differ, with a list. If the file can't be read, a notice names the line and Hibi keeps the
+last good values. An unknown name or a wrong value is ignored and named in Settings.
+
+**Settings → General → Backups → committer** (or `backups.committer`) is the name and email
+backups commit under. Empty uses each repository's own.
 
 ## Workspace tools
 

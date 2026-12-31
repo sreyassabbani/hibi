@@ -669,7 +669,8 @@ pub(super) fn page(s: &State, path: &Path, theme: &Colors, k: &Kit, overlays: &m
     let out = col()
         .key("workspace-detail")
         .w_full()
-        .child(page_heading(s, path, theme, k));
+        .child(page_heading(s, path, theme, k))
+        .children(super::from_config::lines(s, theme));
     match trouble(s, path) {
         Some(Trouble::Missing) => {
             let gone = path.to_path_buf();
