@@ -473,3 +473,41 @@ fn a_repository_is_connected_from_the_folders_page() {
     settle(&mut rt);
     shows(&rt, "github.com/you/notes via HTTPS");
 }
+
+#[test]
+fn what_is_under_a_switch_closes_up_keeps_its_value_and_leaves_focus() {
+    let world = World::new();
+    let machine = Machine::new(&world);
+    let mut rt = world.app(true);
+    rt.state.backups.closed.host = Some(machine.installed());
+    open_page(&mut rt);
+    let height = |rt: &Runtime<State>| element(rt, "ws-group-backups-under").rect[3];
+    let open = height(&rt);
+    assert!(open > 100.0, "{open}");
+    rt.click("ws-backup-closed");
+    settle(&mut rt);
+    let under = element(&rt, "ws-group-backups-under");
+    assert_eq!(under.role, "group");
+    assert_eq!(under.label.as_deref(), Some("Backups"));
+
+    rt.click("ws-backups");
+    // It closes over several frames, with the rows below following.
+    rt.frame(0.05);
+    let closing = height(&rt);
+    assert!(closing > 0.0 && closing < open, "{closing} of {open}");
+    settle(&mut rt);
+    assert_eq!(height(&rt), 0.0);
+    // Tab goes all the way around without landing in it.
+    for _ in 0..60 {
+        press(&mut rt, Key::Tab);
+        let inside = rt
+            .elements()
+            .into_iter()
+            .any(|e| e.focused && e.path.contains("ws-group-backups-under"));
+        assert!(!inside, "focus reached a closed row");
+    }
+    rt.click("ws-backups");
+    settle(&mut rt);
+    assert_eq!(height(&rt), open);
+    assert!(when_closed(&rt), "the value was kept");
+}

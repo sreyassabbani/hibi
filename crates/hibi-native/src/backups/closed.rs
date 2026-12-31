@@ -12,7 +12,8 @@ use rune::{El, Tx};
 use rune_kit::{Kit, Switch};
 
 use crate::session::State;
-use crate::settings::{change, code_detail, detail_text, setting_with_detail};
+use crate::settings::nest::child_with_detail;
+use crate::settings::{change, code_detail, detail_text};
 use crate::{color, ui};
 
 /// Why this copy of Hibi can't be what the job runs.
@@ -253,7 +254,7 @@ pub(super) fn row(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
         })
         .build(k)
         .key("ws-backup-closed");
-    setting_with_detail(
+    child_with_detail(
         theme,
         "ws-setting-backup-closed",
         &ui::case(low, label),

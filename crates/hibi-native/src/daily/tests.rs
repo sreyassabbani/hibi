@@ -448,12 +448,19 @@ fn the_switches_save_and_the_log_waits_for_daily_notes() {
     rt.frame(DT);
     assert_eq!(rt.state.ui.section, Section::Workspace);
     let prefs = |rt: &Runtime<State>| rt.state.ui.prefs.workspace_prefs(&dir.0);
-    rt.click("ws-daily-log");
-    rt.frame(DT);
-    assert!(!prefs(&rt).daily_log);
+    let log = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("ws-daily-log"))
+            .expect("the switch")
+    };
+    // Closed up under Daily notes, out of reach.
+    assert!(log(&rt).inert);
     rt.click("ws-daily-notes");
     rt.frame(DT);
     assert!(prefs(&rt).daily_notes);
+    rt.settle_all();
+    rt.frame(DT);
     rt.click("ws-daily-log");
     rt.frame(DT);
     assert!(prefs(&rt).daily_log);

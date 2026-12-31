@@ -453,3 +453,35 @@ pub fn closed_turned_off(s: &mut State) {
         s.backups.closed.error = Some(AgentError::TurnedOffByPerson);
     });
 }
+
+/// A workspace's card with each group on or off.
+fn card(s: &mut State, daily: bool, backups: bool, lower: bool) {
+    closed(s, false, |s, root| {
+        s.ui.prefs.lowercase_ui = lower;
+        s.ui.prefs.edit_workspace(root, |w| {
+            w.daily_notes = daily;
+            w.daily_log = daily;
+            w.backups = backups;
+        });
+    });
+}
+
+pub fn card_both(s: &mut State) {
+    card(s, true, true, false);
+}
+
+pub fn card_neither(s: &mut State) {
+    card(s, false, false, false);
+}
+
+pub fn card_daily(s: &mut State) {
+    card(s, true, false, false);
+}
+
+pub fn card_backups(s: &mut State) {
+    card(s, false, true, false);
+}
+
+pub fn card_lower(s: &mut State) {
+    card(s, true, true, true);
+}

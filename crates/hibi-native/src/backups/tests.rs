@@ -875,9 +875,11 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
     crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
     settle(&mut rt);
     shows(&rt, "Saves this folder with Git while Hibi is open.");
-    assert!(!there(&rt, "ws-backup-every"));
+    // What only matters with backups on is closed up under the switch, out of reach.
+    assert!(element(&rt, "ws-backup-every").inert);
     rt.click("ws-backups");
     settle(&mut rt);
+    assert!(!element(&rt, "ws-backup-every").inert);
     shows(&rt, "How often");
     shows(&rt, "Not run yet.");
     // There is time to choose before anything is committed or pushed.
@@ -918,7 +920,7 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
     // Off again, the daily settings are untouched and nothing runs.
     rt.click("ws-backups");
     settle(&mut rt);
-    assert!(!there(&rt, "ws-backup-every"));
+    assert!(element(&rt, "ws-backup-every").inert);
     let head = world.head();
     world.write("Note.md", "x\n");
     a_minute(&mut rt);

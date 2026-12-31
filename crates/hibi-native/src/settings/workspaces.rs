@@ -10,6 +10,7 @@ use rune::{El, FileDialogOptions, Icon, TextStyle, Tx, col, el, row, spacer, tex
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch};
 
+use super::nest::{child, nested};
 use super::{
     SELECTION, Section, change, code_detail, detail_text, display_path, group, path_detail,
     setting, setting_with_detail, subheading, toggle_row,
@@ -322,52 +323,59 @@ fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     })
     .build(k)
     .key("ws-math");
+    let daily_notes = setting_with_detail(
+        theme,
+        "ws-setting-daily-notes",
+        &ui::case(low, "Daily notes"),
+        daily,
+        mark(
+            s,
+            k,
+            path,
+            "dailyNotes",
+            switch(
+                s,
+                path,
+                "ws-daily-notes",
+                "Daily notes",
+                wp.daily_notes,
+                |w| &mut w.daily_notes,
+                k,
+            ),
+        ),
+    );
+    let daily_log = child(
+        theme,
+        "ws-setting-daily-log",
+        &ui::case(low, "Daily log"),
+        ui::case(low, "Links the notes you change today in today’s note."),
+        mark(
+            s,
+            k,
+            path,
+            "dailyLog",
+            switch(
+                s,
+                path,
+                "ws-daily-log",
+                "Daily log",
+                wp.daily_log,
+                |w| &mut w.daily_log,
+                k,
+            ),
+        ),
+    );
     let mut rows = vec![
-        setting_with_detail(
+        nested(
             theme,
-            "ws-setting-daily-notes",
+            "ws-group-daily",
             &ui::case(low, "Daily notes"),
-            daily,
-            mark(
-                s,
-                k,
-                path,
-                "dailyNotes",
-                switch(
-                    s,
-                    path,
-                    "ws-daily-notes",
-                    "Daily notes",
-                    wp.daily_notes,
-                    |w| &mut w.daily_notes,
-                    k,
-                ),
-            ),
+            daily_notes,
+            wp.daily_notes,
+            vec![daily_log],
         ),
-        setting(
-            theme,
-            "ws-setting-daily-log",
-            &ui::case(low, "Daily log"),
-            ui::case(low, "Links the notes you change today in today’s note."),
-            mark(
-                s,
-                k,
-                path,
-                "dailyLog",
-                switch(
-                    s,
-                    path,
-                    "ws-daily-log",
-                    "Daily log",
-                    wp.daily_notes && wp.daily_log,
-                    |w| &mut w.daily_log,
-                    k,
-                )
-                .disabled(!wp.daily_notes),
-            ),
-        ),
+        crate::backups::settings::rows(s, path, theme, k),
     ];
-    rows.extend(crate::backups::settings::rows(s, path, theme, k));
     rows.push(setting_with_detail(
         theme,
         "ws-display-math",

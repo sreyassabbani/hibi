@@ -13,6 +13,7 @@ mod dependencies;
 mod from_config;
 mod general;
 mod hotkeys;
+pub(crate) mod nest;
 pub mod offer;
 mod recovery;
 pub mod scenes;
@@ -669,6 +670,24 @@ fn toggle_row(
     field: fn(&mut Prefs) -> &mut bool,
 ) -> El {
     let lower = s.ui.prefs.lowercase_ui;
+    setting(
+        theme,
+        &format!("setting-{key}"),
+        &ui::case(lower, label),
+        ui::case(lower, description),
+        flip(s, k, key, label, field),
+    )
+}
+
+/// The switch of a [`toggle_row`], with the way back to the config file.
+fn flip(
+    s: &State,
+    k: &Kit,
+    key: &'static str,
+    label: &'static str,
+    field: fn(&mut Prefs) -> &mut bool,
+) -> El {
+    let lower = s.ui.prefs.lowercase_ui;
     let mut flipped = s.ui.prefs.clone();
     let on = *field(&mut flipped);
     *field(&mut flipped) = !on;
@@ -687,17 +706,10 @@ fn toggle_row(
         })
         .build(k)
         .key(key);
-    let switch = match place {
+    match place {
         Some(place) => from_config::control(s, k, place, switch),
         None => switch,
-    };
-    setting(
-        theme,
-        &format!("setting-{key}"),
-        &ui::case(lower, label),
-        ui::case(lower, description),
-        switch,
-    )
+    }
 }
 
 /// A row of the grouped card: label and description on the left, the control on the right.
@@ -755,9 +767,23 @@ pub(crate) fn setting_with_detail(
     detail: Option<El>,
     control: El,
 ) -> El {
+    row_of(theme, key, label, detail, control, false)
+}
+
+/// A row, lighter and closer to its neighbours when it is a `child` of the one above (see
+/// [`nest`]).
+fn row_of(
+    theme: &Colors,
+    key: &str,
+    label: &str,
+    detail: Option<El>,
+    control: El,
+    child: bool,
+) -> El {
+    let weight = if child { 400.0 } else { 500.0 };
     let mut copy = col().grow(1.0).min_w(0.0).gap(3.0).child(
         text(label)
-            .font(TextStyle::new(type_scale::UI, 500.0).family(SANS).lh(18.0))
+            .font(TextStyle::new(type_scale::UI, weight).family(SANS).lh(18.0))
             .color(color(theme.ink)),
     );
     if let Some(detail) = detail {
@@ -766,8 +792,8 @@ pub(crate) fn setting_with_detail(
     row()
         .key(key)
         .w_full()
-        .min_h(68.0)
-        .py(14.0)
+        .min_h(if child { 48.0 } else { 68.0 })
+        .py(if child { 8.0 } else { 14.0 })
         .gap(metrics::SPACE_5)
         .center_y()
         .child(copy)

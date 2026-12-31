@@ -9,7 +9,8 @@ use rune_kit::{Button, Kit, SegmentedControl, Switch, TextInput};
 
 use super::words;
 use crate::session::State;
-use crate::settings::{change, detail_text, setting, setting_with_detail};
+use crate::settings::nest::{child, child_with_detail, nested};
+use crate::settings::{change, detail_text, setting};
 use crate::{color, ui};
 
 const INTERVALS: [u32; 3] = [15, 30, 60];
@@ -100,20 +101,18 @@ fn about(s: &State, path: &Path, on: bool) -> String {
     }
 }
 
-pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
+/// The Backups switch, and under it what only matters while it is on.
+pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
     let low = s.ui.prefs.lowercase_ui;
     let on = super::enabled_for(s, path);
-    let mut rows = vec![setting(
+    let parent = setting(
         theme,
         "ws-setting-backups",
         &ui::case(low, "Backups"),
         ui::case(low, about(s, path, on)),
         switch(s, path, on, k),
-    )];
-    if !on {
-        return rows;
-    }
-    rows.push(interval(s, path, theme, k));
+    );
+    let mut rows = vec![interval(s, path, theme, k)];
     rows.extend(remote(s, path, theme, k));
     let unnamed = matches!(
         s.backups.known(path).and_then(|known| known.summary.as_ref()),
@@ -137,7 +136,14 @@ pub(crate) fn rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
                 .child(detail_text(theme, problem.text.clone()).color(color(theme.status_danger))),
         );
     }
-    rows
+    nested(
+        theme,
+        "ws-group-backups",
+        &ui::case(low, "Backups"),
+        parent,
+        on,
+        rows,
+    )
 }
 
 fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
@@ -160,7 +166,7 @@ fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
     })
     .build(k)
     .key("ws-backup-every");
-    setting(
+    child(
         theme,
         "ws-setting-backup-every",
         &ui::case(low, "How often"),
@@ -211,7 +217,7 @@ fn identity(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
         .w_full()
         .gap(metrics::SPACE_2)
         .pb(14.0)
-        .child(setting_with_detail(
+        .child(child_with_detail(
             theme,
             "ws-backup-identity-row",
             &ui::case(low, "Committed as"),
@@ -270,7 +276,7 @@ fn remote(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Option<El> {
             )
         }
     };
-    Some(setting_with_detail(
+    Some(child_with_detail(
         theme,
         "ws-setting-remote",
         &ui::case(low, "Remote"),
