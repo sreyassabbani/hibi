@@ -126,6 +126,8 @@ struct Widget {
     child: El,
     /// Names what it draws, so the height it was laid out at can stand in for it.
     drawn: u64,
+    /// It covers concealed lines, pulled up over the empty one they leave.
+    over: bool,
 }
 
 impl Widget {
@@ -134,6 +136,7 @@ impl Widget {
             at,
             child,
             drawn: Self::name(false, drawn),
+            over: false,
         }
     }
 
@@ -144,6 +147,7 @@ impl Widget {
             at,
             child: col().w_full().child(child.mt(-LINE)),
             drawn: Self::name(true, drawn),
+            over: true,
         }
     }
 
@@ -283,7 +287,12 @@ impl<'a> Ctx<'a> {
         let spaces = self.out.window.spaces(at, drawn);
         if spaces {
             let child = el();
-            self.out.widgets.push(Widget { at, child, drawn });
+            self.out.widgets.push(Widget {
+                at,
+                child,
+                drawn,
+                over: true,
+            });
         }
         spaces
     }
@@ -458,6 +467,35 @@ impl Preview {
             .retain(|&(start, end, _)| window.touches(start..end));
         self.fills
             .retain(|fill| window.touches(fill.start as usize..fill.end as usize));
+    }
+
+    /// Offers every widget's edge to `edge`, with the source the widget stands for, and draws what
+    /// it gives back over the widget's left side, moving nothing. Returns those sources.
+    pub fn edge_widgets(
+        &mut self,
+        mut edge: impl FnMut(&Range<usize>) -> Option<El>,
+    ) -> Vec<Range<usize>> {
+        let mut covered = Vec::new();
+        for widget in &mut self.widgets {
+            // A widget drawn for source that stays in view stands for none of it.
+            let from = self.concealed.iter().filter(|c| c.end == widget.at);
+            let Some(from) = from.map(|c| c.start).min() else {
+                continue;
+            };
+            let range = from..widget.at;
+            if let Some(bar) = edge(&range) {
+                let top = if widget.over { -LINE } else { 0.0 };
+                let child = std::mem::replace(&mut widget.child, el());
+                widget.child = col().w_full().child(child).child(bar.pin(
+                    Some(-10.0),
+                    Some(top),
+                    None,
+                    Some(0.0),
+                ));
+            }
+            covered.push(range);
+        }
+        covered
     }
 
     /// Puts the preview on the editor.

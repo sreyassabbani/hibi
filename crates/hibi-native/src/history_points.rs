@@ -54,7 +54,7 @@ pub fn slot(step: Option<usize>) -> usize {
     step.map_or(0, |i| i + 1)
 }
 
-fn time_of(tree: &Tree, children: &[Vec<usize>], step: Option<usize>) -> u64 {
+pub fn time_of(tree: &Tree, children: &[Vec<usize>], step: Option<usize>) -> u64 {
     match step {
         Some(i) => tree.steps[i].time,
         None => children[0].first().map_or(0, |&i| tree.steps[i].started),
@@ -305,7 +305,7 @@ pub fn summary(tree: &Tree, from: Option<usize>, to: Option<usize>) -> String {
     }
 }
 
-fn local(time: u64) -> libc::tm {
+pub fn local(time: u64) -> libc::tm {
     let seconds = (time / 1000) as libc::time_t;
     let mut out: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: both pointers are valid for the call, and localtime_r keeps neither.

@@ -4,6 +4,17 @@ use super::*;
 use rune::{Key, KeyEvent, Mods};
 use std::path::Path;
 
+mod axes;
+mod compare;
+mod find;
+mod list;
+mod panel;
+mod put;
+mod restore;
+mod selection;
+mod tips;
+mod two;
+
 const FIRST: &str = "The first thought of the morning. ";
 const SECOND: &str = "Then a second thought, much later. ";
 const OTHER: &str = "A different direction altogether. ";
@@ -28,6 +39,28 @@ fn text(rt: &Runtime<State>) -> String {
 fn history(rt: &mut Runtime<State>) {
     rt.update(crate::history::show);
     settle(rt);
+}
+
+/// Sets the preview's two choices: 1 and 2 are the line diff comparing with the one before or
+/// with now; 3 and 4 only choose between the formatted page and the source.
+fn mode(rt: &mut Runtime<State>, nth: char) {
+    let names: &[&str] = match nth {
+        '1' => &["this-edit", "source"],
+        '2' => &["since-then", "source"],
+        '3' => &["rendered"],
+        _ => &["source"],
+    };
+    for name in names {
+        click(rt, &format!("history-show-{name}"));
+    }
+}
+
+/// Whether the radio button `key` is the chosen one of its group.
+fn checked(rt: &Runtime<State>, key: &str) -> bool {
+    let label = element(rt, key).label;
+    rt.accessibility_tree().nodes.iter().any(|(_, node)| {
+        node.label() == label.as_deref() && format!("{:?}", node.toggled()) == "Some(True)"
+    })
 }
 
 fn click(rt: &mut Runtime<State>, key: &str) {
@@ -136,13 +169,16 @@ fn an_abandoned_branch_is_listed_returned_to_and_kept_across_a_restart() {
     assert_eq!(text(&rt), current);
 
     history(&mut rt);
+    open_days(&mut rt);
     let stopped = find_entry(&rt, "Before undo");
-    assert!(label(&rt, &stopped).contains("words added"));
+    assert!(element(&rt, &stopped).help.unwrap().contains("words added"));
     find_entry(&rt, "Pause");
     // Returning to a point is one new edit, which undo takes back.
     click(&mut rt, &stopped);
+    mode(&mut rt, '2');
     let preview = preview_text(&rt);
     assert!(preview.contains("first thought") && preview.contains("different direction"));
+    mode(&mut rt, '1');
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), abandoned);
     assert!(!rt.state.history.open());
@@ -245,6 +281,7 @@ fn a_large_paste_and_steady_typing_get_their_own_points() {
     }
     let end = text(&rt);
     history(&mut rt);
+    open_days(&mut rt);
     let large = find_entry(&rt, "Before a large edit");
     find_entry(&rt, "While typing");
     click(&mut rt, &large);
@@ -265,10 +302,14 @@ fn saved_versions_sit_beside_points_and_mark_what_they_hold() {
     pause(&mut rt, 10);
     type_text(&mut rt, SECOND);
     history(&mut rt);
-    let labels: Vec<String> = entries(&rt).iter().map(|key| label(&rt, key)).collect();
+    open_days(&mut rt);
+    let tips: Vec<String> = entries(&rt)
+        .iter()
+        .map(|key| element(&rt, key).help.unwrap())
+        .collect();
     // The saved state is listed once, as its version; so is the text before the save.
-    assert_eq!(labels.len(), 2, "{labels:#?}");
-    assert!(labels.iter().all(|l| l.starts_with("Saved version")));
+    assert_eq!(tips.len(), 2, "{tips:#?}");
+    assert!(tips.iter().all(|tip| tip.contains("Saved version")));
     click(&mut rt, "history-version-0");
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), saved);
@@ -280,6 +321,7 @@ fn a_change_while_history_is_open_is_not_overwritten() {
     let mut rt = notes(&dir);
     branch(&mut rt);
     history(&mut rt);
+    open_days(&mut rt);
     let stopped = find_entry(&rt, "Before undo");
     click(&mut rt, &stopped);
     rt.update(|s, tx| {
@@ -589,10 +631,8 @@ fn cmd_k_version_history_loads_git_commits_filters_and_restores_across_renames()
     assert_eq!(entries(&rt).len(), 4);
     assert!(label(&rt, "history-git-0").contains("revise second thought"));
     assert!(label(&rt, "history-git-3").contains("initial draft"));
-    // Latest commit matches the unmodified buffer once its revision finishes loading.
-    wait_for(&mut rt, "latest git preview", |rt| {
-        preview_text(rt) != "Loading revision…"
-    });
+    // Since then, the latest commit matches the unmodified buffer.
+    mode(&mut rt, '2');
     assert_eq!(preview_text(&rt), "The text is the same as now.");
     assert!(element(&rt, "history-restore").disabled);
 
@@ -685,6 +725,7 @@ fn pressing_a_fold_row_in_the_diff_shows_the_lines_it_hides() {
         rt.find("history-git-0").is_some()
     });
     click(&mut rt, "history-git-0");
+    mode(&mut rt, '2');
     wait_for(&mut rt, "the diff", |rt| {
         rt.find("history-diff-gap-0").is_some()
     });
@@ -723,7 +764,7 @@ fn pressing_a_fold_row_in_the_diff_shows_the_lines_it_hides() {
 }
 
 #[test]
-fn automatic_vault_backups_are_listed_as_transient_and_found_by_their_message() {
+fn automatic_vault_backups_are_listed_by_day_and_found_by_their_message() {
     let dir = fixture();
     let root = dir.0.join("workspace");
     run_git(&root, &["init", "-q"]);
@@ -737,7 +778,8 @@ fn automatic_vault_backups_are_listed_as_transient_and_found_by_their_message() 
     wait_for(&mut rt, "git history", |rt| {
         rt.find("history-git-0").is_some()
     });
-    assert!(label(&rt, "history-git-0").starts_with("transient vault backup"));
+    assert!(label(&rt, "history-git-0").starts_with("Today"));
+    assert!(!label(&rt, "history-git-0").contains("vault backup"));
 
     click(&mut rt, "history-query");
     type_text(&mut rt, "15:32");
@@ -774,6 +816,7 @@ fn the_preview_switches_between_changes_the_rendered_version_and_its_source() {
         rt.find("history-git-0").is_some()
     });
     click(&mut rt, "history-git-0");
+    mode(&mut rt, '2');
     wait_for(&mut rt, "the diff", |rt| {
         rt.find("history-diff-line-removed-1").is_some()
     });
@@ -781,16 +824,17 @@ fn the_preview_switches_between_changes_the_rendered_version_and_its_source() {
     click(&mut rt, "history-show-rendered");
     assert!(rt.find("history-diff-line-removed-1").is_none());
     assert!(rt.find("history-unmodified").is_none());
+    // Net diff shows the newer text, the note now, and marks what the version had.
     let field = element(&rt, "history-version-text");
-    assert!(field.text.unwrap().contains("Old title"));
+    assert!(field.text.unwrap().contains("New title"));
 
-    command(&mut rt, '3');
-    assert!(rt.find("history-source").is_some());
-    command(&mut rt, '1');
+    mode(&mut rt, '4');
+    assert!(rt.find("history-diff").is_some());
+    mode(&mut rt, '2');
     assert!(rt.find("history-diff-line-removed-1").is_some());
 
     // The choice is kept, and Return still restores what is shown.
-    command(&mut rt, '2');
+    mode(&mut rt, '3');
     press(&mut rt, Key::Escape);
     command(&mut rt, 'g');
     wait_for(&mut rt, "git history again", |rt| {
@@ -802,4 +846,56 @@ fn the_preview_switches_between_changes_the_rendered_version_and_its_source() {
     });
     click(&mut rt, "history-restore");
     assert!(text(&rt).contains("Old title"));
+}
+
+#[test]
+fn the_preview_buttons_have_no_chords_and_are_pressed_by_keyboard_focus() {
+    let dir = fixture();
+    let mut rt = notes(&dir);
+    rt.click("notes");
+    rt.click("notes/Beta.md");
+    settle(&mut rt);
+    rt.click("Alpha.md");
+    settle(&mut rt);
+    type_text(&mut rt, "More. ");
+    command(&mut rt, 's');
+    history(&mut rt);
+    let (tabs, active) = (rt.state.tabs.clone(), rt.state.active);
+    assert!(tabs.len() > 1);
+    let shown = |rt: &Runtime<State>| label(rt, "history-preview-pane");
+    let before = shown(&rt);
+    for digit in ['1', '2', '3', '4'] {
+        command(&mut rt, digit);
+        settle(&mut rt);
+        assert!(rt.state.history.open(), "{digit}");
+        assert_eq!(
+            (&rt.state.tabs, rt.state.active),
+            (&tabs, active),
+            "{digit}"
+        );
+        assert_eq!(shown(&rt), before, "{digit}");
+    }
+    let note = text(&rt);
+    // Tab reaches the chosen one of each group, and an arrow chooses the other.
+    for (from, to, key) in [
+        ("source", "rendered", Key::Left),
+        ("this-edit", "since-then", Key::Right),
+    ] {
+        let button = format!("history-show-{from}");
+        for _ in 0..40 {
+            if element(&rt, &button).focused {
+                break;
+            }
+            press(&mut rt, Key::Tab);
+        }
+        assert!(element(&rt, &button).focused, "Tab reaches {from}");
+        let before = shown(&rt);
+        press(&mut rt, key);
+        let other = format!("history-show-{to}");
+        assert!(element(&rt, &other).focused, "{to}");
+        assert!(checked(&rt, &other), "{to}");
+        assert_ne!(shown(&rt), before, "{to}");
+        assert!(rt.state.history.open(), "{to} must not restore");
+        assert_eq!(text(&rt), note);
+    }
 }

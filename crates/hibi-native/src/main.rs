@@ -18,7 +18,11 @@ mod frontmatter_panel;
 mod helix;
 mod history;
 mod history_diff;
+mod history_list;
+mod history_marks;
 mod history_points;
+mod history_text;
+mod history_timeline;
 mod history_view;
 mod icons;
 mod incremental;
@@ -448,9 +452,23 @@ fn app(mut state: State) -> App<State> {
             ("history", history::points_scene),
             ("history-steps", history::steps_scene),
             ("history-git", history::git_scene),
+            ("history-day", history::day_scene),
+            ("history-timeline", history::timeline_scene),
+            ("history-since", history::since_scene),
+            ("history-compare", history::compare_scene),
+            ("history-search", history::search_scene),
+            ("history-put-back", history::put_back_scene),
             ("history-unfolded", history::unfolded_scene),
             ("history-rendered", history::rendered_scene),
-            ("history-source", history::source_scene),
+            ("history-since-rendered", history::since_rendered_scene),
+            ("history-compare-rendered", history::compare_rendered_scene),
+            ("history-marks", history::marks_scene),
+            ("history-passage", history::passage_scene),
+            ("history-passage-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                history::passage_scene(s);
+            }),
+            ("history-passage-rendered", history::passage_rendered_scene),
             ("recovery", recovery::scene),
             ("split", panes::split_scene),
             ("split-resized", panes::resized_scene),

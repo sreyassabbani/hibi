@@ -27,19 +27,6 @@ impl Preview {
         )
     }
 
-    /// The source of another text of note `index`, such as an earlier version.
-    pub fn source_of(
-        s: &State,
-        index: usize,
-        text: &str,
-        nodes: &[Node],
-        theme: &hibi_theme::Colors,
-    ) -> Self {
-        let typst = s.typst_display_math(index);
-        let tree = Tree::new(nodes);
-        Self::source_nodes(text, nodes, &tree, typst, Window::everything(), theme)
-    }
-
     fn source_nodes(
         text: &str,
         nodes: &[Node],

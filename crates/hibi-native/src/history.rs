@@ -4,57 +4,112 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
-use std::ops::Range;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex, PoisonError,
-    mpsc::{self, Receiver, TryRecvError},
+    mpsc::{Receiver, TryRecvError},
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use hibi_lezer_md::Parser;
 use hibi_theme::{Colors, metrics, type_scale};
-use hibi_workspace::git::{self, FileHistory};
+use hibi_workspace::git;
 use rune::{
-    Cx, El, Family, Key, KeyEvent, Mods, ScrollSpec, Span, TextEdit, TextStyle, Tx, WakeKey, col,
-    rich, row, spacer, text,
+    Cx, El, Family, Key, KeyEvent, Mods, ScrollSpec, TextEdit, TextStyle, Tx, WakeKey, col, el,
+    row, spacer, text,
 };
-use rune_kit::diff::FileDiff;
-use rune_kit::{
-    Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, SegmentedControl,
+use rune_kit::{Button, Dialog, IconButton, IconButtonVariant, Kit, ScrollBar, SegmentedControl};
+
+#[path = "history_apply.rs"]
+mod apply;
+#[path = "history_compare.rs"]
+mod compare;
+#[path = "history_controls.rs"]
+mod controls;
+#[path = "history_find.rs"]
+mod find;
+#[path = "history_load.rs"]
+mod load;
+#[path = "history_preview.rs"]
+mod preview;
+#[path = "history_restore.rs"]
+mod restore;
+#[path = "history_scenes.rs"]
+mod scenes;
+#[path = "history_selection.rs"]
+mod selection;
+#[path = "history_tips.rs"]
+mod tips;
+
+pub(crate) use compare::pick_second;
+pub(crate) use find::Hit;
+use preview::refresh;
+pub use scenes::{
+    compare_rendered_scene, compare_scene, day_scene, git_scene, marks_scene,
+    passage_rendered_scene, passage_scene, points_scene, put_back_scene, rendered_scene,
+    search_scene, since_rendered_scene, since_scene, steps_scene, timeline_scene, unfolded_scene,
+};
+pub(crate) use selection::{menu as selection_menu, selected};
+pub(crate) use tips::scrolled as tip_scrolled;
+
+use load::{
+    Loaded, Reads, Repo, commit_moment, keep_git, keep_texts, load_git, local_moments,
+    read_commits, read_moments, read_versions, spawn, take_versions,
 };
 
 use crate::history_diff;
-use crate::history_points as points;
-use crate::history_view::{self, Mode};
-use crate::palette::{dialog, hint, hint_bar, marked, query_field, search_bar, selection};
+use crate::history_list::{self as list, Item, LIST};
+use crate::history_timeline::{
+    self as timeline, Expanded, Input, Moment, Row, Timeline, system_zone,
+};
+use crate::history_view::{self, Show};
+use crate::palette::{hint, hint_bar, query_field, search_bar, tall_dialog};
 use crate::peek;
-use crate::sidebar::search::{fold, match_range};
-use crate::undo_tree::{Change, Tree};
-use crate::{State, UI, color, editing, icons, session::Origin, ui, undo_history};
+use crate::undo_tree::Tree;
+use crate::{State, UI, color, icons, session::Origin, ui, undo_history};
 
 const LIMIT: usize = 100;
 const GIT_LIMIT: usize = 200;
 const MAX_TOTAL: u64 = 64 * 1024 * 1024;
 const MAX_COPY: u64 = 2 * 1024 * 1024;
+/// How much commit text is read when History opens. Older commits are read when looked at.
+const TEXT_CAP: u64 = 32 * 1024 * 1024;
 const GAP_MS: u128 = 180_000;
+/// How long opening waits for the saved versions, so a small note's list appears whole. A
+/// slower read carries on behind the panel.
+#[cfg(not(test))]
+const LOCAL_WAIT: Duration = Duration::from_millis(12);
 
 const QUERY: &str = "history-query";
-const LIST: &str = "history-entries";
 const PREVIEW: &str = "history-preview-pane";
 const WAKE: WakeKey = WakeKey::new(0x4849_4853);
-const ROW_HEIGHT: f32 = 50.0;
-/// What a commit made by an automatic backup is listed as, in italics.
-const TRANSIENT: &str = "transient vault backup";
+/// The panel's width at most, and its height as a share of the window's.
+const WIDTH: f32 = 1240.0;
+const HEIGHT_SHARE: f32 = 0.85;
+/// The list's width, and its share of a panel too narrow for that.
+const LIST_WIDTH: f32 = 224.0;
+const LIST_SHARE: f32 = 0.38;
+const NARROW: f32 = 590.0;
+const FOOTER_HEIGHT: f32 = 44.0;
+/// The footer's caption is cut short, then dropped, as the panel narrows. The Escape hint and
+/// the counts follow.
+const CAPTION_WIDTH: f32 = 640.0;
+const COUNTS_WIDTH: f32 = 420.0;
+const HINT_WIDTH: f32 = 520.0;
+/// Below this Restore doesn't say which version.
+const DATED_WIDTH: f32 = 720.0;
+/// What a button adds around its words.
+const BUTTON_PADDING: f32 = 26.0;
+const DELETED: &str = "This file was deleted in this commit.";
 const STALE: &str = "The note changed while History was open. Open it again.";
 
 #[derive(Default)]
 pub struct History {
     pub folder: Option<PathBuf>,
     panel: Option<Panel>,
-    /// What the preview shows, for this and every later version.
-    mode: Mode,
+    /// What the preview compares and how it shows that, for this and every later version.
+    compare: timeline::Mode,
+    show: Show,
     /// Previews show the unchanged lines too, for this and every later version.
     show_unmodified: bool,
     /// Asking before every note's undo steps go.
@@ -65,62 +120,101 @@ pub struct History {
     sizes: Arc<Mutex<undo_history::Sizes>>,
     /// Milliseconds tests move the clock ahead by.
     pub skew: u64,
+    /// Stands in for [`TEXT_CAP`] in tests.
+    #[cfg(test)]
+    pub text_cap: Option<u64>,
+    /// Stands in for [`GIT_LIMIT`] in tests.
+    #[cfg(test)]
+    pub git_limit: Option<usize>,
+    /// Stands in for [`LOCAL_WAIT`] in tests, which otherwise wait for every version.
+    #[cfg(test)]
+    pub local_wait: Option<Duration>,
 }
 
 struct Panel {
     note: usize,
+    /// The note as the panel read it: its revision, its text, and the saved versions and
+    /// undo points listed.
+    revision: u64,
+    now: Arc<str>,
+    /// The undo points listed, and which of `versions` are.
+    points: Vec<Moment<Target>>,
+    shown: Vec<bool>,
     versions: Vec<Version>,
-    git: Option<FileHistory>,
-    git_job: Option<Receiver<io::Result<FileHistory>>>,
-    git_loading: bool,
-    git_cache: HashMap<usize, String>,
-    git_preview_job: Option<(usize, Receiver<io::Result<String>>)>,
-    git_preview_error: Option<String>,
+    /// The texts of saved versions and commits, as far as they are read.
+    texts: HashMap<Target, Arc<str>>,
+    /// Why a moment's text can't be shown.
+    unreadable: HashMap<Target, String>,
+    repo: Option<Repo>,
+    /// The saved versions, being read.
+    local_job: Option<Receiver<(usize, io::Result<String>)>>,
+    git_job: Option<Receiver<io::Result<Option<Loaded>>>>,
+    /// Commits the first read left out, being read now.
+    load_job: Option<(Vec<usize>, Receiver<Reads>)>,
     all_steps: bool,
     query: TextEdit,
-    all_entries: Vec<Entry>,
-    /// Indices into `all_entries` matching `query`.
-    matches: Vec<usize>,
-    /// Index into `matches`.
-    selected: Option<usize>,
+    timeline: Timeline<Target>,
+    rows: Vec<Row<Target>>,
+    /// The days that are open.
+    expanded: Expanded<Target>,
+    /// What the list shows: the rows, the filter's matches or the undo tree.
+    items: Vec<Item>,
+    /// Entries there are to list, before filtering.
+    total: usize,
+    selected: Option<timeline::Key<Target>>,
+    /// The other row being compared with `selected`, if two are.
+    second: Option<timeline::Key<Target>>,
+    /// The row the person chose, which `selected` returns to when a filter that hid it lets it
+    /// be seen again. Until they choose one, `selected` follows what Git brings.
+    pinned: Option<timeline::Key<Target>>,
+    shows: Shows,
     diff: history_diff::Diff,
+    /// What the filter found in the versions' texts.
+    find: find::Find,
+    /// The diff row holding the first marked phrase, and the last one scrolled to.
+    found_row: Option<String>,
+    jumped: Option<(
+        Option<timeline::Key<Target>>,
+        Option<timeline::Key<Target>>,
+        timeline::Mode,
+        Show,
+        String,
+    )>,
     /// The selected version's own text.
     version: Option<history_view::Version>,
-    preview_same: bool,
-    preview_stats: Option<(usize, usize)>,
-    /// The note as the entries were read.
-    revision: u64,
+    stats: Option<(usize, usize)>,
+    /// What the footer says of the preview.
+    caption: String,
+    /// The passage the timeline is of, rather than the whole note.
+    scope: Option<selection::Scope>,
     error: Option<String>,
+    tips: tips::Tips,
+    /// What a capture gives the keyboard once it's drawn.
+    scene_focus: Option<&'static str>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Target {
+/// What the preview pane has for the selected row.
+#[derive(Default)]
+enum Shows {
+    #[default]
+    Nothing,
+    Loading,
+    Message(String),
+    /// The text differs from nothing: said alone over the lines, and above the formatted text.
+    Same(String),
+    /// The diff, or the formatted text.
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Target {
     /// A step taken along undo and redo, from All steps.
     Step(Option<usize>),
     /// A point, returned to as one new edit.
     Point(Option<usize>),
     Version(usize),
+    /// By place in [`Repo::commits`].
     Git(usize),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Section {
-    Local,
-    Git,
-    Steps,
-}
-
-struct Entry {
-    target: Target,
-    section: Section,
-    title: String,
-    subtitle: String,
-    /// Right-aligned monospace hash or "Current" badge.
-    meta: String,
-    /// Depth in the tree of steps, from 1.
-    level: usize,
-    /// Extra text matched by the filter query (full hash, old path).
-    search_extra: String,
 }
 
 struct Version {
@@ -169,9 +263,9 @@ fn entries(dir: &Path) -> io::Result<Vec<Version>> {
     Ok(versions)
 }
 
-fn read(version: &Version) -> io::Result<String> {
+fn read(path: &Path) -> io::Result<String> {
     let mut source = String::new();
-    fs::File::open(&version.path)?
+    fs::File::open(path)?
         .take(MAX_COPY + 1)
         .read_to_string(&mut source)?;
     if source.len() as u64 > MAX_COPY {
@@ -276,7 +370,35 @@ impl History {
         fs::remove_dir(old)
     }
 
+    /// Whether the open panel is still reading what it lists.
+    #[cfg(test)]
+    pub fn loading(&self) -> bool {
+        self.panel.as_ref().is_some_and(|panel| {
+            panel.local_job.is_some()
+                || panel.git_job.is_some()
+                || panel.load_job.is_some()
+                || panel
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.busy() || scope.reading())
+        })
+    }
+
+    /// The phrases marked in the diff: in its removed lines, then in the rest.
+    #[cfg(test)]
+    pub fn marked(&self) -> (Vec<String>, Vec<String>) {
+        self.panel
+            .as_ref()
+            .map_or_else(Default::default, |panel| panel.diff.marked())
+    }
+
     /// Whether a History dialog is up.
+    /// The formatted page `id`, while it is the one shown.
+    pub(crate) fn page(&mut self, id: u64) -> Option<&mut history_view::Version> {
+        let version = self.panel.as_mut()?.version.as_mut()?;
+        version.is(id).then_some(version)
+    }
+
     pub fn open(&self) -> bool {
         self.panel.is_some() || self.confirm_clear
     }
@@ -311,7 +433,7 @@ impl History {
         let mut versions = entries(&dir)?;
         let time = u128::from(self.now());
         if let Some(last) = versions.first() {
-            if last.size == source.len() as u64 && read(last)? == source {
+            if last.size == source.len() as u64 && read(&last.path)? == source {
                 // A manual save promotes a matching autosave so it survives automatic pruning.
                 if !automatic && last.automatic {
                     fs::rename(&last.path, dir.join(format!("{}-manual.txt", last.time)))?;
@@ -371,315 +493,150 @@ fn interval(now: u128, time: u128) -> (u128, u128) {
     (width, time / width)
 }
 
-/// The steps as a tree, oldest first. A step undo replaced sits one level in, under the step
-/// it left from.
-fn step_entries(tree: &Tree, now: u64) -> Vec<Entry> {
-    if tree.steps.is_empty() {
-        return Vec::new();
+/// Merges what the panel holds into one timeline. Only for when moments or texts change.
+/// `wait` is how long the passage of a selection may take before it is left to the poll.
+fn rebuild(panel: &mut Panel, now: u64, wait: Duration, wake: Option<rune::Waker>) {
+    let (mut commits, mut older) = (Vec::new(), None);
+    if let Some(repo) = &panel.repo {
+        commits = (0..repo.listed)
+            .map(|i| commit_moment(panel, repo, i))
+            .collect();
+        older = (repo.commits.len() > repo.listed).then(|| commit_moment(panel, repo, repo.listed));
     }
-    let children = points::children(tree);
-    let current = |step| {
-        if step == tree.current {
-            "Current".to_owned()
-        } else {
-            String::new()
-        }
+    let input = Input {
+        now: panel.now.clone(),
+        local: read_moments(panel),
+        commits,
+        older,
     };
-    let mut entries = vec![Entry {
-        target: Target::Step(None),
-        section: Section::Steps,
-        title: points::Reason::Oldest.label().to_owned(),
-        subtitle: String::new(),
-        meta: current(None),
-        level: 1,
-        search_extra: String::new(),
-    }];
-    // Depth first without recursion: a line of steps can be long.
-    let top = &children[0];
-    let mut walk: Vec<(usize, usize)> = top
-        .iter()
-        .rev()
-        .map(|&i| (i, if Some(&i) == top.last() { 2 } else { 3 }))
-        .collect();
-    while let Some((i, level)) = walk.pop() {
-        let step = &tree.steps[i];
-        entries.push(Entry {
-            target: Target::Step(Some(i)),
-            section: Section::Steps,
-            title: points::summary(tree, step.parent, Some(i)),
-            subtitle: points::step_time(step.time, now),
-            meta: current(Some(i)),
-            level,
-            search_extra: String::new(),
-        });
-        let next = &children[i + 1];
-        walk.extend(next.iter().rev().map(|&child| {
-            let branch = usize::from(Some(&child) != next.last());
-            (child, level + branch)
-        }));
-    }
-    entries
+    let whole = Timeline::new(input, now, system_zone);
+    selection::follow_back(panel, whole, now, wait, wake);
 }
 
-/// Local points and saved versions, newest first, followed by Git commits, newest first.
-fn point_entries(
-    tree: &Tree,
-    versions: &[Version],
-    git: Option<&FileHistory>,
-    now: u64,
-) -> Vec<Entry> {
-    let oldest = versions.last().map_or(u64::MAX, |v| v.time as u64);
-    let found = points::points(tree, now, oldest);
-    let listed: HashSet<Option<usize>> = found.iter().map(|p| p.step).collect();
-    // A point's summary covers the edits since the point before it.
-    let previous = |step: usize| {
-        let mut parent = tree.steps[step].parent;
-        while let Some(i) = parent.filter(|_| !listed.contains(&parent)) {
-            parent = tree.steps[i].parent;
-        }
-        parent
-    };
-    let mut local: Vec<(u64, Entry)> = found
-        .iter()
-        .map(|point| {
-            let mut title = point.reason.label().to_owned();
-            if let Some(i) = point.step {
-                title = format!(
-                    "{title} · {}",
-                    points::summary(tree, previous(i), point.step)
-                );
-            }
-            let entry = Entry {
-                target: Target::Point(point.step),
-                section: Section::Local,
-                title,
-                subtitle: points::date_time(point.time),
-                meta: String::new(),
-                level: 1,
-                search_extra: String::new(),
-            };
-            (point.time, entry)
-        })
-        .collect();
-    let saved: Vec<points::Saved> = versions
-        .iter()
-        .map(|v| points::Saved {
-            time: v.time as u64,
-            automatic: v.automatic,
-        })
-        .collect();
-    let times: Vec<u64> = found.iter().map(|p| p.time).collect();
-    for (i, show) in points::shown(&saved, now, tree, &times)
-        .into_iter()
-        .enumerate()
-    {
-        if show {
-            let time = saved[i].time;
-            let entry = Entry {
-                target: Target::Version(i),
-                section: Section::Local,
-                title: "Saved version".to_owned(),
-                subtitle: points::date_time(time),
-                meta: String::new(),
-                level: 1,
-                search_extra: String::new(),
-            };
-            local.push((time, entry));
-        }
-    }
-    local.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
-    let mut out: Vec<Entry> = local.into_iter().map(|(_, entry)| entry).collect();
-
-    if let Some(history) = git {
-        for (i, commit) in history.commits.iter().enumerate() {
-            let mut subtitle = points::date_time(commit.time_ms);
-            if !commit.author.is_empty() {
-                subtitle = format!("{subtitle} · {}", commit.author);
-            }
-            if commit.deleted {
-                subtitle.push_str(" · deleted");
-            } else if commit.path != history.current_path {
-                subtitle = format!("{subtitle} · {}", commit.path);
-            }
-            out.push(Entry {
-                target: Target::Git(i),
-                section: Section::Git,
-                title: commit_title(&commit.subject),
-                subtitle,
-                meta: commit.short_hash.clone(),
-                level: 1,
-                search_extra: format!("{} {} {}", commit.hash, commit.path, commit.subject),
-            });
-        }
-    }
-    out
-}
-
-fn commit_title(subject: &str) -> String {
-    // `vault backup: 2026-10-12 15:32:16` only repeats the date shown under it.
-    let stamped = subject.strip_prefix("vault backup: ").is_some_and(|stamp| {
-        stamp.len() == 19
-            && stamp
-                .bytes()
-                .zip("0000-00-00 00:00:00".bytes())
-                .all(|(b, like)| {
-                    if like == b'0' {
-                        b.is_ascii_digit()
-                    } else {
-                        b == like
-                    }
-                })
-    });
-    match subject {
-        _ if stamped => TRANSIENT.to_owned(),
-        "" => "(no message)".to_owned(),
-        _ => subject.to_owned(),
-    }
-}
-
-/// [`marked`] in italics.
-fn marked_italic(
-    label: &str,
-    marks: &[Range<usize>],
-    style: TextStyle,
-    ink: rune::Color,
-    accent: rune::Color,
-) -> El {
-    let mut spans = Vec::new();
-    let mut at = 0;
-    for mark in marks {
-        if at < mark.start {
-            spans.push(Span::new(at, mark.start).italic());
-        }
-        let mut span = Span::new(mark.start, mark.end).italic().weight(600.0);
-        span.color = Some(accent);
-        spans.push(span);
-        at = mark.end;
-    }
-    if at < label.len() {
-        spans.push(Span::new(at, label.len()).italic());
-    }
-    rich(label.to_owned(), spans)
-        .font(style)
-        .color(ink)
-        .truncate()
-}
-
-fn words(query: &str) -> Vec<String> {
-    fold(query).split_whitespace().map(str::to_owned).collect()
-}
-
-fn marks(text: &str, words: &[String]) -> Vec<Range<usize>> {
-    let mut lower = String::new();
-    let mut found: Vec<Range<usize>> = words
-        .iter()
-        .filter_map(|word| match_range(text, word, &mut lower))
-        .collect();
-    found.sort_by_key(|r| r.start);
-    let mut merged: Vec<Range<usize>> = Vec::new();
-    for range in found {
-        match merged.last_mut() {
-            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-            _ => merged.push(range),
-        }
-    }
-    merged
-}
-
-fn apply_filter(panel: &mut Panel) {
-    let words = words(&panel.query.text);
-    let mut lower = String::new();
-    panel.matches = (0..panel.all_entries.len())
-        .filter(|&i| {
-            let entry = &panel.all_entries[i];
-            words.iter().all(|word| {
-                match_range(&entry.title, word, &mut lower).is_some()
-                    || match_range(&entry.subtitle, word, &mut lower).is_some()
-                    || match_range(&entry.meta, word, &mut lower).is_some()
-                    || match_range(&entry.search_extra, word, &mut lower).is_some()
-            })
-        })
-        .collect();
-}
-
-fn clear_preview(panel: &mut Panel) {
-    panel.diff.clear();
-    panel.version = None;
-    panel.preview_same = false;
-    panel.preview_stats = None;
-    panel.git_preview_error = None;
-    panel.git_preview_job = None;
-}
-
-fn set_diff(panel: &mut Panel, parser: &Parser, path: &str, current: &str, target: &str) {
-    panel.version = Some(history_view::Version::new(target, parser));
-    if current == target {
-        panel.diff.clear();
-        panel.preview_same = true;
-        panel.preview_stats = None;
-        return;
-    }
-    let file = FileDiff::from_texts_with_context(path, current, target, 2);
-    panel.preview_stats = Some((file.additions(), file.deletions()));
-    panel.preview_same = false;
-    panel.diff.set(file);
-}
-
-/// Rebuilds the entry list for `all_steps` and keeps `preferred` selected when still listed.
-fn list(s: &mut State, all_steps: bool, preferred: Option<Target>, tx: Option<&mut Tx>) {
+/// Fills the list and settles what is selected in it.
+fn relist(s: &mut State) {
     let now = s.history.now();
+    let lower = s.ui.prefs.lowercase_ui;
     let Some(panel) = &mut s.history.panel else {
         return;
     };
     let tree = &s.notes[panel.note].tree;
-    let current = tree.current;
-    panel.all_steps = all_steps;
-    panel.selected = None;
-    clear_preview(panel);
-    panel.revision = tree.revision;
-    panel.all_entries = if all_steps {
-        step_entries(tree, now)
+    let query = panel.query.text.trim();
+    let initial = if panel.all_steps {
+        let steps = list::steps(tree, now, lower);
+        panel.total = steps.len();
+        panel.items = list::filter_steps(steps, query);
+        timeline::Key::Moment(Target::Step(tree.current))
     } else {
-        point_entries(tree, &panel.versions, panel.git.as_ref(), now)
+        // New moments on its day, or a filter, can leave a chosen moment inside a closed day.
+        if query.is_empty() {
+            for key in [panel.pinned, panel.second].into_iter().flatten() {
+                panel.timeline.reveal(&mut panel.expanded, key);
+            }
+        }
+        panel.rows = panel.timeline.rows(&panel.expanded);
+        let deleted = panel.unreadable.iter();
+        let deleted = deleted.filter(|(_, why)| *why == DELETED);
+        panel.find.search(
+            &panel.timeline,
+            query,
+            &deleted.map(|(&id, _)| id).collect(),
+        );
+        panel.total = panel.timeline.moments().count();
+        let following = panel.scope.as_ref().is_some_and(selection::Scope::busy);
+        panel.items = if panel.total == 0 || following {
+            Vec::new()
+        } else if query.is_empty() {
+            list::rows(&panel.timeline, &panel.rows, lower)
+        } else {
+            list::matches(&panel.timeline, query, &panel.find.found.hits, lower)
+        };
+        panel.timeline.opening()
     };
-    apply_filter(panel);
-    let wanted = preferred.or_else(|| all_steps.then_some(Target::Step(current)));
-    let at = wanted
-        .and_then(|target| {
-            panel
-                .matches
-                .iter()
-                .position(|&i| panel.all_entries[i].target == target)
-        })
-        .or_else(|| (!panel.matches.is_empty()).then_some(0));
-    if let Some(at) = at {
-        select(s, at, tx);
-    }
+    let found = match panel.pinned {
+        Some(pinned) => compare::resolve(panel, pinned)
+            .or_else(|| panel.selected.and_then(|key| compare::resolve(panel, key))),
+        None => compare::resolve(panel, initial),
+    };
+    let second = panel.second.and_then(|key| compare::resolve(panel, key));
+    // Should the first of two compared rows go, the other is left selected.
+    panel.selected = found
+        .or(second)
+        .or_else(|| panel.items.first().map(|item| item.key));
+    panel.second = second.filter(|&key| Some(key) != panel.selected);
 }
 
+/// Reads the note as it is now and lists its versions, or its undo tree.
+fn open_list(s: &mut State, all_steps: bool, tx: Option<&mut Tx>) {
+    let now = s.history.now();
+    let (wait, wake) = (s.history.local_wait(), s.waker.clone());
+    let Some(panel) = &mut s.history.panel else {
+        return;
+    };
+    let note = &s.notes[panel.note];
+    // A passage is only known in the text it was chosen in.
+    if note.edit.text != *panel.now {
+        panel.scope = None;
+    }
+    panel.all_steps = all_steps;
+    panel.pinned = None;
+    panel.selected = None;
+    panel.second = None;
+    panel.revision = note.tree.revision;
+    panel.now = note.edit.text.as_str().into();
+    (panel.points, panel.shown) = local_moments(&panel.versions, &note.tree, now);
+    rebuild(panel, now, wait, wake);
+    relist(s);
+    refresh(s, tx);
+}
+
+/// Lists the saved versions of note `index` and starts reading them.
 fn new_panel(s: &State, index: usize) -> Panel {
+    let note = &s.notes[index];
+    let now: Arc<str> = note.edit.text.as_str().into();
+    let empty = Input {
+        now: now.clone(),
+        local: Vec::new(),
+        commits: Vec::new(),
+        older: None,
+    };
     let mut panel = Panel {
         note: index,
+        revision: note.tree.revision,
+        now,
+        points: Vec::new(),
+        shown: Vec::new(),
         versions: Vec::new(),
-        git: None,
+        texts: HashMap::new(),
+        unreadable: HashMap::new(),
+        repo: None,
+        local_job: None,
         git_job: None,
-        git_loading: false,
-        git_cache: HashMap::new(),
-        git_preview_job: None,
-        git_preview_error: None,
+        load_job: None,
         all_steps: false,
         query: TextEdit::new(""),
-        all_entries: Vec::new(),
-        matches: Vec::new(),
+        timeline: Timeline::new(empty, s.history.now(), system_zone),
+        rows: Vec::new(),
+        expanded: Expanded::new(),
+        items: Vec::new(),
+        total: 0,
         selected: None,
+        second: None,
+        pinned: None,
+        shows: Shows::Nothing,
         diff: history_diff::Diff::default(),
+        find: find::Find::default(),
+        found_row: None,
+        jumped: None,
         version: None,
-        preview_same: false,
-        preview_stats: None,
-        revision: 0,
+        stats: None,
+        caption: String::new(),
+        scope: None,
         error: None,
+        tips: tips::Tips::default(),
+        scene_focus: None,
     };
-    if let Origin::File(path) = &s.notes[index].origin
+    if let Origin::File(path) = &note.origin
         && let Some(dir) = s.history.directory(path)
     {
         match entries(&dir) {
@@ -687,7 +644,66 @@ fn new_panel(s: &State, index: usize) -> Panel {
             Err(err) => panel.error = Some(format!("Couldn’t read history. {err}")),
         }
     }
+    panel.local_job = read_versions(&panel.versions, s.waker.clone());
     panel
+}
+
+impl History {
+    fn text_cap(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(cap) = self.text_cap {
+            return cap;
+        }
+        TEXT_CAP
+    }
+
+    fn local_wait(&self) -> Duration {
+        #[cfg(test)]
+        return self.local_wait.unwrap_or(Duration::from_secs(10));
+        #[cfg(not(test))]
+        LOCAL_WAIT
+    }
+
+    fn git_limit(&self) -> usize {
+        #[cfg(test)]
+        if let Some(limit) = self.git_limit {
+            return limit;
+        }
+        GIT_LIMIT
+    }
+}
+
+/// Reads commits the first read left out. One read runs at a time: when it ends, the preview
+/// asks again for what it still needs.
+fn read_more(s: &mut State, which: Vec<usize>, tx: Option<&mut Tx>) {
+    let wake = s.waker.clone();
+    let Some(panel) = &mut s.history.panel else {
+        return;
+    };
+    if panel.load_job.is_some() {
+        return;
+    }
+    let Some(repo) = &panel.repo else {
+        return;
+    };
+    let repo = Repo {
+        root: repo.root.clone(),
+        current_path: repo.current_path.clone(),
+        commits: which.iter().map(|&i| repo.commits[i].clone()).collect(),
+        listed: which.len(),
+    };
+    let asked = which.clone();
+    let job = spawn(wake, move || {
+        let all: Vec<usize> = (0..asked.len()).collect();
+        read_commits(&repo, &all, u64::MAX)
+            .into_iter()
+            .map(|(i, text)| (asked[i], text))
+            .collect()
+    });
+    panel.load_job = Some((which, job));
+    if let Some(tx) = tx {
+        tx.wake_at_key(WAKE, tx.clock() + 1.0 / 60.0);
+    }
 }
 
 fn start_git(s: &mut State, index: usize, tx: &mut Tx) {
@@ -698,33 +714,26 @@ fn start_git(s: &mut State, index: usize, tx: &mut Tx) {
     if !git::might_have_repo(&path) {
         return;
     }
+    let (limit, cap) = (s.history.git_limit(), s.history.text_cap());
     let wake = s.waker.clone();
-    let (send, recv) = mpsc::channel();
-    std::thread::spawn(move || {
-        let result = git::file_history(&path, GIT_LIMIT).and_then(|found| match found {
-            Some(history) => Ok(history),
-            None => Ok(FileHistory {
-                root: PathBuf::new(),
-                current_path: String::new(),
-                commits: Vec::new(),
-            }),
-        });
-        if send.send(result).is_ok()
-            && let Some(wake) = wake
-        {
-            wake();
-        }
-    });
     if let Some(panel) = &mut s.history.panel {
-        panel.git_job = Some(recv);
-        panel.git_loading = true;
+        panel.git_job = Some(spawn(wake, move || load_git(&path, limit, cap)));
     }
     tx.wake_at_key(WAKE, tx.clock() + 1.0 / 60.0);
 }
 
 pub fn show(s: &mut State, tx: &mut Tx) {
     let Some(index) = s.active_note() else { return };
-    show_for(s, index, tx);
+    show_for(s, index, None, tx);
+}
+
+/// History of what the pane in use has selected.
+pub fn show_selection(s: &mut State, tx: &mut Tx) {
+    let Some(index) = s.active_note().filter(|_| selection::selected(s)) else {
+        return;
+    };
+    let scope = selection::scope_of(&s.notes[index]);
+    show_for(s, index, scope, tx);
 }
 
 /// Opens Version History for an already-loaded note, activating its tab first.
@@ -736,7 +745,7 @@ pub fn show_note(s: &mut State, index: usize, tx: &mut Tx) {
         s.open_note(index);
         s.focus_active(tx);
     }
-    show_for(s, index, tx);
+    show_for(s, index, None, tx);
 }
 
 /// Opens Version History for a workspace file, opening its tab first if needed.
@@ -748,112 +757,103 @@ pub fn show_entry(s: &mut State, path: &str, tx: &mut Tx) {
     if s.active_relative().as_deref() == Some(path)
         && let Some(index) = s.active_note()
     {
-        show_for(s, index, tx);
+        show_for(s, index, None, tx);
     }
 }
 
-fn show_for(s: &mut State, index: usize, tx: &mut Tx) {
-    let panel = new_panel(s, index);
+fn show_for(s: &mut State, index: usize, scope: Option<selection::Scope>, tx: &mut Tx) {
+    let mut panel = new_panel(s, index);
+    panel.scope = scope;
+    let wait = s.history.local_wait();
+    if !wait.is_zero() {
+        take_versions(&mut panel, Some(Instant::now() + wait));
+    }
+    let reading = panel.local_job.is_some();
     s.history.panel = Some(panel);
+    open_list(s, false, Some(tx));
+    let following = s.history.panel.as_ref().and_then(|p| p.scope.as_ref());
+    if reading || following.is_some_and(selection::Scope::busy) {
+        tx.wake_at_key(WAKE, tx.clock() + 1.0 / 60.0);
+    }
     start_git(s, index, tx);
-    list(s, false, None, Some(tx));
     tx.focus_when_shown(QUERY, false);
 }
 
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let tip = tips::poll(s, now);
     let Some(panel) = &mut s.history.panel else {
         return false;
     };
-    let mut updated = false;
-    let mut loaded_git = false;
+    let (mut updated, mut changed) = (tip, false);
+    if let Some(key) = panel.scene_focus.take() {
+        tx.focus_when_shown(key, true);
+    }
+    if take_versions(panel, None) {
+        (updated, changed) = (true, true);
+    }
     if let Some(job) = &panel.git_job {
         match job.try_recv() {
             Err(TryRecvError::Empty) => {}
-            Ok(Ok(history)) => {
+            result => {
                 panel.git_job = None;
-                panel.git_loading = false;
-                if !history.commits.is_empty() {
-                    panel.git = Some(history);
-                    loaded_git = true;
+                updated = true;
+                match result {
+                    // A repository without a commit of this file adds nothing.
+                    Ok(Ok(Some(loaded))) if !loaded.repo.commits.is_empty() => {
+                        keep_git(panel, loaded);
+                        changed = true;
+                    }
+                    Ok(Err(err)) => {
+                        panel.error = Some(format!("Couldn’t read Git history. {err}"));
+                    }
+                    _ => {}
                 }
-                updated = true;
-            }
-            Ok(Err(err)) => {
-                panel.git_job = None;
-                panel.git_loading = false;
-                panel.error = Some(format!("Couldn’t read Git history. {err}"));
-                updated = true;
-            }
-            Err(TryRecvError::Disconnected) => {
-                panel.git_job = None;
-                panel.git_loading = false;
-                updated = true;
             }
         }
     }
-    let mut preview_ready = None;
-    if let Some((at, job)) = &panel.git_preview_job {
-        let at = *at;
-        match job.try_recv() {
-            Err(TryRecvError::Empty) => {}
-            Ok(Ok(source)) => {
-                panel.git_preview_job = None;
-                panel.git_cache.insert(at, source);
-                preview_ready = Some(at);
-                updated = true;
-            }
-            Ok(Err(err)) => {
-                panel.git_preview_job = None;
-                let selected_is_this = panel
-                    .selected
-                    .and_then(|sel| panel.matches.get(sel))
-                    .is_some_and(|&i| panel.all_entries[i].target == Target::Git(at));
-                if selected_is_this {
-                    panel.git_preview_error = Some(format!("Couldn’t read this revision. {err}"));
-                }
-                updated = true;
-            }
-            Err(TryRecvError::Disconnected) => {
-                panel.git_preview_job = None;
-                let selected_is_this = panel
-                    .selected
-                    .and_then(|sel| panel.matches.get(sel))
-                    .is_some_and(|&i| panel.all_entries[i].target == Target::Git(at));
-                if selected_is_this {
-                    panel.git_preview_error = Some("Couldn’t read this revision.".into());
-                }
-                updated = true;
-            }
+    if let Some((asked, job)) = &panel.load_job {
+        let texts = match job.try_recv() {
+            Err(TryRecvError::Empty) => None,
+            Ok(texts) => Some(texts),
+            Err(TryRecvError::Disconnected) => Some(
+                asked
+                    .iter()
+                    .map(|&i| (i, Err(io::Error::other("Git stopped."))))
+                    .collect(),
+            ),
+        };
+        if let Some(texts) = texts {
+            panel.load_job = None;
+            keep_texts(panel, texts);
+            (updated, changed) = (true, true);
         }
     }
 
-    if loaded_git {
-        let (all_steps, preferred) = s.history.panel.as_ref().map_or((false, None), |panel| {
-            let preferred = panel
-                .selected
-                .and_then(|sel| panel.matches.get(sel))
-                .map(|&i| panel.all_entries[i].target);
-            (panel.all_steps, preferred)
-        });
-        if !all_steps {
-            list(s, false, preferred, Some(tx));
+    let clock = s.history.now();
+    let (wait, wake) = (s.history.local_wait(), s.waker.clone());
+    let mut relisting = false;
+    if let Some(panel) = &mut s.history.panel {
+        if changed {
+            rebuild(panel, clock, wait, wake);
         }
-    } else if let Some(at) = preview_ready {
-        let selection = s.history.panel.as_ref().and_then(|panel| {
-            let sel = panel.selected?;
-            let idx = *panel.matches.get(sel)?;
-            (panel.all_entries[idx].target == Target::Git(at)).then_some(sel)
-        });
-        if let Some(sel) = selection {
-            select(s, sel, Some(tx));
-        }
+        let followed = selection::take(panel, clock);
+        updated |= followed;
+        // The undo tree has nothing from Git in it.
+        relisting = (changed || followed) && !panel.all_steps;
     }
+    if relisting {
+        relist(s);
+        refresh(s, Some(tx));
+        reveal_selected(s, tx);
+    }
+    selection::read_on(s, Some(tx));
 
-    let busy = s
-        .history
-        .panel
-        .as_ref()
-        .is_some_and(|panel| panel.git_job.is_some() || panel.git_preview_job.is_some());
+    let busy = s.history.panel.as_ref().is_some_and(|panel| {
+        panel.local_job.is_some()
+            || panel.git_job.is_some()
+            || panel.load_job.is_some()
+            || panel.scope.as_ref().is_some_and(selection::Scope::busy)
+    });
     if busy {
         tx.wake_at_key(WAKE, now + 1.0 / 60.0);
     } else {
@@ -862,315 +862,105 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     updated
 }
 
-/// A capture of History over a note with an abandoned branch.
-pub fn points_scene(s: &mut State) {
-    s.samples();
-    let edit = |s: &mut State, seconds: u64, change: fn(&mut TextEdit)| {
-        s.history.skew += seconds * 1000;
-        let now = s.history.now();
-        let note = &mut s.notes[0];
-        change(&mut note.edit);
-        note.tree.observe(&note.edit, now);
-        note.reparse(&s.parser);
-    };
-    edit(s, 0, |e| {
-        e.set_caret(e.text.len());
-        e.undo_group(|e| e.insert("\nThe first thought of the morning, kept.\n"));
-    });
-    edit(s, 20, |e| {
-        e.undo_group(|e| e.insert("Then a second thought, which was taken back.\n"));
-    });
-    edit(s, 20, TextEdit::undo);
-    edit(s, 30, |e| {
-        e.undo_group(|e| e.insert("A different direction altogether.\n"));
-    });
-    s.history.panel = Some(new_panel(s, 0));
-    list(s, false, None, None);
-    select(s, 0, None);
-}
-
-pub fn steps_scene(s: &mut State) {
-    points_scene(s);
-    list(s, true, None, None);
-    select(s, 2, None);
-}
-
-/// [`git_scene`] showing the version itself, rendered.
-pub fn rendered_scene(s: &mut State) {
-    git_scene(s);
-    s.history.mode = Mode::Rendered;
-}
-
-/// [`git_scene`] showing the version's source.
-pub fn source_scene(s: &mut State) {
-    git_scene(s);
-    s.history.mode = Mode::Source;
-}
-
-/// [`git_scene`] with the unmodified lines showing.
-pub fn unfolded_scene(s: &mut State) {
-    git_scene(s);
-    s.history.show_unmodified = true;
-}
-
-/// A capture of History over a temporary Git repository with scattered edits across commits.
-pub fn git_scene(s: &mut State) {
-    let dir = std::env::temp_dir().join(format!("hibi-history-scene-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let _ = fs::create_dir_all(&dir);
-    let git_cmd = |date: &str, args: &[&str]| {
-        let _ = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&dir)
-            .env("GIT_AUTHOR_DATE", date)
-            .env("GIT_COMMITTER_DATE", date)
-            .args([
-                "-c",
-                "user.name=Sreyas",
-                "-c",
-                "user.email=sreyas@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .status();
-    };
-    git_cmd("2026-10-12T15:32:16-04:00", &["init", "-q"]);
-    let file = dir.join("YouTube.md");
-    let v1 = "# Complex Analysis\n\nI rip through the Amazon packaging a week later.\n\nHave I ever felt a joy greater than holding this textbook?\n\nGeometry proofs, waves, celestial mechanics.\n\nJunior year (2025). I practice Quizbowl.\n\nSo I find Dr. Jorge S. Diaz's YouTube channel. They made and lost relationships, as wars came and passed.\n";
-    let v2 = "# Complex Analysis\n\nI rip through the Amazon packaging a week later.\n\n*Have I ever felt a joy greater than holding this textbook?*\n\nGeometry proofs, waves, celestial mechanics.\n\nJunior year (2025). I practice Quizbowl.\n\nSo I find Dr. Jorge S. Diaz's YouTube channel. They made and lost relationships, as wars came and passed.\n";
-    let v3 = "# Complex Analysis\n\nI rip through the Amazon packaging a week later.\n\n*Have I ever felt a joy greater than holding this textbook?*\n\nGeometry proofs, waves, celestial mechanics.\n\nJunior year (2025). I practice Quizbowl.\n\nSo I find Dr. Jorge S. Diaz's YouTube channel. They made and lost friends, as they split atoms and the world.\n";
-    for (date, body, msg) in [
-        (
-            "2026-10-12T15:32:16-04:00",
-            v1,
-            "vault backup: 2026-10-12 15:32:16",
-        ),
-        (
-            "2026-10-13T22:59:34-04:00",
-            v2,
-            "vault backup: 2026-10-13 22:59:34",
-        ),
-        (
-            "2026-10-14T19:11:26-04:00",
-            v3,
-            "vault backup: 2026-10-14 19:11:26",
-        ),
-    ] {
-        let _ = fs::write(&file, body);
-        git_cmd(date, &["add", "YouTube.md"]);
-        git_cmd(date, &["commit", "-q", "-m", msg]);
-    }
-    let _ = s.open_workspace(&dir);
-    let _ = s.open_file(&file);
-    s.sidebar = false;
-    let Some(index) = s.active_note() else { return };
-    let mut panel = new_panel(s, index);
-    if let Ok(Some(history)) = git::file_history(&file, GIT_LIMIT) {
-        for (i, commit) in history.commits.iter().enumerate() {
-            if let Ok(text) = git::show_file_at(&history.root, &commit.hash, &commit.path, MAX_COPY)
-            {
-                panel.git_cache.insert(i, text);
-            }
-        }
-        panel.git = Some(history);
-    }
-    s.history.panel = Some(panel);
-    list(s, false, None, None);
-    select(s, 2, None);
-}
-
 fn close(s: &mut State, tx: &mut Tx) {
     s.history.panel = None;
     tx.cancel_wake(WAKE);
     s.focus_active(tx);
 }
 
-fn select(s: &mut State, at: usize, tx: Option<&mut Tx>) {
+/// The rows of the open list.
+pub(crate) fn items(s: &State) -> &[Item] {
+    s.history.panel.as_ref().map_or(&[], |panel| &panel.items)
+}
+
+/// Chooses the row `key`, as a person does.
+pub(crate) fn pick(s: &mut State, key: timeline::Key<Target>, tx: Option<&mut Tx>) {
     let Some(panel) = &mut s.history.panel else {
         return;
     };
-    let note = &s.notes[panel.note];
-    let Some(&entry_idx) = panel.matches.get(at) else {
+    if !panel.items.iter().any(|item| item.key == key) {
+        return;
+    }
+    panel.selected = Some(key);
+    panel.second = None;
+    panel.pinned = Some(key);
+    refresh(s, tx);
+}
+
+/// Chooses row `at` of the list.
+pub(crate) fn select(s: &mut State, at: usize, tx: Option<&mut Tx>) {
+    if let Some(key) = items(s).get(at).map(|item| item.key) {
+        pick(s, key, tx);
+    }
+}
+
+/// Scrolls the list to the selected row, if it is out of view.
+fn reveal_selected(s: &State, tx: &mut Tx) {
+    if let Some(key) = s.history.panel.as_ref().and_then(|panel| panel.selected) {
+        tx.scroll_into_view_in(LIST, list::element_key(key));
+    }
+}
+
+/// Opens or closes the day row `day`. A selection inside a closing day moves to it.
+pub(crate) fn set_open(s: &mut State, day: timeline::Key<Target>, open: bool, tx: &mut Tx) {
+    let Some(panel) = &mut s.history.panel else {
         return;
     };
-    let target = panel.all_entries[entry_idx].target;
-    // The entries name steps by place, which an edit or a reload since may have moved.
-    if panel.revision != note.tree.revision {
-        panel.selected = None;
-        clear_preview(panel);
-        panel.error = Some(STALE.into());
-        return;
+    let before = (panel.selected, panel.second);
+    if !open {
+        compare::close_day(panel, day);
     }
-    let current = &note.edit.text;
-    let file_name = &note.title;
-    panel.selected = Some(at);
-    clear_preview(panel);
-    panel.error = None;
+    panel.timeline.set_expanded(&mut panel.expanded, day, open);
+    relist(s);
+    if s.history
+        .panel
+        .as_ref()
+        .is_some_and(|p| (p.selected, p.second) != before)
+    {
+        refresh(s, Some(tx));
+    }
+    follow_selection(day, tx);
+}
 
-    match target {
-        Target::Step(step) | Target::Point(step) => match note.tree.text_of(step) {
-            Some(target_text) => set_diff(panel, &s.parser, file_name, current, &target_text),
-            None => panel.error = Some(STALE.into()),
-        },
-        Target::Version(ver_idx) => match read(&panel.versions[ver_idx]) {
-            Ok(version) => set_diff(panel, &s.parser, file_name, current, &version),
-            Err(err) => {
-                panel.selected = None;
-                clear_preview(panel);
-                panel.error = Some(format!("Couldn’t open this version. {err}"));
-            }
-        },
-        Target::Git(commit_idx) => {
-            let Some(history) = &panel.git else {
-                return;
-            };
-            let Some(commit) = history.commits.get(commit_idx) else {
-                return;
-            };
-            if commit.deleted {
-                panel.git_preview_error = Some("This file was deleted in this commit.".into());
-                return;
-            }
-            if let Some(version) = panel.git_cache.get(&commit_idx).cloned() {
-                let path = commit.path.clone();
-                set_diff(panel, &s.parser, &path, current, &version);
-                return;
-            }
-            let (root, hash, path) = (
-                history.root.clone(),
-                commit.hash.clone(),
-                commit.path.clone(),
-            );
-            let wake = s.waker.clone();
-            let (send, recv) = mpsc::channel();
-            std::thread::spawn(move || {
-                let result = git::show_file_at(&root, &hash, &path, MAX_COPY);
-                if send.send(result).is_ok()
-                    && let Some(wake) = wake
-                {
-                    wake();
-                }
-            });
-            panel.git_preview_job = Some((commit_idx, recv));
-            if let Some(tx) = tx {
-                tx.wake_at_key(WAKE, tx.clock() + 1.0 / 60.0);
-            }
+/// Scrolls back to the selection when opening or closing `day` moved it out of view, unless
+/// that would scroll the day itself away: the person is looking at it.
+fn follow_selection(day: timeline::Key<Target>, tx: &mut Tx) {
+    tx.read_scroll_offset(LIST, move |s: &mut State, pos, tx| {
+        let Some((pos, panel)) = pos.zip(s.history.panel.as_ref()) else {
+            return;
+        };
+        let at = |key| panel.items.iter().position(|item| Some(item.key) == key);
+        // A day below the selection leaves it where it was.
+        let span = at(panel.selected)
+            .zip(at(Some(day)))
+            .and_then(|(selected, day)| selected.checked_sub(day));
+        if span.is_some_and(|rows| (rows + 1) as f32 * list::ROW_HEIGHT <= pos.viewport[1]) {
+            reveal_selected(s, tx);
         }
-    }
+    });
+}
+
+/// [`filter`] for a capture, choosing the last moment found.
+fn filter_scene(s: &mut State) {
+    relist(s);
+    select(s, items(s).len().saturating_sub(1), None);
 }
 
 fn filter(s: &mut State, tx: &mut Tx) {
-    let preferred = s.history.panel.as_mut().and_then(|panel| {
-        let old = panel
-            .selected
-            .and_then(|sel| panel.matches.get(sel))
-            .map(|&i| panel.all_entries[i].target);
-        apply_filter(panel);
-        panel.selected = None;
-        clear_preview(panel);
-        old
-    });
-    let at = s.history.panel.as_ref().and_then(|panel| {
-        preferred
-            .and_then(|target| {
-                panel
-                    .matches
-                    .iter()
-                    .position(|&i| panel.all_entries[i].target == target)
-            })
-            .or_else(|| (!panel.matches.is_empty()).then_some(0))
-    });
-    if let Some(at) = at {
-        select(s, at, Some(tx));
+    relist(s);
+    refresh(s, Some(tx));
+    // From the top, unless the chosen row is further down, as after clearing the filter. The
+    // first two rows are in sight from there.
+    let selected = s.history.panel.as_ref().and_then(|panel| panel.selected);
+    if items(s)
+        .iter()
+        .skip(2)
+        .any(|item| Some(item.key) == selected)
+    {
+        reveal_selected(s, tx);
+    } else {
+        tx.scroll_to_instant(LIST, 0.0, 0.0);
     }
-    tx.scroll_to_instant(LIST, 0.0, 0.0);
-}
-
-fn selected_entry(panel: &Panel) -> Option<&Entry> {
-    let sel = panel.selected?;
-    panel.all_entries.get(*panel.matches.get(sel)?)
-}
-
-fn can_act(s: &State, panel: &Panel) -> bool {
-    let Some(entry) = selected_entry(panel) else {
-        return false;
-    };
-    match entry.target {
-        Target::Step(step) => step != s.notes[panel.note].tree.current,
-        Target::Point(_) | Target::Version(_) => true,
-        Target::Git(idx) => {
-            panel.git_cache.contains_key(&idx)
-                && !panel.preview_same
-                && panel.git_preview_error.is_none()
-        }
-    }
-}
-
-/// Takes the note back to the chosen entry.
-fn act(s: &mut State, tx: &mut Tx) {
-    let Some(panel) = &s.history.panel else {
-        return;
-    };
-    if !can_act(s, panel) {
-        return;
-    }
-    let Some(target) = selected_entry(panel).map(|e| e.target) else {
-        return;
-    };
-    let index = panel.note;
-    let note = &mut s.notes[index];
-    // Offsets and steps read before an edit made since would change other text.
-    let stale = panel.revision != note.tree.revision;
-    let done = !stale
-        && match target {
-            Target::Step(step) => note.tree.go(&mut note.edit, step),
-            Target::Point(step) => {
-                let mut hunks = note.tree.hunks(note.tree.current, step);
-                hunks.retain(|h| note.edit.text.get(h.from..h.to) != Some(&h.insert));
-                // Later changes first, so earlier offsets stay as they are.
-                note.edit.undo_group(|edit| {
-                    for h in hunks.iter().rev() {
-                        editing::replace(edit, h.from..h.to, &h.insert);
-                    }
-                });
-                true
-            }
-            Target::Version(at) => match read(&panel.versions[at]) {
-                Ok(source) => {
-                    if let Some(c) = Change::between(&note.edit.text, &source) {
-                        editing::replace(&mut note.edit, c.at..c.at + c.removed.len(), &c.inserted);
-                    }
-                    true
-                }
-                Err(err) => {
-                    let message = format!("Couldn’t open this version. {err}");
-                    if let Some(panel) = &mut s.history.panel {
-                        panel.error = Some(message);
-                    }
-                    return;
-                }
-            },
-            Target::Git(at) => {
-                let Some(source) = panel.git_cache.get(&at) else {
-                    return;
-                };
-                if let Some(c) = Change::between(&note.edit.text, source) {
-                    editing::replace(&mut note.edit, c.at..c.at + c.removed.len(), &c.inserted);
-                }
-                true
-            }
-        };
-    if !done {
-        if let Some(panel) = &mut s.history.panel {
-            panel.error = Some(STALE.into());
-        }
-        return;
-    }
-    s.history.panel = None;
-    tx.cancel_wake(WAKE);
-    s.edited(index, tx);
-    s.focus_active(tx);
 }
 
 fn keep_history(s: &mut State, _: &mut Tx) {
@@ -1223,49 +1013,100 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.history.confirm_clear {
         return false;
     }
+    tips::dismiss(s);
     let Some(panel) = &s.history.panel else {
         return false;
     };
-    if event.mods == Mods::CMD
-        && let Some(mode) = Mode::ALL
-            .into_iter()
-            .find(|mode| event.key == Key::Command(mode.button().3))
-    {
-        if mode != Mode::Rendered || s.notes[panel.note].is_formatted() {
-            s.history.mode = mode;
-        }
-        return true;
-    }
     if event.key == Key::Escape {
         close(s, tx);
         return true;
     }
-    if panel.matches.is_empty() {
+    if panel.items.is_empty() {
         return false;
     }
-    let last = panel.matches.len() - 1;
-    let at = panel.selected;
+    let last = panel.items.len() - 1;
+    // Arrows move from the far end of a comparison, and end it.
+    let cursor = panel.second.or(panel.selected);
+    let at = panel.items.iter().position(|item| cursor == Some(item.key));
     let in_list = tx.focus_within(LIST);
-    let level = |sel: usize| panel.all_entries[panel.matches[sel]].level;
+    let level = |i: usize| panel.items[i].level;
+    let field_selects = event.mods.shift && !panel.query.text.is_empty();
+    if matches!(event.key, Key::Left | Key::Right | Key::Home | Key::End) && controls::focused(tx) {
+        return false;
+    }
     let next = match event.key {
+        Key::Down | Key::Up if event.mods == Mods::SHIFT && !panel.all_steps => {
+            let down = event.key == Key::Down;
+            let next = at.map_or(0, |i| {
+                if down {
+                    (i + 1).min(last)
+                } else {
+                    i.saturating_sub(1)
+                }
+            });
+            compare::extend(s, next, tx);
+            return true;
+        }
+        // Selecting to an end of the typed filter text is the field's.
+        Key::Home | Key::End if field_selects => return false,
         Key::Down => Some(at.map_or(0, |i| (i + 1).min(last))),
         Key::Up => Some(at.map_or(0, |i| i.saturating_sub(1))),
         Key::Home => Some(0),
         Key::End => Some(last),
         Key::PageDown | Key::PageUp => {
-            let scroller = shown_mode(s, panel).scroller();
+            let scroller = match controls::shown(s, panel) {
+                Show::Source => "history-diff/scroll",
+                Show::Rendered => history_view::PAGE,
+            };
             tx.scroll_page(scroller, if event.key == Key::PageDown { 1 } else { -1 });
             return true;
         }
         // As in a tree, Left goes to the item holding this one, Right to the first it holds.
+        // On a day, Right and Left open and close it, and Left goes from its rows back to it.
+        // With text in the filter they move the caret, unless the list has the keyboard.
+        Key::Left | Key::Right
+            if !panel.all_steps
+                && event.mods == Mods::default()
+                && (panel.query.text.is_empty() || in_list) =>
+        {
+            compare::end(s, tx);
+            let Some(panel) = &s.history.panel else {
+                return true;
+            };
+            let at = panel
+                .items
+                .iter()
+                .position(|item| panel.selected == Some(item.key));
+            let Some(item) = at.map(|i| &panel.items[i]) else {
+                return false;
+            };
+            let (key, open, child) = (item.key, item.open, item.level > 1);
+            let right = event.key == Key::Right;
+            match open {
+                Some(open) => {
+                    if open != right {
+                        set_open(s, key, right, tx);
+                    }
+                    return true;
+                }
+                None if child && !right => {
+                    let parent = panel.timeline.parent(key);
+                    at.and_then(|i| (0..i).rev().find(|&j| Some(panel.items[j].key) == parent))
+                }
+                None => return child,
+            }
+        }
         Key::Left if panel.all_steps && in_list => {
             at.and_then(|i| (0..i).rev().find(|&j| level(j) < level(i)))
         }
         Key::Right if panel.all_steps && in_list => at
             .filter(|&i| i < last && level(i + 1) > level(i))
             .map(|i| i + 1),
+        // Elsewhere Return presses what has the keyboard: it must not restore from the button
+        // that puts one change back.
+        Key::Enter if !(tx.focus_within(QUERY) || in_list) => return false,
         Key::Enter => {
-            act(s, tx);
+            restore::act(s, tx);
             return true;
         }
         _ => return false,
@@ -1275,160 +1116,13 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if next == 0 {
             tx.scroll_to_instant(LIST, 0.0, 0.0);
         } else {
-            tx.scroll_into_view_in(LIST, entry_key(s, next));
+            let key = s.history.panel.as_ref().map(|p| p.items[next].key);
+            if let Some(key) = key {
+                tx.scroll_into_view_in(LIST, list::element_key(key));
+            }
         }
     }
     true
-}
-
-/// The element key of filtered entry `at`.
-fn entry_key(s: &State, at: usize) -> String {
-    let Some(panel) = &s.history.panel else {
-        return String::new();
-    };
-    let Some(&idx) = panel.matches.get(at) else {
-        return String::new();
-    };
-    target_key(panel.all_entries[idx].target)
-}
-
-fn target_key(target: Target) -> String {
-    match target {
-        Target::Step(step) => format!("history-step-{}", step.map_or(-1, |i| i as isize)),
-        Target::Point(step) => format!("history-point-{}", step.map_or(-1, |i| i as isize)),
-        Target::Version(at) => format!("history-version-{at}"),
-        Target::Git(at) => format!("history-git-{at}"),
-    }
-}
-
-fn entry_row(
-    entry: &Entry,
-    at: usize,
-    selected: bool,
-    is_current: bool,
-    words: &[String],
-    theme: &Colors,
-) -> El {
-    let (ink, muted, accent) = (color(theme.ink), color(theme.muted), color(theme.accent));
-    let title_style = TextStyle {
-        weight: if is_current { 600.0 } else { 500.0 },
-        ..UI
-    }
-    .lh(18.0);
-    let indent = (entry.level.saturating_sub(1)).min(8) as f32 * metrics::SPACE_3;
-    let title = if matches!(entry.target, Target::Git(_)) && entry.title == TRANSIENT {
-        marked_italic
-    } else {
-        marked
-    };
-    let mut top = row().w_full().gap(metrics::SPACE_2).center_y().child(
-        title(
-            &entry.title,
-            &marks(&entry.title, words),
-            title_style,
-            ink,
-            accent,
-        )
-        .grow(1.0)
-        .min_w(0.0),
-    );
-    if !entry.meta.is_empty() {
-        let meta = if matches!(entry.target, Target::Git(_)) {
-            ui::path(
-                text(entry.meta.clone()).font(peek::small()),
-                0..entry.meta.len(),
-                theme,
-            )
-        } else {
-            text(entry.meta.clone()).font(peek::small()).color(muted)
-        };
-        top = top.child(meta);
-    }
-    let mut copy = col().grow(1.0).min_w(0.0).child(top);
-    if !entry.subtitle.is_empty() {
-        copy = copy.child(marked(
-            &entry.subtitle,
-            &marks(&entry.subtitle, words),
-            peek::small(),
-            muted,
-            accent,
-        ));
-    }
-    row()
-        .key(target_key(entry.target))
-        .role("option")
-        .label(if entry.subtitle.is_empty() {
-            entry.title.clone()
-        } else {
-            format!("{}, {}", entry.title, entry.subtitle)
-        })
-        .a11y_selected(selected)
-        .w_full()
-        .h(ROW_HEIGHT)
-        .pl(10.0 + indent)
-        .pr(10.0)
-        .center_y()
-        .radius(metrics::RADIUS_CONTROL)
-        .preserve_focus_on_press(true)
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            select(s, at, Some(tx));
-        })
-        .child(copy)
-}
-
-fn entry_list(s: &State, panel: &Panel, theme: &Colors) -> El {
-    let words = words(&panel.query.text);
-    let current = s.notes[panel.note].tree.current;
-    let git_path = panel.git.as_ref().map(|g| g.current_path.as_str());
-    let mut list = col().w_full().padding(metrics::MENU_PADDING);
-    let mut y = metrics::MENU_PADDING;
-    let mut before: Option<Section> = None;
-    let lower = s.ui.prefs.lowercase_ui;
-    let heading_style = TextStyle {
-        weight: 500.0,
-        ..UI
-    };
-    for (at, &idx) in panel.matches.iter().enumerate() {
-        let entry = &panel.all_entries[idx];
-        if !panel.all_steps && before != Some(entry.section) {
-            let gap = if before.is_some() {
-                peek::NOTE_GAP
-            } else {
-                0.0
-            };
-            before = Some(entry.section);
-            let (label, detail) = match entry.section {
-                Section::Local => ("Local snapshots", None),
-                Section::Git => ("Git commits", git_path),
-                Section::Steps => ("Undo tree", None),
-            };
-            list = list.child(
-                peek::section_heading(
-                    text(ui::case(lower, label))
-                        .font(heading_style)
-                        .color(color(theme.ink)),
-                    detail,
-                    theme,
-                )
-                .mt(gap),
-            );
-            y += gap + peek::HEADING_HEIGHT;
-        }
-        if panel.selected == Some(at) {
-            list = list.child(selection(y, ROW_HEIGHT, theme));
-        }
-        y += ROW_HEIGHT;
-        let is_current = entry.target == Target::Step(current);
-        list = list.child(entry_row(
-            entry,
-            at,
-            panel.selected == Some(at),
-            is_current,
-            &words,
-            theme,
-        ));
-    }
-    list
 }
 
 fn diff_counts(stats: Option<(usize, usize)>, theme: &Colors) -> Option<El> {
@@ -1460,18 +1154,15 @@ fn expand_gap(s: &mut State, gap: usize) {
     }
 }
 
-/// The chosen mode, or source for a note that has nothing to render.
-fn shown_mode(s: &State, panel: &Panel) -> Mode {
-    match s.history.mode {
-        Mode::Rendered if !s.notes[panel.note].is_formatted() => Mode::Source,
-        mode => mode,
+fn point_at(s: &mut State, change: usize) {
+    if let Some(panel) = &mut s.history.panel {
+        panel.diff.point_at(change);
     }
 }
 
 fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
     let muted = color(theme.muted);
-    let loading = panel.git_preview_job.is_some();
-    let message = |copy: String| {
+    let message = |copy: &str| {
         col()
             .w_full()
             .grow(1.0)
@@ -1479,34 +1170,49 @@ fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
             .px(metrics::SPACE_4)
             .py(metrics::SPACE_4)
             .child(
-                text(copy)
+                text(copy.to_owned())
                     .key("history-preview")
                     .font(UI)
                     .color(muted)
                     .wrap(),
             )
     };
-    let body = if loading {
-        message("Loading revision…".into())
-    } else if let Some(msg) = &panel.git_preview_error {
-        message(msg.clone())
-    } else if panel.selected.is_none() {
-        message("Choose a version to see what returning to it changes.".into())
-    } else if let Some(version) = &panel.version
-        && shown_mode(s, panel) != Mode::Changes
-    {
-        history_view::page(s, panel.note, version, shown_mode(s, panel), theme, k)
-    } else if panel.preview_same {
-        message("The text is the same as now.".into())
-    } else {
-        history_diff::view(&panel.diff, s.history.show_unmodified, theme, k, expand_gap)
+    let rendered = controls::shown(s, panel) == Show::Rendered;
+    let page = |version, same| {
+        let page = history_view::Page {
+            diff: &panel.diff,
+            same,
+            note: panel.note,
+            put: apply::apply,
+            point: point_at,
+        };
+        history_view::page(s, version, page, theme, k)
+    };
+    let body = match (&panel.shows, &panel.version) {
+        (Shows::Loading, _) => message("Loading revision…"),
+        (Shows::Same(copy), Some(version)) if rendered => page(version, Some(copy.as_str())),
+        (Shows::Message(copy) | Shows::Same(copy), _) => message(copy),
+        (Shows::Text, Some(version)) if rendered => page(version, None),
+        (Shows::Text, _) => history_diff::view(
+            &panel.diff,
+            s.history.show_unmodified,
+            theme,
+            k,
+            expand_gap,
+            apply::apply,
+            point_at,
+        ),
+        (Shows::Nothing, _) => message("Choose a version to see what changed in it."),
     };
     col()
         .key(PREVIEW)
+        // Holds the keyboard when the button that had it goes. Tab and the pointer pass it.
+        .focusable(true)
+        .tab_index(-1)
+        .preserve_focus_on_press(true)
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], color(theme.border))
         .children(panel.error.as_ref().map(|error| {
             text(error.clone())
                 .key("history-error")
@@ -1519,13 +1225,41 @@ fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
         .child(body)
 }
 
-fn empty(s: &State, panel: &Panel, height: f32, theme: &Colors) -> El {
-    let (title, detail) = if panel.git_loading && !panel.all_steps {
+/// What the list says when the filter couldn't search every version's text.
+fn unsearched(panel: &Panel) -> Option<String> {
+    if let Some(scope) = panel.scope.as_ref().filter(|_| !panel.all_steps) {
+        let n = scope.unreadable;
+        let versions = if n == 1 { "version" } else { "versions" };
+        if scope.reading() {
+            return Some("Reading older versions…".into());
+        }
+        if n > 0 {
+            return Some(format!("{n} {versions} couldn’t be read."));
+        }
+    }
+    let found = &panel.find.found;
+    let n = found.left_out;
+    let versions = if n == 1 { "version" } else { "versions" };
+    (!panel.all_steps && !found.needle.is_empty() && n > 0)
+        .then(|| format!("Text of {n} {versions} wasn’t searched."))
+}
+
+fn empty(s: &State, panel: &Panel, theme: &Colors) -> El {
+    let part = panel.scope.as_ref().filter(|_| !panel.all_steps);
+    let reading = panel.local_job.is_some()
+        || panel.git_job.is_some()
+        || part.is_some_and(|scope| scope.busy() || scope.reading());
+    let (title, detail) = if reading && !panel.all_steps {
         ("Looking for history…", "")
-    } else if !panel.all_entries.is_empty() {
+    } else if panel.total > 0 {
         (
             "No matching history",
             "Clear the filter to see all entries.",
+        )
+    } else if part.is_some() {
+        (
+            "No earlier versions of this passage",
+            "Versions appear here once the passage is saved or changed.",
         )
     } else if panel.all_steps {
         (
@@ -1538,32 +1272,51 @@ fn empty(s: &State, panel: &Panel, height: f32, theme: &Colors) -> El {
             "Saved versions, Git commits, and edit checkpoints appear here as you edit and save this note.",
         )
     };
-    peek::empty_panel(
+    let detail = match unsearched(panel).filter(|_| panel.total > 0) {
+        Some(note) => format!("{detail} {note}"),
+        None => detail.to_owned(),
+    };
+    let message = peek::empty_panel(
         &icons::HISTORY,
         title,
-        detail,
+        &detail,
         Some("history-empty"),
-        height,
+        0.0,
         s.ui.prefs.lowercase_ui,
         theme,
-    )
+    );
+    col().w_full().grow(1.0).min_h(0.0).child(message.grow(1.0))
 }
 
-fn mode_buttons(s: &State, panel: &Panel, k: &Kit) -> El {
-    let shown = shown_mode(s, panel);
-    let formatted = s.notes[panel.note].is_formatted();
-    row().key("history-show").gap(2.0).center_y().children(
-        Mode::ALL
-            .into_iter()
-            .filter(|&mode| formatted || mode != Mode::Rendered)
-            .map(|mode| {
-                let (key, name, glyph, digit) = mode.button();
-                let label = format!("{} (⌘{digit})", ui::case(s.ui.prefs.lowercase_ui, name));
-                ui::tool(key, &label, glyph, shown == mode, k)
-                    .preserve_focus_on_press(true)
-                    .on_press(move |s: &mut State, _tx: &mut Tx| s.history.mode = mode)
-            }),
-    )
+/// Says the list is of a selection, with the way back to the whole note.
+fn scope_chip(lower: bool, theme: &Colors, k: &Kit) -> El {
+    let close = IconButton::new(k.glyph.close)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(rune_kit::ControlSize::Small)
+        .label(ui::case(lower, "Show the whole note"))
+        .build(k)
+        .key("history-scope-close")
+        .help(ui::case(lower, "Show the whole note"))
+        .press_on_return()
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            selection::leave(s, tx);
+            tx.focus(QUERY, false);
+        });
+    row()
+        .key("history-scope")
+        .h(22.0)
+        .pl(metrics::SPACE_2)
+        .gap(2.0)
+        .center_y()
+        .radius(metrics::RADIUS_CONTROL)
+        .fill(color(theme.surface))
+        .border(1.0, color(theme.border))
+        .child(
+            text(ui::case(lower, "Selection"))
+                .font(peek::small())
+                .color(color(theme.ink)),
+        )
+        .child(close)
 }
 
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
@@ -1575,19 +1328,32 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
     };
     let lower = s.ui.prefs.lowercase_ui;
     let muted = color(theme.muted);
+    let placeholder = if panel.all_steps {
+        "Filter history…"
+    } else {
+        "Filter history or find lost text…"
+    };
     let field = query_field(
         &panel.query,
         "Filter history",
-        ui::case(lower, "Filter history…"),
+        ui::case(lower, placeholder),
         theme,
     )
     .key(QUERY)
     .on_edit(|s: &mut State| &mut s.history.panel.as_mut().expect("history panel").query)
     .on_input_change(filter)
     .on_input_key(on_key)
-    .on_submit(act);
+    .on_submit(restore::act);
 
-    let (matching, all) = (panel.matches.len(), panel.all_entries.len());
+    // Now is listed only when the phrase came or went since the newest version.
+    let filtering = !panel.query.text.trim().is_empty();
+    let listed_now = filtering
+        && panel
+            .items
+            .iter()
+            .any(|item| item.key == timeline::Key::Now);
+    let all = panel.total + usize::from(listed_now);
+    let matching = if !filtering { all } else { panel.items.len() };
     let count = (all > 0).then(|| {
         let label = if matching == all {
             all.to_string()
@@ -1608,62 +1374,117 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         .segment_key(0, "history-versions")
         .segment_key(1, "history-undo-tree")
         .on_pick(|s: &mut State, i: usize, tx: &mut Tx| {
-            list(s, i == 1, None, Some(tx));
+            open_list(s, i == 1, Some(tx));
             tx.scroll_to_instant(LIST, 0.0, 0.0);
             tx.focus(QUERY, false);
         })
         .build(k)
         .key("history-mode");
+    let chip = (panel.scope.is_some() && !panel.all_steps).then(|| scope_chip(lower, theme, k));
     let controls = row()
         .gap(metrics::SPACE_3)
         .center_y()
+        .children(chip)
         .children(count)
         .child(modes);
     let search = search_bar(field, Some(controls), "Close history", close, theme, k);
 
-    let height = peek::panel_height(cx.window_size().1);
-    let width = (cx.window_size().0 - 32.0).min(peek::WIDTH);
-    let body = if panel.matches.is_empty() {
-        empty(s, panel, height, theme)
+    let window = cx.window_size();
+    let width = (window.0 - 32.0).clamp(0.0, WIDTH);
+    let height = (window.1 * HEIGHT_SHARE).round();
+    let body = if panel.items.is_empty() {
+        empty(s, panel, theme)
     } else {
+        let rail = panel
+            .selected
+            .filter(|_| !panel.all_steps && !filtering)
+            .and_then(|key| {
+                let compare = s.history.compare;
+                panel.timeline.rail(&panel.rows, compare, key, panel.second)
+            });
+        let shown = list::Shown {
+            selected: panel.selected,
+            second: panel.second,
+            rail,
+            query: &panel.query.text,
+            lower,
+            hover: k.c.hover,
+        };
+        let list_width = if width < NARROW {
+            (width * LIST_SHARE).round()
+        } else {
+            LIST_WIDTH
+        };
         let rows = col()
             .key(LIST)
-            .w((width * peek::LIST_SHARE).round())
-            .h_full()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
             .scroll(ScrollSpec::default())
+            .py(metrics::MENU_PADDING)
             .role("listbox")
             .label("History")
-            .child(entry_list(s, panel, theme));
+            .children(list::view(&panel.items, shown, theme).into_iter().flatten())
+            .on_scroll_offset_state(tips::scrolled(0))
+            .scroll_bar(k);
+        let list = col()
+            .w(list_width)
+            .h_full()
+            .child(rows)
+            .children(unsearched(panel).map(|note| {
+                text(ui::case(lower, &note))
+                    .key("history-unsearched")
+                    .role("status")
+                    .font(peek::small())
+                    .color(muted)
+                    .px(metrics::SPACE_3)
+                    .py(metrics::SPACE_2)
+                    .wrap()
+            }));
         row()
             .w_full()
-            .h(height)
+            .grow(1.0)
             .min_h(0.0)
-            .child(rows)
+            .child(list)
+            // Its own column: as the pane's border, the fold rows would paint over it.
+            .child(
+                el().key("history-divider")
+                    .w(1.0)
+                    .self_stretch()
+                    .fill(color(theme.border))
+                    .a11y_hidden(),
+            )
             .child(preview_pane(s, panel, theme, k))
     };
 
     let hint = |keys: &[&str], label: &str| hint(s, keys, label, theme, k);
-    let action_label = if panel.all_steps {
-        "Jump here"
-    } else {
-        "Restore"
-    };
-    let footer = if panel.matches.is_empty() {
+    let close_hint = || hint(&["esc"], "Close");
+    let footer = if panel.items.is_empty() {
         let name = ui::display_name(&s.notes[panel.note].title, s.ui.prefs.hide_md_extensions);
         hint_bar(theme)
             .child(peek::scope_badge(&icons::FILE_TEXT, name, theme))
             .child(spacer())
-            .child(hint(&["esc"], "Close"))
+            .child(close_hint())
     } else {
-        let usable = can_act(s, panel);
+        let usable = restore::usable(s, panel);
+        let caption = (width >= CAPTION_WIDTH).then(|| {
+            text(panel.caption.clone())
+                .key("history-caption")
+                .font(peek::small())
+                .color(muted)
+                .truncate()
+                .min_w(0.0)
+        });
+        let counts = diff_counts(panel.stats, theme).filter(|_| width >= COUNTS_WIDTH);
         hint_bar(theme)
-            .child(hint(&["↑", "↓"], "Navigate"))
+            .gap(if width < HINT_WIDTH {
+                metrics::SPACE_2
+            } else {
+                metrics::SPACE_4
+            })
+            .children(caption)
             .child(spacer())
-            .children(
-                diff_counts(panel.preview_stats, theme)
-                    .map(|counts| counts.key("history-diff-counts")),
-            )
-            .children((shown_mode(s, panel) == Mode::Changes).then(|| {
+            .children((controls::shown(s, panel) == Show::Source).then(|| {
                 IconButton::new(&icons::CHEVRONS_UP_DOWN)
                     .help(ui::case(
                         lower,
@@ -1674,38 +1495,30 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
                         },
                     ))
                     .variant(IconButtonVariant::GhostMuted)
-                    .control_size(rune_kit::ControlSize::Small)
+                    .control_size(rune_kit::ControlSize::Regular)
                     .pressed(s.history.show_unmodified)
                     .on_press(|s: &mut State, _tx: &mut Tx| {
                         s.history.show_unmodified = !s.history.show_unmodified;
                     })
                     .build(k)
                     .key("history-unmodified")
+                    .press_on_return()
             }))
-            .child(mode_buttons(s, panel, k))
-            .child(
-                Button::new(ui::case(lower, action_label))
-                    .variant(ButtonVariant::Submit)
-                    .control_size(rune_kit::ControlSize::Small)
-                    .disabled(!usable)
-                    .on_press(act)
-                    .build(k)
-                    .key(if panel.all_steps {
-                        "history-jump"
-                    } else {
-                        "history-restore"
-                    }),
-            )
-            .child(hint(&["esc"], "Close"))
+            .children(counts.map(|counts| counts.key("history-diff-counts")))
+            .child(controls::view(s, panel, k))
+            .child(restore::button(s, panel, usable, width, k))
+            .children((width >= HINT_WIDTH).then(close_hint))
     };
-    dialog(
+    tall_dialog(
         "History",
-        peek::WIDTH,
-        [search, body, footer],
+        WIDTH,
+        height,
+        [search, body, footer.h(FOOTER_HEIGHT)],
         close,
         cx,
         theme,
         k,
         overlays,
     );
+    tips::overlay(s, theme, k, overlays);
 }

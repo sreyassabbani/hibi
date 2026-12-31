@@ -273,16 +273,90 @@ source. This applies to any note with these blocks.
 ## History and recovery
 
 **File → History** (⌘G, or **Version history…** from a file, tab, or page title's
-right-click menu) opens **Versions** (Git commits and local snapshots) and the
-**Undo tree**, with a filter field and a red/green diff preview of what
-returning to each would change. Automatic `vault backup: <date>` commits are
-listed as *transient vault backup*. A button under the preview keeps
-unmodified lines showing, and the preview can instead show the version
-itself, rendered (`⌘2`) or as source (`⌘3`). Returning to a version is itself an edit you can
-undo. Saved files keep their undo tree across restarts unless you turn it off in
-**Settings → Editor → Undo history**. Unsaved edits are copied to crash recovery
-files and offered on the next launch, and never overwrite a file that changed on
-disk.
+right-click menu) opens **Versions** and the **Undo tree** in a large panel, with
+a filter field and a red/green diff preview. **Versions** is one timeline, newest
+first: **Now** (the note as it is, unsaved edits included), then Git commits,
+saved versions and undo checkpoints together, one line each. A commit with a
+message of its own is listed by that message. Automatic `vault backup: <date>`
+commits and local snapshots are grouped by day, a day ending at 4 AM. Days start
+closed; the chevron, or `→` and `←`, opens and closes one (while the filter is
+empty, so the arrows still move the caret in typed text). Neighbors holding the
+same text are listed once. A row's tooltip has the full date, hash, author, old
+path, message or a summary of the edit. While filtering, the list is flat, each
+match with its date and time.
+
+The filter also finds lost text. From three characters on it lists the versions
+where that phrase **appeared or vanished**, marked `added` or `removed`, and Now
+if unsaved edits did either. Case and line breaks don't matter. A version that
+only moved the phrase isn't listed. Choosing a match scrolls the diff to the
+phrase and rings it, opening unmodified lines if it is inside them. Versions
+whose text isn't loaded aren't searched, and the list says how many.
+
+To bring back one change without restoring a whole version, point at it in the
+diff, or Tab to it, and press its **Put this back** button: the note then holds
+the older side of that change. It's one edit you can undo, and History stays
+open. Where that part of the note changed again since, the button is off and
+says so.
+
+**Shift**-click a second row, or press `⇧↑` / `⇧↓`, to compare any two: the
+preview shows their two texts, older to newer, and the footer names both.
+A row's tooltip says so too. Restore is off while comparing, and a plain click,
+a plain arrow, or the δ or Δ button ends it. In the filter field `⇧←`,
+`⇧→`, `⇧Home` and `⇧End` still select text.
+
+Two choices in the footer shape the preview, each a pair of icon buttons with
+tooltips, and each kept across versions and reopening. Changing one leaves the
+other. **Compare with**: **Consecutive diff** (δ, the default) shows what the
+selected version changed from the one before it; **Net diff** (Δ) shows what has
+changed between it and now. A day stands for all of its edits, and a bar at the
+list's left edge marks the rows whose edits are compared. **Show as**:
+**Source** (the default) is the line-by-line diff, green for the newer text and
+red for the older, with a button that keeps unmodified lines showing.
+**Rendered** shows the newer text formatted, with the same changes marked: new
+words are tinted green, and a small red mark stands where text was taken out,
+saying what it was when you point at it. A change only in Markdown syntax tints
+what it formats. A changed table, image or formula is marked beside it. The
+**Put this back** button works here too. Plain-text notes have no Rendered view,
+and very long versions are shown only as source. Tab reaches each pair and `←`
+and `→` choose within it.
+
+**Restore** puts back the selected version (for a day, its last), whichever is
+showing. So with Net diff the page shows the note as it is now, while Restore
+brings back the selected version. A version that can't be read says why instead.
+Returning to a version is itself an edit you can undo. Saved files keep their
+undo tree across restarts unless you turn it off in **Settings → Editor → Undo
+history**. Unsaved edits are copied to crash recovery files and offered on the
+next launch, and never overwrite a file that changed on disk.
+
+The button names that version by its date, as in `Restore Oct 13`, and adds the
+time for one of several in a day: `Restore Oct 12, 5:39 PM`. Where it is off, or
+in a narrow window, it just says **Restore**; its accessible name always gives
+the date and time. The controls beside it stay where they are as you move
+through versions.
+
+**History of selection** asks what happened to one passage. Select some text and
+choose it from the palette, the **File** menu or the editor's right-click menu;
+it is off with nothing selected, and works in formatted and source panes, on
+either side of a split. A selection stands for whole words, along with any
+Markdown syntax that formats all of what it covers, so picking a bold word in
+the formatted view takes its `**` too. Selecting the whole note opens plain
+History.
+
+History then lists only the versions that changed the passage, down to the one
+where it first appears, and shows the passage alone, with its line numbers in
+the note. Both diffs, Source and Rendered, comparing two rows, the filter and
+**Put this back** all work on the passage. Its oldest version has nothing on the
+older side and no **Put this back**. **Restore passage** replaces only the
+passage, as one edit you can undo, and leaves it selected; this button keeps
+its date even in a narrow window. The **Selection** chip
+beside the filter closes to the whole note on the same version. The **Undo tree**
+keeps showing the whole note.
+
+Following a passage back is a best guess from the differences between versions.
+It goes through edits and follows a passage that moved as it was. It stops where
+the whole of a passage was written anew, or where the passage is missing from a
+version, even if it came back later. A guess is only ever shown: before writing,
+Hibi checks that the note is still the one the passage was found in.
 
 ## Exporting
 

@@ -80,7 +80,13 @@ impl Command {
         self
     }
 
-    /// Whether it can run now. The menu greys it out and the palette leaves it out.
+    /// Whether it can be picked right now: [`Self::available`], with writing selected for what
+    /// works on a selection. The menu greys it out and the palette leaves it out.
+    pub fn enabled(&self, daily_notes: bool, selection: bool) -> bool {
+        self.available(daily_notes) && (self.id != "history-selection" || selection)
+    }
+
+    /// Whether this workspace has it, which Hotkeys settings lists it by.
     pub fn available(&self, daily_notes: bool) -> bool {
         self.id != "open-today" || daily_notes
     }
@@ -261,6 +267,15 @@ static COMMANDS: &[Command] = &{
             "Version history",
             "mod+g",
             guarded!(crate::history::show),
+        ),
+        command(
+            "history-selection",
+            "File",
+            "History of selection",
+            "file",
+            "History of selection",
+            "",
+            guarded!(crate::history::show_selection),
         ),
         command(
             "quick-open",
@@ -934,11 +949,21 @@ pub fn rebind(
 /// The native menu for `keymap`. `plain` leaves off the key equivalents, so AppKit doesn't
 /// swallow a chord while a shortcut is being recorded.
 pub fn menu(keymap: &Keymap, plain: bool, daily_notes: bool) -> Vec<MenuItem<State>> {
+    menu_with(keymap, plain, daily_notes, false)
+}
+
+/// [`menu`], with what works on a selection enabled when there is one.
+pub fn menu_with(
+    keymap: &Keymap,
+    plain: bool,
+    daily_notes: bool,
+    selection: bool,
+) -> Vec<MenuItem<State>> {
     COMMANDS
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let mut item = MenuItem::new(c.label, c.run).enabled(c.available(daily_notes));
+            let mut item = MenuItem::new(c.label, c.run).enabled(c.enabled(daily_notes, selection));
             if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {
                 item = item.key_equivalent(shortcut.clone());
                 // A menu action alone loses the original key event's repeat flag.

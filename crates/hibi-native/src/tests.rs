@@ -62,6 +62,21 @@ fn settle(rt: &mut Runtime<State>) {
     rt.frame(DT);
 }
 
+/// Opens every closed day in History's list, each by its chevron.
+pub(crate) fn open_days(rt: &mut Runtime<State>) {
+    loop {
+        let closed = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.expanded == Some(false))
+            .filter_map(|e| e.key)
+            .find(|key| key.starts_with("history-day-"));
+        let Some(day) = closed else { break };
+        rt.click(&day.replacen("history-day-", "history-chevron-", 1));
+        settle(rt);
+    }
+}
+
 #[test]
 fn open_only_selected_files_and_preserve_buffers_on_close_and_reopen() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/architecture.md");

@@ -1251,6 +1251,7 @@ fn editor(
                 s.notes[index].frozen_reveal = None;
             }
         });
+    let field = crate::history::selection_menu(field);
     let mut field = if formatted {
         let view = Some((pane.index(), s.viewports.pane(pane.index())));
         preview.decorate_in(field, theme, view)

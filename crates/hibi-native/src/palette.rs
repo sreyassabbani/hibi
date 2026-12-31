@@ -360,7 +360,7 @@ pub fn show(s: &mut State, mode: Mode) {
             .iter()
             .enumerate()
             .filter(|(_, c)| c.id != "palette")
-            .filter(|(_, c)| c.available(crate::daily::enabled(s)))
+            .filter(|(_, c)| c.enabled(crate::daily::enabled(s), crate::history::selected(s)))
             .map(|(i, c)| Entry {
                 path: c.name.to_owned(),
                 open: false,
@@ -933,6 +933,32 @@ pub fn dialog(
     k: &Kit,
     overlays: &mut Vec<El>,
 ) {
+    // Electron anchors the palette at max(48px, 12vh) from the top, so the field stays put as the
+    // list grows and shrinks.
+    let top = (cx.window_size().1 * 0.12).max(48.0);
+    let panel = panel(width, parts, theme, k);
+    place(label, top, panel, close, k, overlays);
+}
+
+/// [`dialog`] for a panel of a fixed `height`, centered in the window.
+#[allow(clippy::too_many_arguments)]
+pub fn tall_dialog(
+    label: &'static str,
+    width: f32,
+    height: f32,
+    parts: impl IntoIterator<Item = El>,
+    close: fn(&mut State, &mut Tx),
+    cx: &Cx<State>,
+    theme: &Colors,
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) {
+    let top = ((cx.window_size().1 - height) / 2.0).max(0.0).round();
+    let panel = panel(width, parts, theme, k).h(height);
+    place(label, top, panel, close, k, overlays);
+}
+
+fn panel(width: f32, parts: impl IntoIterator<Item = El>, theme: &Colors, k: &Kit) -> El {
     let panel = col()
         .w_full()
         .max_w(width)
@@ -944,11 +970,17 @@ pub fn dialog(
         .border(1.0, color(theme.border))
         .token_motion(k.motion.overlay)
         .children(parts);
-    let panel = k.elevate(panel, &k.elevation.overlay);
+    k.elevate(panel, &k.elevation.overlay)
+}
 
-    // Electron anchors the palette at max(48px, 12vh) from the top, so the field stays put as the
-    // list grows and shrinks.
-    let top = (cx.window_size().1 * 0.12).max(48.0);
+fn place(
+    label: &'static str,
+    top: f32,
+    panel: El,
+    close: fn(&mut State, &mut Tx),
+    k: &Kit,
+    overlays: &mut Vec<El>,
+) {
     headless::Dialog::new("palette")
         .open(true)
         .label(label)

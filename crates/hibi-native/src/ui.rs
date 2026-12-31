@@ -382,11 +382,15 @@ pub fn display_name(name: &str, hide_md: bool) -> &str {
 
 /// An icon button for bars and headers, with its label as the tooltip.
 pub fn tool(key: &str, label: &str, glyph: &'static Icon, on: bool, k: &Kit) -> El {
+    untipped_tool(key, label, glyph, on, k).help(label)
+}
+
+/// [`tool`] for a caller that draws its own tooltip.
+pub fn untipped_tool(key: &str, label: &str, glyph: &'static Icon, on: bool, k: &Kit) -> El {
     let button = row()
         .key(key)
         .role("button")
         .label(label)
-        .help(label)
         .focusable(true)
         .size(26.0, 26.0)
         .center()

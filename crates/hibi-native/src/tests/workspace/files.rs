@@ -385,6 +385,7 @@ fn saved_history_survives_reopening_and_restore_is_undoable() {
     let mut rt = open_with_history();
     rt.update(crate::history::show);
     settle(&mut rt);
+    open_days(&mut rt);
     rt.click("history-version-1");
     settle(&mut rt);
     rt.click("history-restore");

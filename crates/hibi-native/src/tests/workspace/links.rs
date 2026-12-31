@@ -242,6 +242,7 @@ fn history_and_recent_workspaces_follow_a_move() {
     assert!(rt.state.recent.contains(&dir.0.join("workspace/ideas")));
     rt.update(crate::history::show);
     settle(&mut rt);
+    open_days(&mut rt);
     assert!(
         rt.find("history-version-0").is_some(),
         "versions came along"

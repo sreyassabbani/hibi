@@ -43,6 +43,55 @@ an edit. Workspace search shares the sidebar matcher with the preview in
 its preview is still loading. Dismissing a panel drops its workers’ result
 channels. Only the two query strings stay in memory until the workspace changes.
 
+## Version history
+
+`history_timeline` merges commits, saved versions, undo points and the live
+buffer into one list of rows and says which two texts each row compares. It has
+no UI. `history` owns the panel, and `history_load` reads for it off the UI
+thread: the saved versions one by one, and apart from them the Git log and every
+commit's text in one batch (`hibi_workspace::git::read_files_at`), up to 32 MiB,
+with older commits read when a row needs them. Opening waits up to 12 ms for the
+saved versions so a small note's list appears whole. The timeline is rebuilt only
+when moments or texts arrive, never per frame. `history_list` draws the rows as a
+virtual list, with one selection highlight and one rail pinned over it (two
+highlights while two rows are compared; `history_compare` holds those keys and
+clicks). `history_find` folds each moment's text once, on the first search that
+needs it, and compares the phrase's count with the moment before; typing then
+costs a scan of those folded texts. `history_apply` works out whether a changed
+block of the diff can be put back once the pointer or keyboard asks, and does it
+as one edit. `history_preview` turns the selection into a diff, and `history_view`
+and `history_diff` draw it. `history_marks` turns the same line diff into byte
+ranges of the newer text, and `history_view` paints them on the formatted page:
+tints and carets, which move no text, then an overlay placed from their laid-out
+rectangles for tooltips, put-back buttons and edge bars. `history_controls` holds
+the footer's two segmented controls. `history_tips` draws the tooltips of the footer's
+four preview buttons on Rune's tooltip machine. The undo tree keeps its own
+list. `history_scenes` sets up the captures.
+
+History of a selection is the same panel over a second timeline.
+`history_selection` turns the selection into a passage, follows it back through
+the note's timeline with `history_text::follow` off the UI thread (opening waits
+up to 12 ms for it), and builds a `Timeline` of the passage's slices, holding only
+the moments that changed it. It stops at the first commit not yet read and reads
+on from there. Each slice remembers its whole text, for real line numbers and for
+the fences or table header a part needs to render. After a put-back the passage
+is found from the edit made, never by searching. `history_restore` owns the
+**Restore** button and writes: for a passage, only while the note is still the
+text the range was found in.
+
+## Backups
+
+`hibi_workspace::backup` does the work and knows nothing of the app: a run, the
+status file and lock in the Git folder, and a read-only summary.
+[Backups plan](backups-plan.md) gives the contract. `backups` in the app decides
+when: once a minute it asks each enabled workspace whether it is due, on a
+thread. A run is given `Saved` only after every open note of the workspace is on
+disk. The view and Settings read the last summary, taken again after a save, a
+change in the workspace or in the Git folder, and a run. Changes to Git's
+objects are ignored there, since reading the folder touches them. `backups/words`
+holds every sentence a state is said in, `split_button` the joined button, and
+`backups/scenes` the captures, which make their data up and run nothing.
+
 ## Memory
 
 The undo cursor and saved text share an immutable snapshot until an edit.

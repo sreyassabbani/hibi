@@ -1,7 +1,7 @@
 //! Read-only Git access for workspaces and files. Nothing is written to the repository: no
 //! locks, no index updates, and repository configuration cannot start external programs.
 
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -207,6 +207,15 @@ fn parse_log(bytes: &[u8]) -> Vec<Commit> {
 /// Lists up to `limit` commits touching `path`, following renames. Returns `Ok(None)` when
 /// `git` is unavailable or `path` is not inside a Git work tree.
 pub fn file_history(path: &Path, limit: usize) -> io::Result<Option<FileHistory>> {
+    Ok(file_history_with_base(path, limit)?.map(|(history, _)| history))
+}
+
+/// Like [`file_history`], but also returns the commit just past `limit`. It is `Some` only when
+/// the limit cut the list, and is what the oldest listed commit changed from.
+pub fn file_history_with_base(
+    path: &Path,
+    limit: usize,
+) -> io::Result<Option<(FileHistory, Option<Commit>)>> {
     let canonical = path.canonicalize()?;
     let Some(parent) = canonical.parent() else {
         return Ok(None);
@@ -222,52 +231,76 @@ pub fn file_history(path: &Path, limit: usize) -> io::Result<Option<FileHistory>
         return Ok(None);
     };
     if !has_head(&git) {
-        return Ok(Some(FileHistory {
+        let history = FileHistory {
             root: toplevel,
             current_path,
             commits: Vec::new(),
-        }));
+        };
+        return Ok(Some((history, None)));
     }
     let repo_git = Git {
         program: git.program,
         root: toplevel.clone(),
     };
-    let max_count = format!("-n{limit}");
+    let max_count = format!("-n{}", limit.saturating_add(1));
     let out = repo_git.output(&[
         "log",
         "--follow",
         "--name-status",
+        // Merges name no path, so they are never listed and must not count toward the limit.
+        "--no-merges",
         &max_count,
         "--format=%x1e%H%x1f%h%x1f%ct%x1f%an%x1f%s%x1f",
         "-z",
         "--",
         &current_path,
     ])?;
-    Ok(Some(FileHistory {
+    let mut commits = parse_log(&out);
+    let base = (commits.len() > limit).then(|| commits.swap_remove(limit));
+    let history = FileHistory {
         root: toplevel,
         current_path,
-        commits: parse_log(&out),
-    }))
+        commits,
+    };
+    Ok(Some((history, base)))
 }
 
-/// Reads the UTF-8 contents of `path` at commit `hash`, capped at `max_bytes`.
-pub fn show_file_at(root: &Path, hash: &str, path: &str, max_bytes: u64) -> io::Result<String> {
-    if !is_hex(hash) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid commit hash.",
-        ));
+const UNREADABLE: &str = "Couldn’t read this revision from Git.";
+
+fn invalid_hash() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "Invalid commit hash.")
+}
+
+fn too_large() -> io::Error {
+    io::Error::other("This copy is larger than 2 MiB.")
+}
+
+fn plain_text(bytes: Vec<u8>) -> io::Result<String> {
+    if bytes.contains(&0) {
+        return Err(io::Error::other("This revision isn’t plain text."));
     }
+    String::from_utf8(bytes).map_err(|_| io::Error::other("This revision isn’t valid UTF-8."))
+}
+
+fn installed(root: &Path) -> io::Result<Git> {
     let Some(program) = crate::tools::find("git", None, None, None).map(|t| t.path) else {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "Git isn’t installed.",
         ));
     };
-    let git = Git {
+    Ok(Git {
         program,
         root: root.to_owned(),
-    };
+    })
+}
+
+/// Reads the UTF-8 contents of `path` at commit `hash`, capped at `max_bytes`.
+pub fn show_file_at(root: &Path, hash: &str, path: &str, max_bytes: u64) -> io::Result<String> {
+    if !is_hex(hash) {
+        return Err(invalid_hash());
+    }
+    let git = installed(root)?;
     let spec = format!("{hash}:{path}");
     let mut child = git
         .command()
@@ -291,19 +324,168 @@ pub fn show_file_at(root: &Path, hash: &str, path: &str, max_bytes: u64) -> io::
     if !status.success() {
         let why = stderr.trim();
         let message = if why.is_empty() {
-            "Couldn’t read this revision from Git.".to_owned()
+            UNREADABLE.to_owned()
         } else {
             why.to_owned()
         };
         return Err(io::Error::other(message));
     }
     if bytes.len() as u64 > max_bytes {
-        return Err(io::Error::other("This copy is larger than 2 MiB."));
+        return Err(too_large());
     }
-    if bytes.contains(&0) {
-        return Err(io::Error::other("This revision isn’t plain text."));
+    plain_text(bytes)
+}
+
+/// Reads many versions, each a `(hash, path)` pair, with one `git cat-file`. Results are in the
+/// order of `files`, and one bad file never fails the others. A version over `max_each` bytes is
+/// skipped. The texts returned add up to at most `max_total` bytes: the first file whose size no
+/// longer fits, and every later one Git would have been asked for, fail with
+/// [`io::ErrorKind::WouldBlock`]. They weren't read, and [`show_file_at`] can still read them.
+///
+/// The call itself fails only when Git can't be run or answers nothing.
+pub fn read_files_at(
+    root: &Path,
+    files: &[(&str, &str)],
+    max_each: u64,
+    max_total: u64,
+) -> io::Result<Vec<io::Result<String>>> {
+    let mut results = Vec::with_capacity(files.len());
+    // The index and request line of each file Git is asked for.
+    let mut asked = Vec::new();
+    for (index, &(hash, path)) in files.iter().enumerate() {
+        results.push(if !is_hex(hash) {
+            Err(invalid_hash())
+        } else if path.contains(['\n', '\r', '\0']) {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid file path.",
+            ))
+        } else {
+            asked.push((index, format!("{hash}:{path}\n")));
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, UNREADABLE))
+        });
     }
-    String::from_utf8(bytes).map_err(|_| io::Error::other("This revision isn’t valid UTF-8."))
+    if asked.is_empty() {
+        return Ok(results);
+    }
+
+    let mut child = installed(root)?
+        .command()
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::other("Couldn’t read Git output."));
+    };
+    let input: String = asked.iter().map(|(_, line)| line.as_str()).collect();
+    // Git answers while it is still being asked, so writing here could fill both pipes.
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let answered = read_answers(
+        &mut BufReader::new(stdout),
+        &asked,
+        max_each,
+        max_total,
+        &mut results,
+    );
+    // Git may still be writing files that nothing will read.
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = writer.join();
+    if answered == 0 {
+        return Err(io::Error::other(UNREADABLE));
+    }
+    Ok(results)
+}
+
+/// Fills `results` from `git cat-file --batch` output and returns how many files were settled.
+/// It stops early, leaving the rest as they were, if the output ends or makes no sense.
+fn read_answers(
+    out: &mut impl BufRead,
+    asked: &[(usize, String)],
+    max_each: u64,
+    max_total: u64,
+    results: &mut [io::Result<String>],
+) -> usize {
+    let mut total = 0u64;
+    for (done, (index, line)) in asked.iter().enumerate() {
+        // The longest header is a `missing` one, which repeats the request.
+        let Some(header) = read_header(out, line.len() as u64 + 128) else {
+            return done;
+        };
+        let size = match header {
+            Header::Missing => {
+                results[*index] = Err(io::Error::new(io::ErrorKind::NotFound, UNREADABLE));
+                continue;
+            }
+            Header::Object { blob, size } => {
+                if !blob || size > max_each {
+                    if !skip(out, size) {
+                        return done;
+                    }
+                    results[*index] = Err(if blob {
+                        too_large()
+                    } else {
+                        io::Error::other("This revision isn’t a file.")
+                    });
+                    continue;
+                }
+                size
+            }
+        };
+        if size > max_total - total {
+            for (index, _) in &asked[done..] {
+                results[*index] = Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "Not read: these versions are too large to load at once.",
+                ));
+            }
+            return asked.len();
+        }
+        let mut bytes = Vec::new();
+        let read = out.by_ref().take(size).read_to_end(&mut bytes);
+        if read.is_err() || bytes.len() as u64 != size || !skip(out, 0) {
+            return done;
+        }
+        results[*index] = plain_text(bytes);
+        if results[*index].is_ok() {
+            total += size;
+        }
+    }
+    asked.len()
+}
+
+enum Header {
+    Missing,
+    Object { blob: bool, size: u64 },
+}
+
+/// One `<hash> <type> <size>` or `<request> missing` line.
+fn read_header(out: &mut impl BufRead, max: u64) -> Option<Header> {
+    let mut line = Vec::new();
+    out.by_ref().take(max).read_until(b'\n', &mut line).ok()?;
+    let line = line.strip_suffix(b"\n")?;
+    if line.ends_with(b" missing") || line.ends_with(b" ambiguous") {
+        return Some(Header::Missing);
+    }
+    let mut fields = std::str::from_utf8(line).ok()?.split(' ');
+    let (hash, kind, size) = (fields.next()?, fields.next()?, fields.next()?);
+    if !is_hex(hash) || fields.next().is_some() {
+        return None;
+    }
+    Some(Header::Object {
+        blob: kind == "blob",
+        size: size.parse().ok()?,
+    })
+}
+
+/// Discards `size` bytes of an object's body and the newline after it. False if the output ends
+/// first.
+fn skip(out: &mut impl BufRead, size: u64) -> bool {
+    let want = size.saturating_add(1);
+    io::copy(&mut out.by_ref().take(want), &mut io::sink()).is_ok_and(|read| read == want)
 }
 
 #[cfg(test)]
@@ -414,5 +596,247 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(untracked.commits.is_empty());
+    }
+
+    fn commit(root: &Path, rel: &str, bytes: &[u8], message: &str) {
+        std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(root.join(rel), bytes).unwrap();
+        run_git(root, &["add", rel]);
+        run_git(root, &["commit", "-q", "-m", message]);
+    }
+
+    fn head(root: &Path) -> String {
+        Git::open_any(root)
+            .unwrap()
+            .text(&["rev-parse", "HEAD"])
+            .unwrap()
+    }
+
+    fn error(result: &io::Result<String>) -> (io::ErrorKind, String) {
+        let error = result.as_ref().unwrap_err();
+        (error.kind(), error.to_string())
+    }
+
+    #[test]
+    fn batch_reads_versions_in_order_across_renames() {
+        let dir = TempDir::new();
+        let root = dir.path();
+        run_git(root, &["init", "-q"]);
+        commit(root, "old name.md", "one é 🌿\n".as_bytes(), "first");
+        run_git(root, &["mv", "old name.md", "new missing name.md"]);
+        run_git(root, &["commit", "-q", "-m", "rename"]);
+        commit(root, "new missing name.md", b"two", "second");
+        commit(root, "new missing name.md", b"", "emptied");
+
+        let history = file_history(&root.join("new missing name.md"), 10)
+            .unwrap()
+            .unwrap();
+        let files: Vec<(&str, &str)> = history
+            .commits
+            .iter()
+            .map(|c| (c.hash.as_str(), c.path.as_str()))
+            .collect();
+        let texts: Vec<String> = read_files_at(&history.root, &files, 1024, 1024)
+            .unwrap()
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(texts, ["", "two", "one é 🌿\n", "one é 🌿\n"]);
+        assert!(read_files_at(&history.root, &[], 1, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn batch_fails_bad_files_one_at_a_time() {
+        let dir = TempDir::new();
+        let root = dir.path();
+        run_git(root, &["init", "-q"]);
+        commit(root, "sub/a.md", b"good\n", "good");
+        let good = head(root);
+        commit(root, "big.md", &[b'x'; 200_000], "big");
+        commit(root, "latin.md", b"caf\xe9\n", "latin");
+        commit(root, "nul.md", b"a\0b\n", "nul");
+        let tip = head(root);
+        let (tip, good) = (tip.as_str(), good.as_str());
+
+        let files = [
+            (tip, "sub/a.md"),
+            ("HEAD", "sub/a.md"),
+            (tip, "sub/a.md\nHEAD:sub/a.md"),
+            (tip, "sub/a.md\r"),
+            (tip, "no such missing.md"),
+            (good, "big.md"),
+            ("0123456789012345678901234567890123456789", "sub/a.md"),
+            (tip, "sub"),
+            (tip, "big.md"),
+            (tip, "latin.md"),
+            (tip, "nul.md"),
+            (good, "sub/a.md"),
+        ];
+        let got = read_files_at(root, &files, 1024, 1024).unwrap();
+        assert_eq!(got.len(), files.len());
+        assert_eq!(got[0].as_ref().unwrap(), "good\n");
+        for i in [1, 2, 3] {
+            assert_eq!(error(&got[i]).0, io::ErrorKind::InvalidInput);
+        }
+        for i in [4, 5, 6] {
+            assert_eq!(error(&got[i]).0, io::ErrorKind::NotFound);
+        }
+        assert_eq!(error(&got[7]).1, "This revision isn’t a file.");
+        assert_eq!(error(&got[8]).1, "This copy is larger than 2 MiB.");
+        assert_eq!(error(&got[9]).1, "This revision isn’t valid UTF-8.");
+        assert_eq!(error(&got[10]).1, "This revision isn’t plain text.");
+        assert_eq!(got[11].as_ref().unwrap(), "good\n");
+    }
+
+    #[test]
+    fn batch_stops_reading_past_the_total() {
+        let dir = TempDir::new();
+        let root = dir.path();
+        run_git(root, &["init", "-q"]);
+        commit(root, "four.md", b"four", "four");
+        commit(root, "big.md", &[b'x'; 100], "big");
+        commit(root, "bad.md", &[0; 2], "bad");
+        commit(root, "one.md", b"1", "one");
+        let tip = head(root);
+        let tip = tip.as_str();
+
+        let files = [
+            (tip, "four.md"),
+            // Neither of these is kept, so neither counts.
+            (tip, "big.md"),
+            (tip, "bad.md"),
+            (tip, "four.md"),
+            (tip, "four.md"),
+            (tip, "one.md"),
+            ("nope", "one.md"),
+        ];
+        let got = read_files_at(root, &files, 10, 8).unwrap();
+        assert_eq!(got[0].as_ref().unwrap(), "four");
+        assert_eq!(error(&got[1]).1, "This copy is larger than 2 MiB.");
+        assert_eq!(got[3].as_ref().unwrap(), "four");
+        for i in [4, 5] {
+            assert_eq!(error(&got[i]).0, io::ErrorKind::WouldBlock);
+        }
+        assert_eq!(error(&got[6]).0, io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn batch_survives_an_early_exit() {
+        let dir = TempDir::new();
+        let outside = read_files_at(dir.path(), &[("abcd", "a.md")], 10, 10);
+        assert!(outside.is_err());
+
+        let asked: Vec<(usize, String)> = (0..3).map(|i| (i, "abcd:a.md\n".to_owned())).collect();
+        for tail in [
+            "",
+            "abcd blob",
+            "abcd blob 9\nshort",
+            "abcd blob 2\nok",
+            "abcd blob 99999\nshort",
+            "abcd tree 9\nshort",
+            "what is this\n",
+        ] {
+            let out = format!("abcd blob 2\nhi\n{tail}");
+            let mut results: Vec<io::Result<String>> = (0..3)
+                .map(|_| Err(io::ErrorKind::UnexpectedEof.into()))
+                .collect();
+            let settled = read_answers(&mut out.as_bytes(), &asked, 100, 100, &mut results);
+            assert_eq!(settled, 1, "{tail:?}");
+            assert_eq!(results[0].as_ref().unwrap(), "hi");
+            for result in &results[1..] {
+                assert_eq!(error(result).0, io::ErrorKind::UnexpectedEof, "{tail:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn batch_reads_several_hundred_versions() {
+        let dir = TempDir::new();
+        let root = dir.path();
+        run_git(root, &["init", "-q", "-b", "main"]);
+        // One process for the whole history, so the test stays quick.
+        let body = "a line of a long enough note\n".repeat(150);
+        let mut stream = String::new();
+        for i in 0..400 {
+            let text = format!("version {i}\n{body}");
+            stream.push_str(&format!(
+                "commit refs/heads/main\ncommitter T <t@example.invalid> {} +0000\n\
+                 data 1\nc\nM 100644 inline a.md\ndata {}\n{text}\n",
+                1_700_000_000 + i,
+                text.len(),
+            ));
+        }
+        let mut import = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["fast-import", "--quiet"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        import
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stream.as_bytes())
+            .unwrap();
+        assert!(import.wait().unwrap().success());
+        std::fs::write(root.join("a.md"), "now\n").unwrap();
+
+        let history = file_history(&root.join("a.md"), 1000).unwrap().unwrap();
+        assert_eq!(history.commits.len(), 400);
+        let files: Vec<(&str, &str)> = history
+            .commits
+            .iter()
+            .map(|c| (c.hash.as_str(), c.path.as_str()))
+            .collect();
+        let started = std::time::Instant::now();
+        let got = read_files_at(&history.root, &files, 1 << 21, 1 << 26).unwrap();
+        eprintln!("read {} versions in {:?}", got.len(), started.elapsed());
+        for (i, text) in got.iter().enumerate() {
+            let want = format!("version {}\n{body}", 399 - i);
+            assert_eq!(text.as_ref().unwrap(), &want);
+        }
+
+        // Far more than either pipe holds, in both directions.
+        let many = files.repeat(10);
+        let got = read_files_at(&history.root, &many, 1 << 21, 1 << 26).unwrap();
+        assert!(got.iter().all(Result::is_ok));
+        // Stopping early must not wait on a full pipe either.
+        let got = read_files_at(&history.root, &many, 1 << 21, 10_000).unwrap();
+        assert!(got[0].is_ok());
+        assert_eq!(error(&got[3999]).0, io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn a_cut_list_comes_with_the_base_of_its_oldest_commit() {
+        let dir = TempDir::new();
+        let root = dir.path();
+        run_git(root, &["init", "-q", "-b", "main"]);
+        commit(root, "a.md", b"base\n", "c0");
+        run_git(root, &["checkout", "-q", "-b", "side"]);
+        commit(root, "a.md", b"side\n", "c1");
+        run_git(root, &["checkout", "-q", "main"]);
+        commit(root, "a.md", b"main\n", "c2");
+        // A conflicted merge changes the file but is never listed, so it can't use up a place.
+        let merge = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(["merge", "-q", "side"])
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!merge.success());
+        commit(root, "a.md", b"merged\n", "merge");
+        commit(root, "a.md", b"last\n", "c3");
+
+        let path = root.join("a.md");
+        let all = file_history(&path, 10).unwrap().unwrap().commits;
+        assert_eq!(all.len(), 4);
+        for limit in 0..6 {
+            let (history, base) = file_history_with_base(&path, limit).unwrap().unwrap();
+            assert_eq!(history.commits, all[..limit.min(4)]);
+            assert_eq!(base.as_ref(), all.get(limit));
+        }
     }
 }
