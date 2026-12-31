@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics};
+use hibi_workspace::settings::Place;
 use hibi_workspace::tools::Origin;
 use rune::{El, FileDialogOptions, Tx, row};
 use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
@@ -91,7 +92,16 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
         &format!("setting-{key}"),
         label,
         Some(status),
-        buttons,
+        super::from_config::control(
+            s,
+            k,
+            Place::General(match engine {
+                Engine::Typst => "tools.typst",
+                Engine::Latex => "tools.tectonic",
+                Engine::Pandoc => "tools.pandoc",
+            }),
+            buttons,
+        ),
     )
 }
 

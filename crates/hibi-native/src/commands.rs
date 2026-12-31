@@ -803,6 +803,11 @@ pub fn refusal(command: usize, shortcut: &Shortcut) -> Option<ShortcutError> {
         .then(|| ShortcutError::InvalidAccelerator("reserved".into()))
 }
 
+/// The name of command `id`.
+pub fn name(id: &str) -> Option<&'static str> {
+    position(id).map(|i| COMMANDS[i].name)
+}
+
 /// Whether the config file may give command `id` these keys.
 pub fn check_shortcut(id: &str, keys: &str) -> Result<(), String> {
     let Some(command) = position(id) else {

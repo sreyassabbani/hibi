@@ -190,6 +190,11 @@ impl Config {
         });
     }
 
+    /// The value the file states for the general setting `key`.
+    pub fn value(&self, key: &str) -> Option<&Value> {
+        self.general.get(key)
+    }
+
     pub fn sets(&self, key: &str) -> bool {
         self.general.contains_key(key)
     }

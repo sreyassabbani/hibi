@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics, type_scale};
 use hibi_workspace::daily::Layout;
+use hibi_workspace::settings::Place;
 use rune::{El, FileDialogOptions, Icon, TextStyle, Tx, col, el, row, spacer, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch};
@@ -268,6 +269,12 @@ fn switch(
         .key(key.to_owned())
 }
 
+/// The mark for one of `path`'s own settings.
+pub(crate) fn mark(s: &State, k: &Kit, path: &Path, name: &'static str, control: El) -> El {
+    let place = Place::Workspace(workspace_key(path), name);
+    super::from_config::control(s, k, place, control)
+}
+
 /// Daily notes and how math is read.
 fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     let wp = s.ui.prefs.workspace_prefs(path);
@@ -300,14 +307,20 @@ fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
             "ws-setting-daily-notes",
             &ui::case(low, "Daily notes"),
             daily,
-            switch(
+            mark(
                 s,
-                path,
-                "ws-daily-notes",
-                "Daily notes",
-                wp.daily_notes,
-                |w| &mut w.daily_notes,
                 k,
+                path,
+                "dailyNotes",
+                switch(
+                    s,
+                    path,
+                    "ws-daily-notes",
+                    "Daily notes",
+                    wp.daily_notes,
+                    |w| &mut w.daily_notes,
+                    k,
+                ),
             ),
         ),
         setting(
@@ -315,16 +328,22 @@ fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
             "ws-setting-daily-log",
             &ui::case(low, "Daily log"),
             ui::case(low, "Links the notes you change today in today’s note."),
-            switch(
+            mark(
                 s,
-                path,
-                "ws-daily-log",
-                "Daily log",
-                wp.daily_notes && wp.daily_log,
-                |w| &mut w.daily_log,
                 k,
-            )
-            .disabled(!wp.daily_notes),
+                path,
+                "dailyLog",
+                switch(
+                    s,
+                    path,
+                    "ws-daily-log",
+                    "Daily log",
+                    wp.daily_notes && wp.daily_log,
+                    |w| &mut w.daily_log,
+                    k,
+                )
+                .disabled(!wp.daily_notes),
+            ),
         ),
     ];
     rows.extend(crate::backups::settings::rows(s, path, theme, k));
@@ -338,7 +357,7 @@ fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
             "$$",
             &format!(" {}", ui::case(low, "blocks. Inline math is always LaTeX.")),
         )),
-        math,
+        mark(s, k, path, "displayMath", math),
     ));
     rows
 }
@@ -364,14 +383,20 @@ fn build_section(
             &file.file_name().unwrap_or_default().to_string_lossy(),
             "",
         )),
-        switch(
+        mark(
             s,
-            path,
-            "ws-justfile-enabled",
-            "Use justfile actions",
-            enabled,
-            |w| &mut w.justfile_enabled,
             k,
+            path,
+            "justfileEnabled",
+            switch(
+                s,
+                path,
+                "ws-justfile-enabled",
+                "Use justfile actions",
+                enabled,
+                |w| &mut w.justfile_enabled,
+                k,
+            ),
         ),
     )];
     if enabled {
@@ -482,7 +507,13 @@ fn keys_row(s: &State, path: &Path, theme: &Colors, k: &Kit, overlays: &mut Vec<
             .gap(metrics::SPACE_2)
             .center_y()
             .child(reset)
-            .child(ui::select(select, k, overlays)),
+            .child(mark(
+                s,
+                k,
+                path,
+                "keybindings",
+                ui::select(select, k, overlays),
+            )),
     )
 }
 
@@ -769,7 +800,16 @@ fn compiler_row(s: &State, path: &std::path::Path, engine: Engine, theme: &Color
         &format!("ws-setting-{key}"),
         label,
         Some(status),
-        controls,
+        mark(
+            s,
+            k,
+            path,
+            match engine {
+                Engine::Latex => "tectonic",
+                _ => "typst",
+            },
+            controls,
+        ),
     )
 }
 
@@ -817,7 +857,12 @@ fn recipe_row(
                 });
             });
         });
-    let select = crate::ui::select(select, k, overlays);
+    let name = match action {
+        Action::Build => "buildRecipe",
+        Action::Export => "exportRecipe",
+        Action::Clean => "cleanRecipe",
+    };
+    let select = mark(s, k, path, name, crate::ui::select(select, k, overlays));
     let run_path = path.to_path_buf();
     let run_recipe = settled.clone();
     let controls = row()

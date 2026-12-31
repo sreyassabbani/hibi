@@ -2,6 +2,7 @@
 //! `WorkspaceSettings.tsx`). Both list only what native Hibi already does.
 
 use hibi_theme::{Colors, metrics};
+use hibi_workspace::settings::Place;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch};
 
@@ -35,7 +36,12 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
             change(s, |prefs| prefs.editor.indent = indent);
         }
     });
-    let indent = crate::ui::select(indent, k, overlays);
+    let indent = mark(
+        s,
+        k,
+        "editor.indent",
+        crate::ui::select(indent, k, overlays),
+    );
     let limits = Editor::TAB_LIMITS.map(|n| {
         let label = if n == 0 {
             "No limit".to_owned()
@@ -59,7 +65,12 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                 change(s, |prefs| prefs.editor.tab_limit = limit);
             }
         });
-    let limit = crate::ui::select(limit, k, overlays);
+    let limit = mark(
+        s,
+        k,
+        "editor.tabLimit",
+        crate::ui::select(limit, k, overlays),
+    );
     let view = Select::options(
         "default-view",
         [
@@ -80,7 +91,12 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
             s.set_views(view);
         }
     });
-    let view = crate::ui::select(view, k, overlays);
+    let view = mark(
+        s,
+        k,
+        "editor.defaultView",
+        crate::ui::select(view, k, overlays),
+    );
     col()
         .key("editor")
         .w_full()
@@ -179,7 +195,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                     "setting-editor-padding",
                     "Content padding",
                     String::new(),
-                    padding(prefs.editor.padding, theme, k),
+                    mark(s, k, "editor.padding", padding(prefs.editor.padding, theme, k)),
                 ),
                 setting(
                     theme,
@@ -199,7 +215,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                 "setting-keep-undo",
                 "Keep undo history",
                 "Keep undo steps when reopening a saved note. Turning this off removes undo steps stored on this device.".into(),
-                Switch::new(prefs.editor.keep_undo)
+mark(s, k, "editor.keepUndoHistory",                 Switch::new(prefs.editor.keep_undo)
                     .label("Keep undo history")
                     .hide_label()
                     .on_toggle_tx(|s: &mut State, _: &mut Tx| {
@@ -211,7 +227,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                             s.error = Some(format!("Couldn’t remove saved undo history. {error}"));
                         }
                     })
-                    .build(k).key("keep-undo"),
+                    .build(k).key("keep-undo")),
             ), setting(
                 theme,
                 "setting-clear-undo",
@@ -243,7 +259,12 @@ pub(super) fn saving(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
                 change(s, |prefs| prefs.autosave.delay = delay);
             }
         });
-    let delay = crate::ui::select(delay, k, overlays);
+    let delay = mark(
+        s,
+        k,
+        "autosave.delay",
+        crate::ui::select(delay, k, overlays),
+    );
     let recovery = super::recovery::rows(s, theme, k, overlays);
     section(
         theme,
@@ -306,7 +327,7 @@ fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
         "Keybindings",
         elsewhere
             .or_else(|| (!description.is_empty()).then(|| super::detail_text(theme, description))),
-        picker,
+        mark(s, k, "editor.keybindings", picker),
     )];
     if chosen != Keybindings::Standard {
         rows.push(toggle_row(
@@ -361,6 +382,10 @@ fn padding(points: u64, theme: &Colors, k: &Kit) -> El {
                 .color(crate::color(theme.muted))
                 .min_w(40.0),
         )
+}
+
+fn mark(s: &State, k: &Kit, key: &'static str, control: El) -> El {
+    super::from_config::control(s, k, Place::General(key), control)
 }
 
 fn section(theme: &Colors, title: &str, key: &str, rows: Vec<El>) -> El {

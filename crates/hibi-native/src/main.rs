@@ -3,6 +3,7 @@ mod block_drag;
 mod blocks;
 mod buffer;
 mod commands;
+mod config_file;
 #[cfg(target_os = "macos")]
 mod control_tab;
 mod daily;
@@ -179,6 +180,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         peek::overlay(s, cx, theme, &kit, &mut overlays);
         settings::offer::overlay(s, theme, &kit, &mut overlays);
+        config_file::overlay(s, theme, &kit, &mut overlays);
         backups::panel::overlay(s, cx, &kit, &mut overlays);
         menus::overlay(s, theme, &kit, &mut overlays);
         remote::overlay(s, cx, theme, &kit, &mut overlays);
@@ -238,8 +240,17 @@ fn main() -> ExitCode {
         }
     };
     let mut recovery_folder = None;
-    if !capture {
-        let mut prefs = prefs::Prefs::load(prefs::Prefs::default_path());
+    // A capture shows the same thing on every Mac, so it reads a config file only when
+    // HIBI_CONFIG names one.
+    let config_path = (!capture || std::env::var_os("HIBI_CONFIG").is_some())
+        .then(prefs::Config::default_path)
+        .flatten();
+    let config = prefs::read_config(config_path.as_deref(), None);
+    state.config_file.path = config_path;
+    if capture {
+        state.ui.adopt(prefs::Prefs::load_with(None, config));
+    } else {
+        let mut prefs = prefs::Prefs::load_with(prefs::Prefs::default_path(), config);
         if let Some(home) = std::env::home_dir() {
             let support = home.join("Library/Application Support");
             prefs.import_electron_hotkeys(&support);
@@ -352,13 +363,16 @@ fn app(mut state: State) -> App<State> {
             s.daily.attach_waker(waker.clone());
             s.backups.attach_waker(waker.clone());
             s.open_tabs.writer.waker = Some(waker.clone());
+            s.config_file
+                .watch(s.ui.prefs.config().clone(), waker.clone());
             let wake = waker.clone();
             s.listen_for_commands(move || wake());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
             // Settings keeps the window frame in step; the workspace drains file changes and autosaves.
-            let synced = settings::poll(s, now, tx);
+            let configured = config_file::poll(s, now, tx);
+            let synced = settings::poll(s, now, tx) || configured;
             let images = s.images.decoded() | s.typeset.receive();
             let workspace = s.poll(now, tx);
             let exported = export::poll(s, now, tx);

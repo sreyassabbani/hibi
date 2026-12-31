@@ -280,6 +280,7 @@ pub struct State {
     pub export: crate::export::Export,
     pub history: crate::history::History,
     pub recovery: crate::recovery::Journal,
+    pub config_file: crate::config_file::ConfigFile,
     pub properties: Option<crate::frontmatter_panel::Panel>,
     /// Registers, prompts and macros of the modal keybindings.
     pub modes: crate::modes::Shared,
@@ -339,6 +340,7 @@ impl State {
             export: Default::default(),
             history: Default::default(),
             recovery: Default::default(),
+            config_file: Default::default(),
             properties: None,
             modes: Default::default(),
             backlinks: Backlinks::default(),
@@ -401,6 +403,7 @@ impl State {
     pub fn modal(&self) -> bool {
         self.confirm_quit
             || self.ui.confirm_hotkey_reset
+            || (self.ui.open && self.ui.differences_open)
             || self.palette.is_open()
             || self.peek.is_open()
             || self.menus.is_open()

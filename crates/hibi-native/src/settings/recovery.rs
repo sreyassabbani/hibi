@@ -1,6 +1,7 @@
 //! The recovery copy rows of the Editor page (`RecoverySettings.tsx`).
 
 use hibi_theme::{Colors, metrics};
+use hibi_workspace::settings::Place;
 use rune::{El, Tx, row};
 use rune_kit::{Button, Dialog, Kit, Select, SelectAppearance, SelectOption, Switch};
 
@@ -52,7 +53,7 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
             choose(s, |next| next.days = days, tx);
         }
     });
-    let days = crate::ui::select(days, k, overlays);
+    let days = mark(s, k, "recovery.days", crate::ui::select(days, k, overlays));
     let megabytes = Select::options(
         "recovery-megabytes",
         MEGABYTES.map(|size| {
@@ -77,7 +78,12 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
             choose(s, |next| next.megabytes = size, tx);
         }
     });
-    let megabytes = crate::ui::select(megabytes, k, overlays);
+    let megabytes = mark(
+        s,
+        k,
+        "recovery.megabytes",
+        crate::ui::select(megabytes, k, overlays),
+    );
     vec![
         setting(
             theme,
@@ -87,14 +93,19 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
              it as plain text in its app data until you save or discard it, and backups of your \
              user folder can include it. Turning this off deletes these copies."
                 .into(),
-            Switch::new(settings.keep)
-                .label("Keep unsaved text for recovery")
-                .hide_label()
-                .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
-                    choose(s, |next| next.keep = !next.keep, tx);
-                })
-                .build(k)
-                .key("keep-recovery"),
+            mark(
+                s,
+                k,
+                "recovery.keep",
+                Switch::new(settings.keep)
+                    .label("Keep unsaved text for recovery")
+                    .hide_label()
+                    .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
+                        choose(s, |next| next.keep = !next.keep, tx);
+                    })
+                    .build(k)
+                    .key("keep-recovery"),
+            ),
         ),
         setting(
             theme,
@@ -119,16 +130,25 @@ pub fn rows(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> Vec<E
             "Opens recovered notes without asking. Autosave can save them if their files have \
              not changed."
                 .into(),
-            Switch::new(settings.open_at_launch)
-                .label("Open unsaved text at launch")
-                .hide_label()
-                .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
-                    choose(s, |next| next.open_at_launch = !next.open_at_launch, tx);
-                })
-                .build(k)
-                .key("recovery-open"),
+            mark(
+                s,
+                k,
+                "recovery.openAtLaunch",
+                Switch::new(settings.open_at_launch)
+                    .label("Open unsaved text at launch")
+                    .hide_label()
+                    .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
+                        choose(s, |next| next.open_at_launch = !next.open_at_launch, tx);
+                    })
+                    .build(k)
+                    .key("recovery-open"),
+            ),
         ),
     ]
+}
+
+fn mark(s: &State, k: &Kit, key: &'static str, control: El) -> El {
+    super::from_config::control(s, k, Place::General(key), control)
 }
 
 pub fn confirm(s: &State, k: &Kit, overlays: &mut Vec<El>) {

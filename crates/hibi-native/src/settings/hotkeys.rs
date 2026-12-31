@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use hibi_theme::{Colors, metrics, type_scale};
+use hibi_workspace::settings::Place;
 use rune::{El, Icon, Shortcut, ShortcutError, TextStyle, Tx, col, row, text};
 use rune_kit::{
     Button, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Link, ShortcutRecorder,
@@ -36,20 +37,24 @@ pub fn apply(
             return Err(ShortcutError::Conflict);
         }
     }
-    rebind(s, |hotkeys| commands::rebind(hotkeys, command, shortcut));
+    let id = commands::all()[command].id;
+    let stated = s.ui.prefs.config().hotkeys.get(id).cloned();
+    rebind(s, |hotkeys| {
+        commands::rebind(hotkeys, command, shortcut);
+        // Landing on what the config file says, however it spells it, is going back to it.
+        if let Some(stated) = stated
+            && stated.parse::<Shortcut>().ok().as_ref() == shortcut
+        {
+            hotkeys.insert(id.into(), stated);
+        }
+    });
     Ok(())
 }
 
-/// Saves changed shortcuts, then rebuilds the keymap and forgets recorders that went stale.
+/// Saves changed shortcuts. The keymap and the recorders follow.
 fn rebind(s: &mut State, edit: impl FnOnce(&mut BTreeMap<String, String>)) {
     s.ui.hotkey_error = None;
-    if !change(s, |prefs| edit(&mut prefs.hotkeys)) {
-        return;
-    }
-    s.ui.rekey();
-    let keymap = &s.ui.keymap;
-    s.ui.recorders
-        .retain(|&i, r| r.is_recording() || r.shortcut() == keymap.shortcut(i));
+    change(s, |prefs| edit(&mut prefs.hotkeys));
 }
 
 fn recording(s: &State) -> bool {
@@ -89,10 +94,17 @@ fn clear(s: &mut State, command: usize) {
 fn reset_all(s: &mut State, _: &mut Tx) {
     s.ui.confirm_hotkey_reset = false;
     s.ui.recorders.clear();
-    rebind(s, BTreeMap::clear);
+    let stated = s.ui.prefs.config().hotkeys.clone();
+    // Back to the defaults, and to what the config file says over them.
+    rebind(s, |hotkeys| *hotkeys = stated);
 }
 
-fn confirm_reset(k: &Kit, overlays: &mut Vec<El>) {
+fn confirm_reset(s: &State, k: &Kit, overlays: &mut Vec<El>) {
+    let description = if s.ui.prefs.config().hotkeys.is_empty() {
+        "Custom shortcuts will be replaced with the defaults."
+    } else {
+        "Custom shortcuts will be replaced with your config file’s and the defaults."
+    };
     let cancel = |s: &mut State, _: &mut Tx| s.ui.confirm_hotkey_reset = false;
     let actions = row()
         .w_full()
@@ -112,7 +124,7 @@ fn confirm_reset(k: &Kit, overlays: &mut Vec<El>) {
                 .key("hotkey-confirm-reset"),
         );
     Dialog::alert("reset-hotkeys", "Reset all shortcuts?")
-        .description("Custom shortcuts will be replaced with the defaults.")
+        .description(description)
         .open(true)
         .width(400.0)
         .fit()
@@ -157,7 +169,7 @@ fn needs_daily_notes(s: &State, theme: &Colors, k: &Kit) -> El {
 
 pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     if s.ui.confirm_hotkey_reset {
-        confirm_reset(k, overlays);
+        confirm_reset(s, k, overlays);
     }
     let ink = color(theme.ink);
     let muted = color(theme.muted);
@@ -185,7 +197,9 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
         .build(k)
         .key("hotkey-filter")
         .grow(1.0);
-    let all_default = (0..commands::all().len()).all(|i| s.ui.keymap.is_default(i));
+    let untouched = Keymap::new(&s.ui.prefs.config().hotkeys);
+    let all_default =
+        (0..commands::all().len()).all(|i| s.ui.keymap.shortcut(i) == untouched.shortcut(i));
     let reset_all = crate::ui::danger_button(k, "Reset all")
         .disabled(capturing || all_default)
         .on_press(|s: &mut State, tx: &mut Tx| {
@@ -243,6 +257,14 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
             .children((!available).then(|| needs_daily_notes(s, theme, k)));
         let at_default = s.ui.keymap.is_default(i);
         let unassigned = s.ui.keymap.shortcut(i).is_none();
+        // Rune Kit draws a disabled recorder like any other.
+        let recorder = if available {
+            recorder
+        } else {
+            recorder.opacity(0.5)
+        };
+        let place = Place::Hotkey(info.id.into());
+        let recorder = super::from_config::control(s, k, place, recorder);
         rows.push(
             row()
                 .key(format!("hotkey-row-{}", info.id))
@@ -252,12 +274,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                 .gap(metrics::SPACE_3)
                 .center_y()
                 .child(copy)
-                // Rune Kit draws a disabled recorder like any other.
-                .child(if available {
-                    recorder
-                } else {
-                    recorder.opacity(0.5)
-                })
+                .child(recorder)
                 .child(
                     icon_button(
                         k,

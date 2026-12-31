@@ -9,6 +9,7 @@
 mod about;
 mod appearance;
 mod dependencies;
+mod from_config;
 mod general;
 mod hotkeys;
 pub mod offer;
@@ -40,6 +41,7 @@ use crate::session::State;
 use crate::sidebar::resize;
 use crate::status::Counter;
 use crate::{SANS, UI, color, icons, ui};
+use hibi_workspace::settings::{GENERAL, Place};
 
 use appearance::appearance;
 
@@ -163,6 +165,8 @@ pub struct Ui {
     /// A rebinding the Hotkeys page refused outside a recorder, such as a reset onto a taken key.
     pub hotkey_error: Option<String>,
     pub confirm_hotkey_reset: bool,
+    /// The list of settings that differ from the config file is showing.
+    pub differences_open: bool,
     /// The settings search box and the result the person picked from it.
     pub search: TextEdit,
     pub picked: Option<(Section, String)>,
@@ -177,6 +181,19 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// Takes new preferences, with the shortcuts they give.
+    pub(crate) fn adopt(&mut self, prefs: Prefs) {
+        let rekey = self.prefs.hotkeys != prefs.hotkeys
+            || self.prefs.config().hotkeys != prefs.config().hotkeys;
+        self.prefs = prefs;
+        if rekey {
+            self.rekey();
+            let keymap = &self.keymap;
+            self.recorders
+                .retain(|&i, r| r.is_recording() || r.shortcut() == keymap.shortcut(i));
+        }
+    }
+
     pub fn new(prefs: Prefs) -> Self {
         let keymap = Keymap::layered(&prefs.hotkeys, &prefs.config().hotkeys);
         let listed_all = prefs.all_files;
@@ -213,6 +230,7 @@ impl Ui {
             hotkey_filter: TextEdit::new(""),
             hotkey_error: None,
             confirm_hotkey_reset: false,
+            differences_open: false,
             search: TextEdit::new(""),
             picked: None,
             menu_slot: Rc::default(),
@@ -322,6 +340,7 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
         s.ui.recorders.clear();
         s.ui.hotkey_error = None;
         s.ui.error = None;
+        s.ui.differences_open = false;
         tx.blur();
     }
 }
@@ -365,13 +384,14 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 /// Changes preferences and saves them. If saving fails, the previous choice stays in effect and
 /// the page says why, so what Settings shows always matches the file.
 pub use recovery::confirm as confirm_recovery;
+pub(crate) use workspaces::mark as workspace_mark;
 
 pub(crate) fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
     let mut prefs = s.ui.prefs.clone();
     edit(&mut prefs);
     match prefs.save() {
         Ok(()) => {
-            s.ui.prefs = prefs;
+            s.ui.adopt(prefs);
             s.ui.error = None;
             true
         }
@@ -382,6 +402,36 @@ pub(crate) fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
             false
         }
     }
+}
+
+/// Brings what is already on screen in step with settings that changed other than by their own
+/// control: the config file was edited, or a change over it was undone.
+pub(crate) fn took_effect(s: &mut State, before: &Prefs, tx: &mut Tx) {
+    let now = s.ui.prefs.clone();
+    if before.editor.view != now.editor.view {
+        s.set_views(now.editor.view);
+    }
+    if (before.mode, &before.light, &before.dark) != (now.mode, &now.light, &now.dark) {
+        tx.instant();
+    }
+    if before.recovery != now.recovery {
+        // Removing waiting copies is still asked about first.
+        if s.recovery
+            .going_with(now.recovery, s.history.now())
+            .is_empty()
+        {
+            let at = s.history.now();
+            s.recovery.apply(now.recovery, at);
+            s.recovery.changed(tx);
+        } else {
+            s.recovery.confirm = Some(now.recovery);
+        }
+    }
+    if (&before.typst, &before.tectonic, &before.pandoc) != (&now.typst, &now.tectonic, &now.pandoc)
+    {
+        s.typeset.look_again();
+    }
+    crate::backups::settings_changed(s, before);
 }
 
 pub fn screen(
@@ -527,7 +577,9 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
                 .color(color(theme.status_danger))
                 .wrap()
                 .mb(metrics::SPACE_4)
-        }));
+        }))
+        .children(from_config::lines(s, theme));
+    from_config::dialog(s, theme, k, overlays);
     let page = match s.ui.section {
         Section::Workspace => page.child(match folder {
             Some(path) => workspaces::page(s, path, theme, k, overlays),
@@ -598,7 +650,13 @@ fn toggle_row(
     field: fn(&mut Prefs) -> &mut bool,
 ) -> El {
     let lower = s.ui.prefs.lowercase_ui;
-    let on = *field(&mut s.ui.prefs.clone());
+    let mut flipped = s.ui.prefs.clone();
+    let on = *field(&mut flipped);
+    *field(&mut flipped) = !on;
+    // The row of the table this switch flips, whatever it is called here.
+    let place = (GENERAL.iter())
+        .find(|row| row.write(&s.ui.prefs) != row.write(&flipped))
+        .map(|row| Place::General(row.setting.key));
     let switch = Switch::new(on)
         .label(ui::case(lower, label))
         .hide_label()
@@ -610,6 +668,10 @@ fn toggle_row(
         })
         .build(k)
         .key(key);
+    let switch = match place {
+        Some(place) => from_config::control(s, k, place, switch),
+        None => switch,
+    };
     setting(
         theme,
         &format!("setting-{key}"),

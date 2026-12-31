@@ -51,7 +51,7 @@ pub fn open(s: &mut State, root: PathBuf, tx: &mut Tx) {
 
 fn switch(s: &State, path: &Path, on: bool, k: &Kit) -> El {
     let target = path.to_path_buf();
-    Switch::new(on)
+    let switch = Switch::new(on)
         .label(ui::case(s.ui.prefs.lowercase_ui, "Backups"))
         .hide_label()
         .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
@@ -64,7 +64,8 @@ fn switch(s: &State, path: &Path, on: bool, k: &Kit) -> El {
             }
         })
         .build(k)
-        .key("ws-backups")
+        .key("ws-backups");
+    crate::settings::workspace_mark(s, k, path, "backups", switch)
 }
 
 fn status_words(status: &Status) -> String {
@@ -162,7 +163,7 @@ fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
         "ws-setting-backup-every",
         &ui::case(low, "How often"),
         String::new(),
-        choice,
+        crate::settings::workspace_mark(s, k, path, "backupMinutes", choice),
     )
 }
 

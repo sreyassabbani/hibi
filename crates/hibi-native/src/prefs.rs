@@ -69,6 +69,7 @@ impl Prefs {
     }
 
     /// Reads the files of choices at `path`, with no config file.
+    #[cfg(test)]
     pub fn load(path: Option<PathBuf>) -> Self {
         Self::load_with(path, Config::default())
     }

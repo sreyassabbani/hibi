@@ -1,0 +1,287 @@
+//! What Settings says about `config.json`: a tooltip on a value that comes from it, a way back
+//! on one changed since, and one list of the changes. Nothing is locked.
+
+use std::path::Path;
+
+use hibi_theme::{Colors, metrics, type_scale};
+use hibi_workspace::settings::{Difference, Kind, Place, Source, general, workspace};
+use rune::{El, TextStyle, Tx, col, row, spacer, text};
+use rune_kit::{Button, Dialog, Kit};
+use serde_json::Value;
+
+use super::change;
+use crate::session::State;
+use crate::workspace::folder_name;
+use crate::{SANS, color, commands, icons, ui};
+
+const FROM: &str = "From your config file";
+
+/// A path as settings and as `differences` name it.
+fn id(place: &Place) -> String {
+    match place {
+        Place::General(key) => (*key).to_owned(),
+        Place::Hotkey(command) => format!("hotkeys.{command}"),
+        Place::Workspace(_, name) => format!("workspace.{name}"),
+    }
+}
+
+fn source(s: &State, place: &Place) -> Source {
+    match place {
+        Place::Workspace(key, name) => s.ui.prefs.workspaces.source(key, name),
+        general => s.ui.prefs.source(&id(general)),
+    }
+}
+
+/// The config file's value at `place`, in words.
+fn says(s: &State, place: &Place, value: &Value) -> String {
+    let low = s.ui.prefs.lowercase_ui;
+    let kind = match place {
+        Place::General(key) => general(key).map(|row| row.setting.kind),
+        Place::Workspace(_, name) => workspace(name).map(|setting| setting.kind),
+        Place::Hotkey(_) => Some(Kind::Hotkeys),
+    };
+    let default = || ui::case(low, "the default");
+    match (kind, value) {
+        (Some(Kind::Hotkeys), Value::String(keys)) => match keys.parse::<rune::Shortcut>() {
+            Ok(shortcut) => shortcut.keycaps().concat(),
+            Err(_) => ui::case(low, "no shortcut"),
+        },
+        (_, Value::Null) => default(),
+        (_, Value::Bool(on)) => ui::case(low, if *on { "on" } else { "off" }),
+        (Some(Kind::Scheme(_)), Value::String(scheme)) => hibi_theme::colorscheme(scheme)
+            .map_or_else(|| scheme.clone(), |scheme| scheme.name.to_owned()),
+        (Some(Kind::Path), Value::String(path)) => super::display_path(Path::new(path)),
+        (_, Value::String(text)) => match text.as_str() {
+            "\t" => ui::case(low, "tabs"),
+            "  " => ui::case(low, "2 spaces"),
+            "    " => ui::case(low, "4 spaces"),
+            "typst" => "Typst".into(),
+            "latex" => "LaTeX".into(),
+            _ => text.clone(),
+        },
+        (_, value) => value.to_string(),
+    }
+}
+
+/// The config file's value at `place`, when it states one.
+fn stated(s: &State, place: &Place) -> Option<Value> {
+    let prefs = &s.ui.prefs;
+    match place {
+        Place::General(key) => prefs.config().value(key).cloned(),
+        Place::Hotkey(command) => (prefs.config().hotkeys.get(command)).map(|k| k.clone().into()),
+        Place::Workspace(key, name) => prefs.workspaces.config_value(key, name).cloned(),
+    }
+}
+
+/// `control` as the config file leaves it: as it is, with a tooltip when the value is the
+/// file's, or with a way back beside it when it was changed since.
+pub(super) fn control(s: &State, k: &Kit, place: Place, control: El) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let holder = || row().gap(metrics::SPACE_2).center_y();
+    match source(s, &place) {
+        Source::Config => holder()
+            .key(format!("from-config-{}", id(&place)))
+            .help(ui::case(low, FROM))
+            .description(ui::case(low, FROM))
+            .child(control),
+        Source::Changed => {
+            let value = stated(s, &place).unwrap_or_default();
+            let tip = format!(
+                "{} {}",
+                ui::case(low, "Your config file says"),
+                says(s, &place, &value)
+            );
+            let key = format!("go-back-{}", id(&place));
+            let label = ui::case(low, "Go back to your config file’s value");
+            let back = ui::tool(&key, &label, &icons::UNDO_2, false, k)
+                .help(tip.clone())
+                .description(tip)
+                .on_press(move |s: &mut State, tx: &mut Tx| go_back(s, &[place.clone()], tx));
+            holder().child(back).child(control)
+        }
+        _ => control,
+    }
+}
+
+fn go_back(s: &mut State, places: &[Place], tx: &mut Tx) {
+    let before = s.ui.prefs.clone();
+    if change(s, |prefs| {
+        places.iter().for_each(|place| prefs.go_back(place))
+    }) {
+        super::took_effect(s, &before, tx);
+    }
+}
+
+/// What to call a difference, as the file does.
+fn name(place: &Place) -> (String, Option<String>) {
+    match place {
+        Place::General(key) => ((*key).to_owned(), None),
+        Place::Hotkey(command) => (id(place), commands::name(command).map(str::to_owned)),
+        Place::Workspace(folder, name) => {
+            ((*name).to_owned(), Some(folder_name(Path::new(folder))))
+        }
+    }
+}
+
+fn count_line(count: usize) -> String {
+    if count == 1 {
+        "1 setting differs from your config file".into()
+    } else {
+        format!("{count} settings differ from your config file")
+    }
+}
+
+/// What the file says that Settings has to mention, over every page.
+pub(super) fn lines(s: &State, theme: &Colors) -> Option<El> {
+    let low = s.ui.prefs.lowercase_ui;
+    let config = s.ui.prefs.config();
+    let count = s.ui.prefs.differences().len();
+    let small = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8);
+    let note = |key: String, words: String| {
+        text(words)
+            .key(key)
+            .font(small)
+            .color(color(theme.muted))
+            .wrap()
+    };
+    let mut lines = Vec::new();
+    if let Some(why) = &config.broken {
+        lines.push(note(
+            "config-broken".into(),
+            format!("{} {why}", ui::case(low, "Your config file can’t be read.")),
+        ));
+    }
+    for (i, problem) in config.problems.iter().enumerate() {
+        lines.push(note(
+            format!("config-problem-{i}"),
+            format!(
+                "{} {problem}",
+                ui::case(low, "Ignored in your config file:")
+            ),
+        ));
+    }
+    if count > 0 {
+        let line = text(ui::case(low, count_line(count)))
+            .key("config-differences")
+            .role("button")
+            .focusable(true)
+            .font(small)
+            .color(color(theme.accent))
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.ui.differences_open = true;
+                tx.focus_when_shown("differences-close", false);
+            });
+        lines.push(row().child(line));
+    }
+    (!lines.is_empty()).then(|| {
+        col()
+            .key("config-lines")
+            .w_full()
+            .gap(metrics::SPACE_1)
+            .mb(metrics::SPACE_4)
+            .children(lines)
+    })
+}
+
+/// The list of differences.
+pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
+    if !s.ui.differences_open {
+        return;
+    }
+    let low = s.ui.prefs.lowercase_ui;
+    let found = s.ui.prefs.differences();
+    let small = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8);
+    let mut list = col()
+        .key("differences")
+        .w_full()
+        .max_h(320.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .px(metrics::SPACE_4);
+    for (
+        i,
+        Difference {
+            place,
+            yours,
+            config,
+        },
+    ) in found.iter().enumerate()
+    {
+        let (title, beside) = name(place);
+        let end = title.len();
+        let mut heading = row().gap(metrics::SPACE_2).child(
+            ui::code(text(title).font(crate::UI), 0..end, theme).key(format!("difference-{i}")),
+        );
+        if let Some(beside) = beside {
+            heading = heading.child(text(beside).font(small).color(color(theme.muted)));
+        }
+        let words = format!(
+            "{} {}. {} {}.",
+            ui::case(low, "Your config file says"),
+            says(s, place, config),
+            ui::case(low, "Now"),
+            says(s, place, yours),
+        );
+        let target = place.clone();
+        list = list.child(
+            row()
+                .w_full()
+                .py(metrics::SPACE_2)
+                .gap(metrics::SPACE_3)
+                .center_y()
+                .child(
+                    col().grow(1.0).min_w(0.0).gap(3.0).child(heading).child(
+                        text(words)
+                            .key(format!("difference-{i}-words"))
+                            .font(small)
+                            .color(color(theme.muted))
+                            .wrap(),
+                    ),
+                )
+                .child(
+                    Button::new(ui::case(low, "Go back"))
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            go_back(s, &[target.clone()], tx);
+                        })
+                        .build(k)
+                        .key(format!("difference-{i}-back")),
+                ),
+        );
+    }
+    let close = |s: &mut State, _: &mut Tx| s.ui.differences_open = false;
+    let every: Vec<Place> = found.into_iter().map(|d| d.place).collect();
+    let actions = row()
+        .w_full()
+        .padding(metrics::SPACE_4)
+        .gap(metrics::SPACE_2)
+        // What copies these differences out for the file goes before the spacer.
+        .child(spacer())
+        .child(
+            Button::new(ui::case(low, "Go back for all"))
+                .disabled(every.is_empty())
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    go_back(s, &every, tx);
+                    s.ui.differences_open = false;
+                })
+                .build(k)
+                .key("differences-back-all"),
+        )
+        .child(
+            Button::new(ui::case(low, "Done"))
+                .on_press(close)
+                .build(k)
+                .key("differences-close"),
+        );
+    Dialog::new(
+        "differences-dialog",
+        ui::case(low, "Changed from your config file"),
+    )
+    .open(true)
+    .width(520.0)
+    .fit()
+    .close_button(false)
+    .on_close_tx(close)
+    .child(col().w_full().child(list).child(actions))
+    .build(k, overlays);
+}

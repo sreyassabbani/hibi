@@ -1,6 +1,7 @@
 //! The Appearance page: the window mode and the light and dark colorschemes.
 
 use hibi_theme::{Appearance, Colorscheme, Mode, colorscheme_groups, metrics, type_scale};
+use hibi_workspace::settings::Place;
 use rune::{El, TextStyle, Tx, col, el, icon, row, spacer, text};
 use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch};
 
@@ -111,7 +112,15 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
             &format!("{}-row", appearance.id()),
             &label,
             format!("{} · {}", selected.author, selected.license.name),
-            scheme_select(s, k, overlays, appearance),
+            super::from_config::control(
+                s,
+                k,
+                Place::General(match appearance {
+                    Appearance::Light => "colorscheme.light",
+                    Appearance::Dark => "colorscheme.dark",
+                }),
+                scheme_select(s, k, overlays, appearance),
+            ),
         )
     };
     let rows = vec![
@@ -123,7 +132,7 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
                 lower,
                 "Match your computer’s appearance or choose light or dark.",
             ),
-            mode,
+            super::from_config::control(s, k, Place::General("colorscheme.mode"), mode),
         ),
         scheme_row(Appearance::Light, overlays),
         scheme_row(Appearance::Dark, overlays),

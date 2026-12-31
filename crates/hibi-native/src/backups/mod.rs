@@ -788,6 +788,30 @@ pub fn show(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Settings changed other than by their own controls: the config file, or going back to it.
+pub(crate) fn settings_changed(s: &mut State, before: &crate::prefs::Prefs) {
+    let mut roots: Vec<PathBuf> = s.workspace.iter().map(|ws| ws.root.clone()).collect();
+    roots.extend(s.recent.iter().cloned());
+    roots.sort();
+    roots.dedup();
+    for root in roots {
+        let old = before.canonical_workspace_prefs(&root);
+        let was = old.is_some_and(|prefs| prefs.backups);
+        let minutes = old.and_then(|prefs| prefs.backup_minutes);
+        if !enabled_for(s, &root) {
+            continue;
+        }
+        if !was {
+            turned_on(s, &root);
+        } else if prefs(s, &root).and_then(|prefs| prefs.backup_minutes) != minutes {
+            chose_interval(s, &root);
+        }
+    }
+    if before.committer != s.ui.prefs.committer {
+        s.backups.changed();
+    }
+}
+
 /// Backups were turned on for `root`.
 fn turned_on(s: &mut State, root: &Path) {
     s.backups.known_mut(root).problem = None;
