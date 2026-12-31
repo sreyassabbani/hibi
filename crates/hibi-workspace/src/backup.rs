@@ -14,6 +14,7 @@
 //! - Working files are only ever written by that fast-forward. Nothing resets, stashes, cleans or
 //!   checks out over them.
 
+mod configured;
 mod engine;
 mod lock;
 mod merge;
@@ -31,6 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use configured::{interval_is_fixed, turned_off};
 pub use engine::{CreateError, Engine, Identity, SUGGESTED_IDENTITY};
 pub use stage::Gone;
 pub use status::{Status, StatusResult};

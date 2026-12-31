@@ -221,6 +221,7 @@ fn minutes(s: &State, root: &Path) -> u64 {
     let said = s
         .backups
         .known(root)
+        .filter(|_| !hibi_workspace::backup::interval_is_fixed(&s.ui.prefs, root))
         .and_then(|known| known.status.as_ref())
         .map(|status| status.interval / 60);
     said.unwrap_or_else(|| {
@@ -231,10 +232,7 @@ fn minutes(s: &State, root: &Path) -> u64 {
 }
 
 fn engine(s: &State, root: &Path) -> Engine {
-    let mut engine = Engine::new(root);
-    if let Some(minutes) = prefs(s, root).and_then(|prefs| prefs.backup_minutes) {
-        engine = engine.every(u64::from(minutes) * 60);
-    }
+    let mut engine = Engine::new(root).configured(&s.ui.prefs, root);
     for (key, value) in &s.backups.env {
         engine = engine.env(key.clone(), value.clone());
     }

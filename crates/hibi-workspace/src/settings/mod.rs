@@ -32,6 +32,14 @@ pub use values::{
 };
 pub use workspaces::Store;
 
+/// `HIBI_PREFS`, or `preferences.json` in the folder of Hibi's own data.
+pub fn preferences_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("HIBI_PREFS") {
+        return Some(path.into());
+    }
+    crate::Recents::default_directory().map(|dir| dir.join("preferences.json"))
+}
+
 /// The name a workspace's settings are kept under.
 pub fn workspace_key(path: &Path) -> String {
     path.canonicalize()

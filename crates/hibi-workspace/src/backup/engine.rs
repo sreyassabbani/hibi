@@ -69,6 +69,12 @@ pub struct Engine {
     /// How often this waker's person chose, if it has such a setting. The status file's interval
     /// goes before it, so that every waker agrees.
     chosen: Option<u64>,
+    /// Settings state the interval, so it goes before the status file's.
+    fixed: bool,
+    /// Who to commit as, instead of the repository's own identity.
+    pub(super) committer: Option<Identity>,
+    /// Whether to write change lists, instead of what the folder's own file says.
+    daily_log: Option<bool>,
     by: &'static str,
     pub(super) max_file: u64,
     pub(super) env: Vec<(OsString, OsString)>,
@@ -80,6 +86,9 @@ impl Engine {
         Self {
             folder: folder.into(),
             chosen: None,
+            fixed: false,
+            committer: None,
+            daily_log: None,
             by: HIBI,
             max_file: stage::MAX_FILE,
             env: Vec::new(),
@@ -91,6 +100,27 @@ impl Engine {
     /// and by [`Self::reschedule`] and [`Self::postpone`] when they choose.
     pub fn every(mut self, seconds: u64) -> Self {
         self.chosen = Some(seconds.max(60));
+        self
+    }
+
+    /// The config file says to back up every `seconds`, whatever the status file held. The
+    /// file is brought in step when a run is considered.
+    pub fn fixed(mut self, seconds: u64) -> Self {
+        self.chosen = Some(seconds.max(60));
+        self.fixed = true;
+        self
+    }
+
+    /// Commits as `identity`, author and committer both, whatever the repository says. Signing
+    /// still uses the key it would have used.
+    pub fn committer(mut self, identity: Identity) -> Self {
+        self.committer = Some(identity);
+        self
+    }
+
+    /// Whether to write finished days' change lists, as resolved from every settings file.
+    pub fn daily_log(mut self, on: bool) -> Self {
+        self.daily_log = Some(on);
         self
     }
 
@@ -122,14 +152,34 @@ impl Engine {
 
     /// Whether a run on a timer has anything to do.
     pub fn due(&self, now: u64) -> bool {
-        self.git_dir()
-            .is_some_and(|git_dir| self.scheduled(&git_dir, now).is_ok())
+        self.git_dir().is_some_and(|git_dir| {
+            self.keep_in_step(&git_dir, now);
+            self.scheduled(&git_dir, now).is_ok()
+        })
     }
 
     /// [`Self::due`] without starting Git, for a program woken every minute. True when in doubt,
     /// as for a folder that is no repository, so that a run finds out.
     pub fn may_be_due(&self, now: u64) -> bool {
-        find_git_dir(&self.folder).is_none_or(|git_dir| self.scheduled(&git_dir, now).is_ok())
+        find_git_dir(&self.folder).is_none_or(|git_dir| {
+            self.keep_in_step(&git_dir, now);
+            self.scheduled(&git_dir, now).is_ok()
+        })
+    }
+
+    /// Where Settings state the interval, writes it where every waker and the app read it.
+    fn keep_in_step(&self, git_dir: &Path, now: u64) {
+        if !self.fixed {
+            return;
+        }
+        if let Some(mut status) = Status::read(git_dir)
+            && let Some(interval) = self.chosen
+            && status.interval != interval
+        {
+            status.interval = interval;
+            status.next = status.next.map(|next| next.min(now + interval));
+            let _ = status.write(git_dir);
+        }
     }
 
     /// The person chose how often: writes it where every waker reads it. A shorter period takes
@@ -178,6 +228,7 @@ impl Engine {
 
     fn interval(&self, status: Option<&Status>) -> u64 {
         status
+            .filter(|_| !self.fixed)
             .map(|status| status.interval)
             .or(self.chosen)
             .unwrap_or(DEFAULT_INTERVAL)
@@ -348,7 +399,10 @@ impl Engine {
 
     /// Writes finished days' change lists, once a day and after a pull brought something.
     fn write_lists(&self, repo: &Repo, now: &jiff::Zoned, report: &mut Report) {
-        if !crate::daily::logs(&self.folder) {
+        if !self
+            .daily_log
+            .unwrap_or_else(|| crate::daily::logs(&self.folder))
+        {
             return;
         }
         // Once a day is enough, and leaves alone what a person then takes out of a list.
@@ -487,6 +541,7 @@ impl Engine {
             }
         };
         let scheduled = request.trigger == Trigger::Scheduled;
+        self.keep_in_step(&repo.git_dir, now());
         if scheduled && let Err(end) = self.scheduled(&repo.git_dir, now()) {
             return Report::new(end);
         }

@@ -54,6 +54,8 @@ pub struct Repo {
     /// The workspace folder from `top`: empty, or ending in `/`.
     pub prefix: String,
     pub identity: Option<Identity>,
+    /// The GPG key to sign with, when committing under another name would lose it.
+    signing_key: Option<String>,
     pub env: Vec<(OsString, OsString)>,
     /// Off while only reading, so that looking can't run a hook.
     pub hooks: bool,
@@ -99,6 +101,7 @@ impl Repo {
             common_dir: PathBuf::new(),
             prefix: String::new(),
             identity: None,
+            signing_key: None,
             env: engine.env.clone(),
             hooks: true,
             limit: engine.limits.local,
@@ -151,7 +154,30 @@ impl Repo {
         }
         repo.top = top;
         repo.identity = repo.local_identity();
+        if let Some(committer) = &engine.committer {
+            repo.signing_key = repo.own_signing_key();
+            repo.identity = Some(committer.clone());
+        }
         Ok(repo)
+    }
+
+    /// GPG picks a key by the committer's address unless one is named. So under another name,
+    /// the address that would have picked it is named: the one Git would commit as without a
+    /// committer of Hibi's. SSH signing always names its key.
+    fn own_signing_key(&self) -> Option<String> {
+        let config = |key: &str| {
+            let out = self.git().args(["config", "--get", key]).run().ok()?;
+            let value = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            (out.success() && !value.is_empty()).then_some(value)
+        };
+        if config("user.signingkey").is_some() || config("gpg.format").as_deref() == Some("ssh") {
+            return None;
+        }
+        let (name, email) = match self.identity.clone() {
+            Some(own) => (own.name, own.email),
+            None => (config("user.name")?, config("user.email")?),
+        };
+        Some(format!("{name} <{email}>"))
     }
 
     /// The repository's own `user.name` and `user.email`, never the global ones.
@@ -193,6 +219,9 @@ impl Repo {
         quiet_env(&mut command);
         if !self.hooks {
             command.args(["-c", "core.hooksPath=/dev/null"]);
+        }
+        if let Some(key) = &self.signing_key {
+            command.args(["-c", &format!("user.signingkey={key}")]);
         }
         if let Some(identity) = &self.identity {
             command

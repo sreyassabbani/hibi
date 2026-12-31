@@ -56,7 +56,8 @@ pub struct Overview {
     pub error: Option<String>,
 }
 
-/// The newest commit by the repository's own identity.
+/// The newest commit a backup made: one by the identity backups commit with, or one that lists
+/// its files as they all do, made under an earlier name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastBackup {
     pub time: u64,
@@ -149,18 +150,28 @@ fn last_backup(repo: &Repo) -> Option<LastBackup> {
             "log",
             MAX_HISTORY,
             "--no-show-signature",
-            "--format=%ct%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%s",
+            "--format=%ct%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%s%x1f%b",
             "-z",
         ])
         .ok()
         .ok()?;
     fields(&out).find_map(|record| {
-        let parts: Vec<&str> = record.splitn(6, '\x1f').collect();
-        let [time, author, email, committer, committer_email, subject] = parts[..] else {
+        let parts: Vec<&str> = record.splitn(7, '\x1f').collect();
+        let [
+            time,
+            author,
+            email,
+            committer,
+            committer_email,
+            subject,
+            body,
+        ] = parts[..]
+        else {
             return None;
         };
         let ours = [author, committer] == [identity.name.as_str(); 2]
-            && [email, committer_email] == [identity.email.as_str(); 2];
+            && [email, committer_email] == [identity.email.as_str(); 2]
+            || body.starts_with("Affected files:");
         ours.then(|| LastBackup {
             time: time.parse().unwrap_or(0),
             subject: subject.to_owned(),

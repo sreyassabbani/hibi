@@ -8,6 +8,7 @@
 
 mod about;
 mod appearance;
+mod committer;
 mod dependencies;
 mod from_config;
 mod general;
@@ -167,6 +168,9 @@ pub struct Ui {
     pub confirm_hotkey_reset: bool,
     /// The list of settings that differ from the config file is showing.
     pub differences_open: bool,
+    /// The committer as it is being typed.
+    pub committer: TextEdit,
+    pub committer_error: Option<&'static str>,
     /// The settings search box and the result the person picked from it.
     pub search: TextEdit,
     pub picked: Option<(Section, String)>,
@@ -185,6 +189,10 @@ impl Ui {
     pub(crate) fn adopt(&mut self, prefs: Prefs) {
         let rekey = self.prefs.hotkeys != prefs.hotkeys
             || self.prefs.config().hotkeys != prefs.config().hotkeys;
+        if self.prefs.committer != prefs.committer {
+            self.committer = TextEdit::new(prefs.committer.as_deref().unwrap_or_default());
+            self.committer_error = None;
+        }
         self.prefs = prefs;
         if rekey {
             self.rekey();
@@ -202,6 +210,7 @@ impl Ui {
             menu_sent: (keymap.epoch, false, false, false),
             menu_log: log,
             keymap,
+            committer: TextEdit::new(prefs.committer.as_deref().unwrap_or_default()),
             prefs,
             forced: None,
             open: false,
@@ -231,6 +240,7 @@ impl Ui {
             hotkey_error: None,
             confirm_hotkey_reset: false,
             differences_open: false,
+            committer_error: None,
             search: TextEdit::new(""),
             picked: None,
             menu_slot: Rc::default(),

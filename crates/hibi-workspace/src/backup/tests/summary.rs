@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use super::super::{Blocker, Cancel, ChangeKind, End, LeftOut, Overview, Summary, now};
+use super::super::{Blocker, Cancel, ChangeKind, End, Identity, LeftOut, Overview, Summary, now};
 use super::{World, write};
 
 fn overview(world: &World, folder: &str) -> Box<Overview> {
@@ -180,4 +180,20 @@ fn stays_quick_and_bounded_with_thousands_of_files() {
     let started = Instant::now();
     assert_eq!(world.run().end, End::Pushed);
     eprintln!("run, 5000 files, 20 changed: {:?}", started.elapsed());
+}
+
+#[test]
+fn a_backup_made_under_an_earlier_name_is_still_the_last_one() {
+    let world = World::new();
+    world.write("note.md", "changed\n");
+    assert_eq!(world.run().end, End::Pushed);
+    let engine = world.engine().committer(Identity {
+        name: "Another Name".into(),
+        email: "another@example.invalid".into(),
+    });
+    let Summary::Repository(overview) = engine.summary(&Cancel::default()) else {
+        panic!("a repository");
+    };
+    assert!(overview.last.unwrap().subject.starts_with("vault backup: "));
+    assert_eq!(overview.identity.unwrap().name, "Another Name");
 }

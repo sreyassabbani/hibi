@@ -51,7 +51,7 @@ impl Home {
         state.config_file.path = Some(config);
         state.use_prefs(prefs);
         state.samples();
-        let mut rt = app(state).headless_runtime((1050.0, 760.0), Env::new(true, 2.0));
+        let mut rt = app(state).headless_runtime((1050.0, 1400.0), Env::new(true, 2.0));
         rt.frame(0.0);
         rt
     }
@@ -348,4 +348,41 @@ fn turning_backups_off_over_the_file_stops_them() {
     assert!(!crate::backups::enabled_for(&rt.state, Path::new(key)));
     assert!(has(&rt, "go-back-workspace.backups"));
     assert!(!notes.join(".hibi").exists());
+}
+
+#[test]
+fn the_committer_is_typed_on_the_general_page_over_the_file() {
+    let home = Home::new();
+    home.write(
+        "config.json",
+        &json!({"backups": {"committer": "Nix <n@local.invalid>"}}),
+    );
+    let mut rt = home.launch("config.json");
+    command(&mut rt, ',');
+    click(&mut rt, "settings-workspace");
+    assert!(has(&rt, "from-config-backups.committer"));
+    let type_in = |rt: &mut Runtime<State>, text: &str| {
+        click(rt, "committer");
+        command(rt, 'a');
+        rt.ime(rune::Ime::Commit(text.into()));
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(DT);
+    };
+    type_in(&mut rt, "Ada");
+    assert!(has(&rt, "committer-error"));
+    assert_eq!(
+        rt.state.ui.prefs.committer.as_deref(),
+        Some("Nix <n@local.invalid>")
+    );
+    type_in(&mut rt, "Ada <ada@local.invalid>");
+    assert!(!has(&rt, "committer-error"));
+    assert_eq!(
+        rt.state.ui.prefs.committer.as_deref(),
+        Some("Ada <ada@local.invalid>")
+    );
+    click(&mut rt, "go-back-backups.committer");
+    assert_eq!(rt.state.ui.committer.text, "Nix <n@local.invalid>");
 }

@@ -49,6 +49,12 @@ fn index() -> Vec<Entry> {
             "hidden types explorer",
         ),
         entry(
+            Section::Workspace,
+            "setting-committer",
+            "Committer for backups",
+            "git author name email commit",
+        ),
+        entry(
             Section::Dependencies,
             "setting-typst",
             "Typst",

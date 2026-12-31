@@ -207,6 +207,7 @@ pub(super) fn general(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>
         .gap(metrics::SPACE_5)
         .child(group(theme, "workspace-group", rows))
         .child(super::general::saving(s, theme, k, overlays))
+        .child(super::committer::section(s, theme, k))
 }
 
 /// Under a setting of the app: the folders that answer it differently, each a link to its page.

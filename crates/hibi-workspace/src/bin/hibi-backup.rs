@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use hibi_workspace::backup::{
-    Blocker, Cancel, End, Engine, Failure, HIBI_BACKUP, LeftOut, OpenNotes, PushProblem, Report,
-    Request, StatusResult, Trigger, now,
+    Blocker, Cancel, End, Engine, Failure, HIBI_BACKUP, Identity, LeftOut, OpenNotes, PushProblem,
+    Report, Request, StatusResult, Trigger, now, turned_off,
 };
 use hibi_workspace::daily::Zoned;
+use hibi_workspace::settings::{Committer, Config, Settings, preferences_path};
 
 const HELP: &str = "\
 hibi-backup: back a folder up with Git, as Hibi does
@@ -24,11 +25,16 @@ Hibi's lock and schedule, so the two never run at once. It backs up what is on d
 see what is typed in an open Hibi and not yet saved. Where the folder keeps a daily log, the
 change lists of finished days that have none are written first.
 
+It reads ~/.config/hibi/config.json and Hibi's settings on this Mac, and writes neither. From
+them come how often a backup is due, whether the folder keeps a daily log and who commits, and
+with --due, a folder whose backups are off is left alone.
+
 Options:
       --due              Do nothing, silently, unless a backup is due (for a timer)
   -m, --message <TEXT>   The commit's message
       --pull             Bring in the remote's commits first (for a login job)
       --allow-deletions  Back up although much of the folder is gone (not with --due)
+      --committer <WHO>  Commit as WHO, written \"Name <email>\"
       --notify           Show a macOS notification when a new problem turns up
   -h, --help             Show this help
   -V, --version          Show the version
@@ -53,6 +59,7 @@ struct Args {
     pull: bool,
     allow_deletions: bool,
     notify: bool,
+    committer: Option<Committer>,
 }
 
 enum Parsed {
@@ -70,6 +77,9 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
             .into_string()
             .map_err(|_| "The message isn’t valid text.".to_owned())
     };
+    let who = |value: &str| {
+        Committer::parse(value).ok_or_else(|| "--committer needs \"Name <email>\".".to_owned())
+    };
     while let Some(arg) = args.next() {
         let option = arg.to_str().filter(|arg| options && arg.starts_with('-'));
         match option {
@@ -84,10 +94,19 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
                 let value = args.next().ok_or("--message needs its text.")?;
                 out.message = Some(text(value)?);
             }
-            Some(other) => match other.strip_prefix("--message=") {
-                Some(value) => out.message = Some(value.to_owned()),
-                None => return Err(format!("Unknown option {other}.")),
-            },
+            Some("--committer") => {
+                let value = args.next().unwrap_or_default();
+                out.committer = Some(who(value.to_str().unwrap_or_default())?);
+            }
+            Some(other) => {
+                if let Some(value) = other.strip_prefix("--message=") {
+                    out.message = Some(value.to_owned());
+                } else if let Some(value) = other.strip_prefix("--committer=") {
+                    out.committer = Some(who(value)?);
+                } else {
+                    return Err(format!("Unknown option {other}."));
+                }
+            }
             None if out.folder.is_none() => out.folder = Some(arg.into()),
             None => return Err("Only one folder can be given.".to_owned()),
         }
@@ -148,10 +167,27 @@ fn main() -> ExitCode {
         }
     };
     let folder = args.folder.clone().unwrap_or_else(|| ".".into());
-    let engine = Engine::new(&folder).by(HIBI_BACKUP);
+    let mut settings = Settings::peek(
+        preferences_path(),
+        Config::load(Config::default_path().as_deref()),
+    );
+    // What the folder's own file can't say is reported by the run or not needed.
+    let _ = settings.read_workspace(&folder);
+    let mut engine = Engine::new(&folder)
+        .by(HIBI_BACKUP)
+        .configured(&settings, &folder);
+    if let Some(Committer { name, email }) = args.committer.clone() {
+        engine = engine.committer(Identity { name, email });
+    }
     // Woken every minute, so this is all that usually happens.
-    if args.due && !engine.may_be_due(now()) {
+    if args.due && (turned_off(&settings, &folder) || !engine.may_be_due(now())) {
         return ExitCode::SUCCESS;
+    }
+    if let Some(why) = &settings.config().broken {
+        say(
+            io::stderr(),
+            &format!("hibi-backup: The config file can’t be read. {why}"),
+        );
     }
 
     let cancel = Cancel::default();

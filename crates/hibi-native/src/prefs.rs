@@ -62,10 +62,7 @@ impl Prefs {
         if cfg!(test) {
             return None;
         }
-        if let Some(path) = std::env::var_os("HIBI_PREFS") {
-            return Some(path.into());
-        }
-        hibi_workspace::Recents::default_directory().map(|dir| dir.join("preferences.json"))
+        settings::preferences_path()
     }
 
     /// Reads the files of choices at `path`, with no config file.

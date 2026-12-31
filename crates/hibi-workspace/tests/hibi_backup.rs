@@ -704,3 +704,134 @@ fn lists_another_computer_wrote_are_pulled_before_any_are_written() {
     assert_eq!(world.read(&note).matches("- [[plan]]").count(), 1);
     assert_eq!(world.head(), world.remote_head());
 }
+
+/// The config file and Hibi's settings, where a job under this home finds them.
+impl World {
+    fn config(&self, json: &str) {
+        write(&self.home.join(".config/hibi/config.json"), json);
+    }
+
+    fn preferences(&self, json: &str) {
+        let data = self.home.join("Library/Application Support/Hibi Native");
+        write(&data.join("preferences.json"), json);
+    }
+
+    /// The last commit's author and committer.
+    fn who(&self) -> String {
+        self.git(
+            &self.mac(),
+            &["log", "-1", "--format=%an <%ae> | %cn <%ce>"],
+        )
+    }
+
+    fn key(&self) -> String {
+        self.mac().to_str().unwrap().to_owned()
+    }
+}
+
+#[test]
+fn the_config_file_says_who_commits_and_how_often() {
+    let world = World::new();
+    assert_eq!(world.run(&[]).code, Some(0));
+    let config = format!(
+        r#"{{"backups":{{"committer":"Nix Mac <mac@local.invalid>"}},"workspaces":{{{:?}:{{"backupMinutes":15}}}}}}"#,
+        world.key()
+    );
+    world.config(&config);
+    world.write("note.md", "changed\n");
+    // Due by the config file's interval, not yet by the status file's.
+    let mut status = world.status();
+    status.finished = now() - 1000;
+    status.next = Some(now() + 800);
+    status.write(&world.mac().join(".git")).unwrap();
+    let ran = world.run(&["--due"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(world.status().interval, 900);
+    world.overdue();
+    assert_eq!(world.run(&["--due"]).code, Some(0));
+    let name = "Nix Mac <mac@local.invalid>";
+    assert_eq!(world.who(), format!("{name} | {name}"));
+    // The command line has the last word, and nothing is written for the config or the settings.
+    world.write("note.md", "again\n");
+    let ran = world.run(&["--committer", "Cron <cron@local.invalid>"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let name = "Cron <cron@local.invalid>";
+    assert_eq!(world.who(), format!("{name} | {name}"));
+    assert_eq!(
+        fs::read_to_string(world.home.join(".config/hibi/config.json")).unwrap(),
+        config
+    );
+    assert!(!world.home.join("Library").exists());
+    assert_eq!(world.run(&["--committer=nobody"]).code, Some(2));
+    // Without one again, the repository's own.
+    world.config("{}");
+    world.write("note.md", "third\n");
+    assert_eq!(world.run(&[]).code, Some(0));
+    assert!(world.who().starts_with("Hibi Backup <x@local.invalid>"));
+}
+
+#[test]
+fn a_timer_leaves_a_folder_alone_once_its_backups_are_off() {
+    let world = World::new();
+    assert_eq!(world.run(&[]).code, Some(0));
+    world.write("note.md", "changed\n");
+    world.overdue();
+    let head = world.head();
+    let silent = |world: &World| {
+        let ran = world.run(&["--due"]);
+        assert_eq!((ran.code, ran.out.as_str()), (Some(0), ""), "{}", ran.err);
+    };
+    let key = world.key();
+    // Turned off in Settings.
+    world.preferences(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":false}}}}}}"#
+    ));
+    silent(&world);
+    // Turned off over a config file that says on.
+    world.config(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":true}}}}}}"#
+    ));
+    world.preferences(&format!(
+        r#"{{"overConfig":{{"workspaces":{{{key:?}:{{"backups":{{"config":true,"yours":false}}}}}}}}}}"#
+    ));
+    silent(&world);
+    // Said by the config file.
+    world.preferences("{}");
+    world.config(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":false}}}}}}"#
+    ));
+    silent(&world);
+    assert_eq!(world.head(), head);
+    // A person typing it still gets a backup.
+    assert_eq!(world.run(&[]).code, Some(0));
+    assert_ne!(world.head(), head);
+}
+
+#[test]
+fn another_committer_still_signs_with_the_same_key() {
+    let world = World::new();
+    let asked = world.home.join("asked");
+    let gpg = world.home.join("gpg");
+    script(
+        &gpg,
+        &format!(
+            "echo \"$@\" >> '{}'; cat >/dev/null; printf '\\n[GNUPG:] SIG_CREATED D\\n' >&2; \
+             printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'",
+            asked.display()
+        ),
+    );
+    world.git(&world.mac(), &["config", "commit.gpgsign", "true"]);
+    world.git(
+        &world.mac(),
+        &["config", "gpg.program", gpg.to_str().unwrap()],
+    );
+    world.write("note.md", "signed\n");
+    let ran = world.run(&["--committer", "Cron <cron@local.invalid>"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(world.who().starts_with("Cron"));
+    let asked_for = fs::read_to_string(&asked).unwrap();
+    assert!(
+        asked_for.contains("Hibi Backup <x@local.invalid>"),
+        "{asked_for}"
+    );
+}
