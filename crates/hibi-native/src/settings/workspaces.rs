@@ -270,6 +270,25 @@ fn switch(
         .key(key.to_owned())
 }
 
+/// What a folder's page calls the setting `name`.
+pub(super) fn label(name: &str) -> &str {
+    match name {
+        "keybindings" => "Keybindings",
+        "displayMath" => "Display math",
+        "justfileEnabled" => "Use justfile actions",
+        "buildRecipe" => Action::Build.label(),
+        "exportRecipe" => Action::Export.label(),
+        "cleanRecipe" => Action::Clean.label(),
+        "dailyNotes" => "Daily notes",
+        "dailyLog" => "Daily log",
+        "typst" => "Typst",
+        "tectonic" => "Tectonic",
+        "backups" => "Backups",
+        "backupMinutes" => "How often",
+        other => other,
+    }
+}
+
 /// The mark for one of `path`'s own settings.
 pub(crate) fn mark(s: &State, k: &Kit, path: &Path, name: &'static str, control: El) -> El {
     let place = Place::Workspace(workspace_key(path), name);
@@ -896,4 +915,14 @@ fn recipe_row(
         ui::case(low, desc),
         controls,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_folder_setting_has_a_name() {
+        for setting in hibi_workspace::settings::WORKSPACE {
+            assert_ne!(super::label(setting.key), setting.key, "{}", setting.key);
+        }
+    }
 }

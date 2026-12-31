@@ -9,7 +9,7 @@ use rune::{El, TextStyle, Tx, col, row, spacer, text};
 use rune_kit::{Button, Dialog, Kit};
 use serde_json::Value;
 
-use super::change;
+use super::{Section, change};
 use crate::session::State;
 use crate::workspace::folder_name;
 use crate::{SANS, color, commands, icons, ui};
@@ -112,14 +112,30 @@ fn go_back(s: &mut State, places: &[Place], tx: &mut Tx) {
     }
 }
 
-/// What to call a difference, as the file does.
-fn name(place: &Place) -> (String, Option<String>) {
+/// A difference as `config.json` spells it.
+fn raw_key(place: &Place) -> String {
     match place {
-        Place::General(key) => ((*key).to_owned(), None),
-        Place::Hotkey(command) => (id(place), commands::name(command).map(str::to_owned)),
-        Place::Workspace(folder, name) => {
-            ((*name).to_owned(), Some(folder_name(Path::new(folder))))
-        }
+        Place::Workspace(_, name) => (*name).to_owned(),
+        _ => id(place),
+    }
+}
+
+/// What Settings calls a difference, and the page or folder it belongs to.
+fn name(place: &Place) -> (String, String) {
+    let page = |section: Section| section.label().to_owned();
+    match place {
+        Place::General(key) => super::search::named(key).map_or_else(
+            || ((*key).to_owned(), String::new()),
+            |(section, label)| (label, page(section)),
+        ),
+        Place::Hotkey(command) => (
+            commands::name(command).map_or_else(|| id(place), str::to_owned),
+            page(Section::Hotkeys),
+        ),
+        Place::Workspace(folder, name) => (
+            super::workspaces::label(name).to_owned(),
+            folder_name(Path::new(folder)),
+        ),
     }
 }
 
@@ -161,12 +177,22 @@ pub(super) fn lines(s: &State, theme: &Colors) -> Option<El> {
         ));
     }
     if count > 0 {
-        let line = text(ui::case(low, count_line(count)))
+        // Not a call to action: muted until the pointer is on it.
+        let words = ui::case(low, count_line(count));
+        let under = if s.ui.differences_hovered {
+            color(theme.muted)
+        } else {
+            rune::Color::TRANSPARENT
+        };
+        let underline = rune::Span::new(0, words.len()).underline(under);
+        let line = text(words)
             .key("config-differences")
             .role("button")
             .focusable(true)
             .font(small)
-            .color(color(theme.accent))
+            .color(color(theme.muted))
+            .spans(vec![underline])
+            .on_hover_change(|s: &mut State, on, _: &mut Tx| s.ui.differences_hovered = on)
             .on_press(|s: &mut State, tx: &mut Tx| {
                 s.ui.differences_open = true;
                 tx.focus_when_shown("differences-close", false);
@@ -209,13 +235,28 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
     ) in found.iter().enumerate()
     {
         let (title, beside) = name(place);
-        let end = title.len();
-        let mut heading = row().gap(metrics::SPACE_2).child(
-            ui::code(text(title).font(crate::UI), 0..end, theme).key(format!("difference-{i}")),
-        );
-        if let Some(beside) = beside {
-            heading = heading.child(text(beside).font(small).color(color(theme.muted)));
-        }
+        let title = text(ui::case(low, title))
+            .key(format!("difference-{i}"))
+            .font(crate::UI)
+            .color(color(theme.ink))
+            .truncate()
+            .shrink()
+            .min_w(0.0)
+            // The key the file spells it with.
+            .help(raw_key(place))
+            .description(raw_key(place));
+        let beside = (!beside.is_empty()).then(|| {
+            text(ui::case(low, beside))
+                .key(format!("difference-{i}-page"))
+                .font(small)
+                .color(color(theme.muted))
+                .shrink_by(0.0)
+        });
+        let heading = row()
+            .gap(metrics::SPACE_2)
+            .items_baseline()
+            .child(title)
+            .children(beside);
         let words = format!(
             "{} {}. {} {}.",
             ui::case(low, "Your config file says"),

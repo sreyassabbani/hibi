@@ -160,6 +160,18 @@ fn one_list_holds_every_change_over_the_file() {
     );
     click(&mut rt, "config-differences");
     assert!(rt.state.modal());
+    // Named as Settings names it, with the file's spelling only in the tooltip.
+    assert_eq!(words(&rt, "difference-0"), "Status bar");
+    assert_eq!(words(&rt, "difference-0-page"), "Appearance");
+    assert_eq!(
+        help(&rt, "difference-0").as_deref(),
+        Some("window.statusBar")
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("window.statusBar"))
+    );
     assert_eq!(
         words(&rt, "difference-0-words"),
         "Your config file says off. Now on."

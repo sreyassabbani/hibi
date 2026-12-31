@@ -168,6 +168,8 @@ pub struct Ui {
     pub confirm_hotkey_reset: bool,
     /// The list of settings that differ from the config file is showing.
     pub differences_open: bool,
+    /// The pointer is on the line that opens that list.
+    differences_hovered: bool,
     /// The committer as it is being typed.
     pub committer: TextEdit,
     pub committer_error: Option<&'static str>,
@@ -240,6 +242,7 @@ impl Ui {
             hotkey_error: None,
             confirm_hotkey_reset: false,
             differences_open: false,
+            differences_hovered: false,
             committer_error: None,
             search: TextEdit::new(""),
             picked: None,

@@ -276,6 +276,53 @@ fn index() -> Vec<Entry> {
     entries
 }
 
+/// The row of its page that each general setting is, for naming a setting away from the page.
+const ROWS: [(&str, &str); 36] = [
+    ("colorscheme.mode", "mode-row"),
+    ("colorscheme.light", "light-row"),
+    ("colorscheme.dark", "dark-row"),
+    ("autosave.enabled", "setting-autosave-enabled"),
+    ("autosave.delay", "setting-autosave-delay"),
+    ("recovery.keep", "setting-keep-recovery"),
+    ("recovery.days", "setting-recovery-days"),
+    ("recovery.megabytes", "setting-recovery-megabytes"),
+    ("recovery.openAtLaunch", "setting-recovery-open"),
+    ("startup.reopenWorkspace", "setting-reopen-workspace"),
+    ("editor.spellCheck", "setting-spell-check"),
+    ("editor.inlineTitle", "setting-inline-title"),
+    ("editor.markdownMarkers", "setting-markdown-markers"),
+    ("editor.formattingToolbar", "setting-formatting-toolbar"),
+    ("editor.slashCommands", "setting-slash-commands"),
+    ("editor.keybindings", "setting-keybindings"),
+    ("editor.vimStartInInsert", "setting-modal-insert"),
+    ("editor.vimStatus", "setting-modal-status"),
+    ("editor.keepUndoHistory", "setting-keep-undo"),
+    ("editor.defaultView", "setting-default-view"),
+    ("editor.syncPreviewScrolling", "setting-sync-preview-scroll"),
+    ("editor.smoothCursor", "setting-smooth-cursor"),
+    ("editor.tabIndents", "setting-tab-indent"),
+    ("editor.indent", "setting-indent-unit"),
+    ("editor.padding", "setting-editor-padding"),
+    ("editor.tabLimit", "setting-tab-limit"),
+    ("workspace.showAllFiles", "setting-show-all-files"),
+    ("tools.typst", "setting-typst"),
+    ("tools.tectonic", "setting-tectonic"),
+    ("tools.pandoc", "setting-pandoc"),
+    ("window.statusBar", "setting-status-bar"),
+    ("window.focusOutlines", "setting-focus-outlines"),
+    ("window.lowercaseUi", "setting-lowercase-interface"),
+    ("window.hideMdExtensions", "setting-hide-md-extensions"),
+    ("window.hideMdIcons", "setting-hide-md-icons"),
+    ("backups.committer", "setting-committer"),
+];
+
+/// The page a general setting is on and what its row is called there.
+pub(super) fn named(key: &str) -> Option<(Section, String)> {
+    let (_, row) = ROWS.iter().find(|(setting, _)| *setting == key)?;
+    let entry = index().into_iter().find(|entry| entry.key == *row)?;
+    Some((entry.section, entry.label))
+}
+
 fn terms(s: &State) -> Vec<String> {
     s.ui.search
         .text
@@ -384,4 +431,17 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hibi_workspace::settings::GENERAL;
+
+    #[test]
+    fn every_setting_a_person_chooses_has_a_name() {
+        for row in GENERAL.iter().filter(|row| !row.setting.state) {
+            assert!(named(row.setting.key).is_some(), "{}", row.setting.key);
+        }
+    }
 }
