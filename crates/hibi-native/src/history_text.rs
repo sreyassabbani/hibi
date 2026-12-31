@@ -242,7 +242,10 @@ fn copies(text: &str, stretch: &str) -> usize {
     if found.len() == PLACES {
         return PLACES;
     }
-    found.into_iter().filter(|&at| starts_line(&text, at)).count()
+    found
+        .into_iter()
+        .filter(|&at| starts_line(&text, at))
+        .count()
 }
 
 /// The start of the line before the one `at` is in, or of its own line when `at` is inside it.

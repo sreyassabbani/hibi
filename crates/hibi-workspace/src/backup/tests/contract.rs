@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 use super::super::lock::Lock;
 use super::super::stage::looks_secret;
 use super::super::{CommandError, Status, StatusResult, now, parse_command};
+use super::World;
 use crate::testing::TempDir;
 
 fn status(dir: &TempDir, text: &str) -> Option<Status> {
@@ -296,4 +297,23 @@ fn secrets_are_told_by_name_or_first_line() {
     ] {
         assert!(!looks_secret(path, head), "{path}");
     }
+}
+
+#[test]
+fn turning_backups_on_waits_a_whole_interval_and_leaves_another_tool_alone() {
+    let world = World::new();
+    let engine = world.engine().every(900);
+    let now = now();
+    assert!(engine.due(now));
+    engine.postpone(now).unwrap();
+    assert!(!engine.due(now + 899));
+    assert!(engine.due(now + 900));
+
+    let git_dir = engine.git_dir().unwrap();
+    let mut theirs = Status::read(&git_dir).unwrap();
+    theirs.by = "weft-sync".to_owned();
+    theirs.next = Some(now + 60);
+    theirs.write(&git_dir).unwrap();
+    engine.postpone(now).unwrap();
+    assert_eq!(Status::read(&git_dir), Some(theirs));
 }

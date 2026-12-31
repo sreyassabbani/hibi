@@ -12,8 +12,8 @@ use super::repo::{OpenError, Repo, fields};
 use super::stage::{self, Plan, StageError, Staged};
 use super::status::due;
 use super::{
-    Backup, Blocker, Cancel, DEFAULT_INTERVAL, End, Failure, HIBI, LeftOut, PushProblem, Report,
-    Request, Saved, Status, StatusResult, Summary, Trigger, now,
+    Backup, Blocker, Cancel, DEFAULT_INTERVAL, End, Failure, HIBI, LeftOut, OpenNotes, PushProblem,
+    Report, Request, Status, StatusResult, Summary, Trigger, now,
 };
 
 /// The identity to suggest for a repository that has none.
@@ -113,6 +113,38 @@ impl Engine {
     pub fn due(&self, now: u64) -> bool {
         self.git_dir()
             .is_some_and(|git_dir| self.scheduled(&git_dir, now).is_ok())
+    }
+
+    /// Puts the first scheduled run a whole interval away, as when backups are turned on, so
+    /// that nothing is committed or pushed before the person has looked at the settings. Leaves
+    /// another tool's schedule alone, and a killed run's repair still doesn't wait.
+    pub fn postpone(&self, now: u64) -> io::Result<()> {
+        let Some(git_dir) = self.git_dir() else {
+            return Ok(());
+        };
+        let before = Status::read(&git_dir);
+        if before
+            .as_ref()
+            .is_some_and(|status| status.other_tool(now).is_some())
+        {
+            return Ok(());
+        }
+        let mut status = before
+            .filter(|status| status.by == HIBI)
+            .unwrap_or_else(|| Status {
+                version: 1,
+                by: HIBI.to_owned(),
+                interval: self.interval,
+                started: 0,
+                finished: 0,
+                next: None,
+                result: None,
+                reason: None,
+                message: String::new(),
+            });
+        status.interval = self.interval;
+        status.next = Some(now + self.interval);
+        status.write(&git_dir)
     }
 
     fn scheduled(&self, git_dir: &Path, now: u64) -> Result<(), End> {
@@ -350,7 +382,7 @@ impl Engine {
 }
 
 impl Backup for Engine {
-    fn run(&self, _saved: Saved, request: &Request) -> Report {
+    fn run(&self, _notes: OpenNotes, request: &Request) -> Report {
         let repo = match Repo::open(self) {
             Ok(repo) => repo,
             Err(OpenError::GitMissing) => return Report::new(End::Blocked(Blocker::GitMissing)),

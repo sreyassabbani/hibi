@@ -1458,3 +1458,28 @@ fn the_tint_glides_between_tabs_that_have_arrived() {
     let new = format!("t-{}", rt.state.active.unwrap().key());
     assert!((at(&rt) - rect(&rt, &new)[0]).abs() < 1.0);
 }
+
+/// Two parts sharing a wake key cancel and overwrite each other's timers.
+#[test]
+fn every_wake_key_is_its_own() {
+    fn visit(dir: &std::path::Path, seen: &mut std::collections::HashMap<String, String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                visit(&path, seen);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                // Split so that this test doesn't find itself.
+                for found in source.split(concat!("WakeKey::", "new(")).skip(1) {
+                    let key = found.split(')').next().unwrap().to_owned();
+                    let file = path.display().to_string();
+                    if let Some(other) = seen.insert(key.clone(), file.clone()) {
+                        panic!("{key} is used by both {other} and {file}");
+                    }
+                }
+            }
+        }
+    }
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    visit(&source, &mut Default::default());
+}

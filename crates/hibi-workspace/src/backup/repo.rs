@@ -319,7 +319,9 @@ fn copy_keeping_time(from: &Path, to: &Path) -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(err) => return Err(err),
     };
-    fs::copy(from, to)?;
+    // Not `fs::copy`, which clones the file on macOS and so tells whoever watches the repository
+    // that its index changed.
+    fs::write(to, fs::read(from)?)?;
     fs::File::options().write(true).open(to)?.set_modified(time)
 }
 

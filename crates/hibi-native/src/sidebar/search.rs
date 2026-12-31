@@ -31,7 +31,7 @@ use crate::{UI, color, icons, ui};
 const QUERY: &str = "workspace-search-query";
 const RESULTS: &str = "workspace-search-results";
 pub(crate) const DEBOUNCE: f64 = 0.06;
-const SEARCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x4849_4254);
+const SEARCH_WAKE: rune::WakeKey = rune::WakeKey::new(0x4849_4264);
 pub(crate) const LINE_NUMBER: TextStyle =
     TextStyle::new(type_scale::XS, 400.0).family(Family::Named(type_scale::FONT_MONO));
 const MAX_HITS: usize = 500;

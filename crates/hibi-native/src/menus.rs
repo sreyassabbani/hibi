@@ -38,6 +38,8 @@ pub enum Target {
     Title(usize),
     /// A folder in the list of known workspaces.
     Workspace(PathBuf),
+    /// A file left out of backups because it looks like a secret, by its path from the root.
+    BackupSecret(String),
 }
 
 /// A question an action asks before it runs.
@@ -777,6 +779,15 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
                 })
                 .collect(),
         ),
+        Target::BackupSecret(path) => {
+            let path = path.clone();
+            (
+                "File left out of backups".into(),
+                vec![item("backup-include", "Back up anyway", move |s, tx| {
+                    crate::backups::include(s, path.clone(), tx)
+                })],
+            )
+        }
         Target::RightSidebar => (
             "Right sidebar views".into(),
             std::iter::once(item("no-right-view", "No view", |s, tx| {

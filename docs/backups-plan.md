@@ -62,7 +62,9 @@ and offers to use it. "Back up now" with the built-in engine still works then, a
 ## A run
 
 1. Save open notes of that workspace. If one can't be saved or conflicts with disk, stop and say so.
-   (The engine can't be run without the proof that this happened, `Saved`.)
+   With autosave off, only "Back up now" saves: a scheduled run holds what is on disk, and what
+   wasn't saved stays unsaved and listed as changed. (The engine can't be run without saying which
+   happened, `OpenNotes`.)
 2. Take the lock. Stop, with a message, if a merge, rebase, cherry-pick, revert or bisect is under way,
    HEAD is detached, files are marked conflicted, or an `index.lock` persists.
 3. Stage into a **private copy of the index** and commit from it, then bring the real index up to the
@@ -101,16 +103,18 @@ hooks and signature). Never force-push, reset, stash, clean or discard.
 
 - A left sidebar view beside Workspace, with its own Lucide icon. It is there only when the workspace
   has backups on. The minimum and default width grow so every title bar button fits beside the traffic
-  lights.
+  lights. (Built as: the minimum grows only while the open workspace has backups on.)
 - **Split button.** The wide part backs up now. The chevron at its right, part of the same control,
   opens a small popover with one field, `Message (optional)`; Return backs up with it and Escape closes
   it. The text is kept if the run fails and cleared when it commits. A backup with a message shows as
   a named row in Version History, which needs no work: it is what `is_automatic` already means.
 - **The list** is what the next backup will hold: changed, new, renamed and deleted files by display name,
-  folder as muted path when names repeat, with line counts. No staging. Clicking a note opens its
+  folder as muted path when names repeat, with line counts. A file that won't be backed up says
+  `left out` where the counts go, and its tooltip says why. No staging. Clicking a note opens its
   Version History at Now, which is this diff. A file that isn't a note opens as it does in the tree;
   a deleted one opens nothing and says so in its tooltip. Unsaved edits count as changes.
-- **States**, one line each, in place, never a dialog: backing up; nothing to back up; next time;
+- **States**, one line each, in place, never a dialog (the one exception: "Back up now" asks first about a
+  mass deletion): backing up; nothing to back up; next time;
   `2 backups not pushed` with why (offline, sign-in, rejected); a conflict, or a merge under way, with
   what to do; Git isn't installed; not a repository, with a button to make one; no upstream (`Saved on
   this Mac only`). Healthy states are muted, trouble is in the status color.
@@ -122,8 +126,11 @@ hooks and signature). Never force-push, reset, stash, clean or discard.
 ## Settings and shortcut
 
 - Workspaces settings get a `Backups` switch after Daily log. On, it shows how often (15, 30, 60 min;
-  default 30), and `Run by`: Hibi or a command. When a contract file from another tool exists, turning
+  default 30), and `Run by`: Hibi or a command. These are kept in Hibi's preferences on this Mac, not in
+  the workspace, so a cloned folder never starts pushing. When a contract file from another tool exists, turning
   the switch on picks the command option and explains it.
+- Turning backups on, or choosing Hibi over a command, puts the first scheduled run a whole interval
+  away, so nothing is pushed before the settings have been looked at.
 - **⌘G**: with the left sidebar open and backups on for this workspace, it shows the Backups view.
   Otherwise it opens Version History for the note, as before. Pressed while the Backups view is
   already showing, it goes back to the view that was there before, like the other view shortcuts do. The
@@ -138,7 +145,7 @@ hooks and signature). Never force-push, reset, stash, clean or discard.
   asks first. Agreeing covers the count that was shown and no more. A command is told it in
   `HIBI_BACKUP_DELETIONS`, and a scheduled job that follows the contract holds the same way.
 - Files over GitHub's 100 MB limit block every later push: leave such a file out of the run, list it as
-  `too large to back up`, and go on.
+  `left out`, too large, and go on.
 - New files that look like secrets (`.env`, private keys) are left out and listed with the reason, until
   they are ignored or backed up on purpose from their menu.
 - The workspace is a subfolder of a repository: back up only that folder (`git add -A -- <folder>`), and

@@ -50,6 +50,20 @@ impl Stored<TypstMath> for bool {
     }
 }
 
+impl Stored for Option<u32> {
+    fn read(value: &Value) -> Option<Self> {
+        value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .map(Some)
+    }
+
+    fn write(&self) -> Value {
+        self.map_or(Value::Null, Value::from)
+    }
+}
+
 impl Stored for Option<String> {
     fn read(value: &Value) -> Option<Self> {
         value
@@ -174,6 +188,13 @@ settings! {
     local {
         typst: Option<PathBuf> = None, "typst";
         tectonic: Option<PathBuf> = None, "tectonic";
+        /// Git backups. All of them are about this Mac: a cloned folder must not start
+        /// pushing, or name a program to run.
+        backups: bool = false, "backups";
+        /// Minutes between runs, when it isn't 30.
+        backup_minutes: Option<u32> = None, "backupMinutes";
+        backup_by_command: bool = false, "backupByCommand";
+        backup_command: Option<String> = None, "backupCommand";
     }
 }
 

@@ -260,6 +260,7 @@ pub struct State {
     pub suggest: crate::suggest::Menu,
     pub wiki_ranking: RefCell<crate::wiki_menu::Ranking>,
     pub daily: crate::daily::Daily,
+    pub backups: crate::backups::Backups,
     pub block_drag: crate::block_drag::Ui,
     /// Only the note shows: no sidebar, tabs or status bar.
     pub zen: bool,
@@ -322,6 +323,7 @@ impl State {
             suggest: Default::default(),
             wiki_ranking: Default::default(),
             daily: Default::default(),
+            backups: Default::default(),
             zen: false,
             ui: Ui::new(Prefs::default()),
             error: None,
@@ -408,6 +410,7 @@ impl State {
             || self.export.dialog.is_some()
             || self.modes.command_open()
             || self.ui.word_count_open
+            || self.backups.confirm.is_some()
     }
 
     pub fn toggle_zen(&mut self, tx: &mut Tx) {

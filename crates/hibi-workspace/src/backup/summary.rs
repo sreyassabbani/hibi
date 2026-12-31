@@ -46,6 +46,8 @@ pub struct Overview {
     pub changes: Vec<Change>,
     /// All the changes, when there are too many to list.
     pub total: usize,
+    /// How many of them the backup leaves out.
+    pub left_out: usize,
     /// So many files are gone that a run is held until a person agrees.
     pub gone: Option<Gone>,
     pub status: Option<Status>,
@@ -92,6 +94,9 @@ pub fn summary(engine: &Engine, cancel: &Cancel) -> Summary {
         Err(OpenError::Unusable(why)) => return Summary::Unusable(why),
     };
     repo.hooks = false;
+    // Git otherwise rewrites the index as it looks, which whoever watches the repository would
+    // take for a change and look again.
+    repo.env.push(("GIT_OPTIONAL_LOCKS".into(), "0".into()));
     let branch = repo
         .git()
         .args(["symbolic-ref", "-q", "--short", "HEAD"])
@@ -114,6 +119,7 @@ pub fn summary(engine: &Engine, cancel: &Cancel) -> Summary {
         last: last_backup(&repo),
         changes: Vec::new(),
         total: 0,
+        left_out: 0,
         gone: None,
         status: Status::read(&repo.git_dir),
         identity: repo.identity.clone(),
@@ -124,6 +130,7 @@ pub fn summary(engine: &Engine, cancel: &Cancel) -> Summary {
             Ok((mut changes, gone)) => {
                 overview.gone = gone;
                 overview.total = changes.len();
+                overview.left_out = changes.iter().filter(|c| c.left_out.is_some()).count();
                 changes.truncate(MAX_LISTED);
                 overview.changes = changes;
             }

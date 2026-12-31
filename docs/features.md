@@ -157,7 +157,9 @@ file that changed again before rollback).
 
 Drag the inner edge of the left or right sidebar to resize it between 152 and
 480 pt (keeping room for the editor in narrow windows), double-click the edge to
-reset it to 256 pt, or drag 48 pt past the minimum to collapse it. The splitter
+reset it to 256 pt, or drag 48 pt past the minimum to collapse it. In a
+workspace with backups the left sidebar is at least 283 pt, so the extra button
+fits; a narrower saved width is kept for other workspaces. The splitter
 also accepts keyboard focus (`←`/`→`, `⇧` for larger steps, `Home`, `End` and
 `Enter` to reset), and both widths are saved in `preferences.json`.
 
@@ -270,10 +272,44 @@ In the formatted view the lists show under small **Created**, **Modified** and
 **Deleted** labels, and empty ones don't show. Put the caret in a list to see its
 source. This applies to any note with these blocks.
 
+## Backups
+
+Turn on **Backups** on a workspace's page in Settings. It is off by default and
+the setting stays on this Mac, so a folder from someone else never starts
+pushing by itself. While Hibi is open, the workspace is committed and pushed
+every 15, 30 or 60 minutes, and shortly after launch if a run is overdue. The
+first run comes a whole period after you turn backups on. The
+workspaces in your recent list that have backups on are included, not only the
+open one.
+
+The sidebar gains a **Backups** view. It shows when the next run is, what it
+will hold (unsaved typing counts), and one line when something is wrong: not
+pushed and why, a conflict, a merge under way, or no repository, with a button
+to make one. A dot on its button says there is trouble while it is closed.
+**Back up now** runs at once; the chevron beside it takes a message, which
+becomes a named version in History. Click a note to open its history; a deleted
+file opens nothing.
+
+Open notes are saved first. With autosave off only **Back up now** saves them: a
+scheduled run backs up what is on disk, and unsaved notes stay unsaved and stay
+listed. A scheduled run waits while you are typing or composing, and stops if a
+note that it had to save can't be. A conflict with
+the remote merges nothing. A file that looks like a secret, is over 100 MB or is
+an embedded repository is listed as `left out`, with why in its tooltip; a secret
+can be included from its menu. When more than 20
+files and more than a quarter of the workspace are gone, nothing is committed
+until you agree. Quitting lets a commit finish and leaves the push for next
+time.
+
+**Run by** a command runs your own program for **Back up now** instead, never on
+a schedule, with a typed message in `HIBI_BACKUP_MESSAGE`. If another tool is
+already backing the repository up, Hibi says so and doesn't schedule.
+
 ## History and recovery
 
 **File → History** (⌘G, or **Version history…** from a file, tab, or page title's
-right-click menu) opens **Versions** and the **Undo tree** in a large panel, with
+right-click menu; in a workspace with backups, ⌘G with the left sidebar open
+shows the Backups view instead, and pressed again goes back) opens **Versions** and the **Undo tree** in a large panel, with
 a filter field and a red/green diff preview. **Versions** is one timeline, newest
 first: **Now** (the note as it is, unsaved edits included), then Git commits,
 saved versions and undo checkpoints together, one line each. A commit with a
@@ -394,7 +430,7 @@ window commands.
 
 Workspaces are listed at the foot of the Settings sidebar. Pick one, or
 right-click a workspace and choose **Workspace settings…**. Its page has daily
-notes, the language of `$$` blocks, the justfile choices and what it answers
+notes, backups, the language of `$$` blocks, the justfile choices and what it answers
 differently from the app, such as keybindings or a compiler. Keybindings, math
 and justfile choices are saved in the folder, in `.hibi/workspace.json`, so they
 travel with it. Compiler overrides stay on this Mac: a folder never chooses

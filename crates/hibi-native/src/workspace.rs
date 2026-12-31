@@ -434,6 +434,7 @@ impl State {
                 note.conflict = None;
                 note.edited_at = None;
                 note.save_failed = false;
+                self.backups.changed();
                 self.error = archive
                     .and_then(|before| {
                         let after = self.history.after(path, &note.original, automatic)?;
@@ -654,6 +655,7 @@ impl State {
         }
         self.search.invalidate();
         self.daily.changed_on_disk();
+        self.backups.changed();
         self.wiki_ranking.take();
         // The search view refreshes its results on the next poll.
         let mut visible = self.showing(View::Search) || self.showing(View::Tags);

@@ -384,6 +384,13 @@ impl History {
         })
     }
 
+    /// Where the passage History is narrowed to stands in its note.
+    #[cfg(test)]
+    pub fn passage_now(&self) -> Option<std::ops::Range<usize>> {
+        let scope = self.panel.as_ref()?.scope.as_ref();
+        scope.map(selection::Scope::range)
+    }
+
     /// The phrases marked in the diff: in its removed lines, then in the rest.
     #[cfg(test)]
     pub fn marked(&self) -> (Vec<String>, Vec<String>) {

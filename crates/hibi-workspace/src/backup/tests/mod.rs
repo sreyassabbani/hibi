@@ -3,6 +3,7 @@
 
 mod contract;
 mod held;
+mod review;
 mod run;
 mod summary;
 mod sync;
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::{Backup, Engine, Report, Request, Saved, Trigger};
+use super::{Backup, Engine, OpenNotes, Report, Request, Trigger};
 use crate::testing::TempDir;
 
 pub(super) const NAME: &str = "Hibi Backup";
@@ -238,7 +239,7 @@ pub(super) fn engine_at(home: &Path, folder: &Path) -> Engine {
 }
 
 pub(super) fn back_up(engine: &Engine, request: &Request) -> Report {
-    engine.run(Saved::after::<()>(Ok(())).unwrap(), request)
+    engine.run(OpenNotes::saved::<()>(Ok(())).unwrap(), request)
 }
 
 pub(super) fn write(path: &Path, text: &str) {

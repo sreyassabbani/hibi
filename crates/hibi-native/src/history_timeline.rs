@@ -842,14 +842,14 @@ fn weekday(day: i64) -> &'static str {
     ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][day.rem_euclid(7) as usize]
 }
 
-fn month(month: u32) -> &'static str {
+pub(crate) fn month(month: u32) -> &'static str {
     [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ][(month as usize).saturating_sub(1) % 12]
 }
 
 /// `7:11 PM`.
-fn time_of_day(civil: Civil) -> String {
+pub(crate) fn time_of_day(civil: Civil) -> String {
     let hour = match civil.hour % 12 {
         0 => 12,
         hour => hour,

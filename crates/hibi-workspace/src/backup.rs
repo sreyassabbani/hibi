@@ -52,20 +52,28 @@ pub fn now() -> u64 {
 /// Something that can back a workspace up: Hibi's [`Engine`], or a [`CommandBackup`].
 pub trait Backup: Send + Sync {
     /// Runs one backup. Blocks until it ends.
-    fn run(&self, saved: Saved, request: &Request) -> Report;
+    fn run(&self, notes: OpenNotes, request: &Request) -> Report;
 }
 
-/// Proof that the workspace's open notes reached disk, which a run needs.
+/// What was settled about the workspace's open notes, which a run needs: it backs up what is on
+/// disk, so somebody has to have decided what is there.
 ///
-/// Save on the UI thread, hand the result to [`Saved::after`], and send this to the thread that
-/// runs. When a note can't be saved or conflicts with disk, there is no proof and so no run.
+/// Settle it on the UI thread and send this to the thread that runs. When a note that had to be
+/// saved can't be, or conflicts with disk, there is nothing to send and so no run.
 #[derive(Debug)]
-pub struct Saved(());
+pub struct OpenNotes(());
 
-impl Saved {
-    /// `saving` is what saving every open note of the workspace came to. No open note is `Ok(())`.
-    pub fn after<E>(saving: Result<(), E>) -> Result<Self, E> {
+impl OpenNotes {
+    /// The notes were to be saved first. `saving` is what saving every open note of the workspace
+    /// came to. No open note is `Ok(())`.
+    pub fn saved<E>(saving: Result<(), E>) -> Result<Self, E> {
         saving.map(|()| Self(()))
+    }
+
+    /// The notes stay as they are, because the person saves by hand and didn't ask for this run.
+    /// It backs up what is on disk, without what they haven't saved.
+    pub fn kept_unsaved() -> Self {
+        Self(())
     }
 }
 

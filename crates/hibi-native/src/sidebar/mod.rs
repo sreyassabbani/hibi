@@ -7,7 +7,9 @@ pub mod resize;
 pub mod search;
 
 use hibi_theme::{Colors, metrics, motion, type_scale};
-use rune::{Cx, El, Icon, PointerPress, ScrollSpec, TextStyle, Tx, col, icon, row, spacer, text};
+use rune::{
+    Cx, El, Icon, PointerPress, ScrollSpec, TextStyle, Tx, col, el, icon, row, spacer, text,
+};
 use rune_kit::{
     Kit,
     shell::{Sidebar, SidebarRow},
@@ -37,15 +39,18 @@ pub enum View {
     Backlinks,
     Search,
     Tags,
+    Backups,
 }
 
 impl View {
-    pub const ALL: [Self; 5] = [
+    /// The title bar's buttons, in order. Backups shows only for a workspace that has them on.
+    pub const ALL: [Self; 6] = [
         Self::Workspace,
         Self::Workspaces,
         Self::Outline,
         Self::Backlinks,
         Self::Search,
+        Self::Backups,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,6 +61,7 @@ impl View {
             Self::Backlinks => "Backlinks",
             Self::Search => "Search",
             Self::Tags => "Tags",
+            Self::Backups => "Backups",
         }
     }
 
@@ -67,6 +73,7 @@ impl View {
             Self::Backlinks => "view-backlinks",
             Self::Search => "view-search",
             Self::Tags => "view-tags",
+            Self::Backups => "view-backups",
         }
     }
 
@@ -88,6 +95,7 @@ impl View {
             Self::Backlinks => &icons::LINK,
             Self::Search => &icons::SEARCH,
             Self::Tags => &icons::TAG,
+            Self::Backups => &icons::CLOUD_BACKUP,
         }
     }
 }
@@ -112,6 +120,11 @@ pub fn show(s: &mut State, view: View, tx: &mut Tx) {
     {
         s.right_view = None;
     }
+    if view == View::Backups && s.view != View::Backups {
+        s.backups.previous = s.view;
+        s.backups.changed();
+    }
+    s.backups.popover = false;
     s.view = view;
     if matches!(view, View::Search | View::Tags) {
         search::shown(s, view == View::Tags, tx);
@@ -198,7 +211,7 @@ pub fn controls(s: &State, k: &Kit) -> El {
         .label("Sidebar views")
         .gap(1.0)
         .center_y()
-        .children(View::ALL.map(|view| {
+        .children(shown_views(s).map(|view| {
             let label = match view {
                 View::Workspace => commands::with_shortcut(s, view.label(), "show-files"),
                 View::Search | View::Backlinks => {
@@ -209,16 +222,49 @@ pub fn controls(s: &State, k: &Kit) -> El {
                     };
                     commands::with_shortcut(s, view.label(), id)
                 }
+                View::Backups => commands::with_shortcut(s, view.label(), "history"),
                 _ => view.label().to_owned(),
             };
-            tool(view.key(), &label, view.icon(), s.view == view, k)
-                .on_press(move |s: &mut State, tx: &mut Tx| show(s, view, tx))
+            let button = tool(view.key(), &label, view.icon(), s.view == view, k)
+                .on_press(move |s: &mut State, tx: &mut Tx| show(s, view, tx));
+            match crate::backups::panel::attention(s).filter(|_| view == View::Backups) {
+                Some(level) => button.child(attention_dot(level, s, k)),
+                None => button,
+            }
         }))
+}
+
+fn shown_views(s: &State) -> impl Iterator<Item = View> {
+    let backups = crate::backups::enabled(s);
+    View::ALL
+        .into_iter()
+        .filter(move |&view| view != View::Backups || backups)
+}
+
+/// Trouble in a view that is closed.
+fn attention_dot(level: crate::backups::Level, s: &State, k: &Kit) -> El {
+    let theme = &s.ui.scheme(true).colors;
+    let ink = match level {
+        crate::backups::Level::Danger => color(theme.status_danger),
+        _ => color(theme.status_warning),
+    };
+    let _ = k;
+    el().key("backup-attention")
+        .absolute(17.0, 4.0)
+        .size(6.0, 6.0)
+        .radius(3.0)
+        .fill(ink)
+        .label("Backups need attention")
 }
 
 pub fn sidebar(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
     let width = resize::width(s, cx, Side::Left);
-    let (title, buttons, body) = match s.view {
+    // Switching to a workspace without backups leaves its view.
+    let view = match s.view {
+        View::Backups if !crate::backups::enabled(s) => View::Workspace,
+        view => view,
+    };
+    let (title, buttons, body) = match view {
         View::Workspace => files(s, theme, k),
         View::Workspaces => (
             "Workspaces".into(),
@@ -245,8 +291,8 @@ pub fn sidebar(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
             scroll(backlinks::view(s, k)),
         ),
         View::Search | View::Tags => (
-            s.view.label().into(),
-            (s.view == View::Search)
+            view.label().into(),
+            (view == View::Search)
                 .then(|| {
                     tool(View::Tags.key(), "Tags", View::Tags.icon(), false, k).on_press(show_tags)
                 })
@@ -254,11 +300,16 @@ pub fn sidebar(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
                 .collect(),
             search::view(s, theme, k),
         ),
+        View::Backups => (
+            view.label().into(),
+            crate::backups::panel::header(s, theme),
+            crate::backups::panel::view(s, theme, k),
+        ),
     };
     // The moving clip reveals a full-size pane. Never fade a new subtree over the window clear colour.
     let lower = s.ui.prefs.lowercase_ui;
     let mut pane = Sidebar::new()
-        .label(ui::case(lower, s.view.label()))
+        .label(ui::case(lower, view.label()))
         .inset(0.0)
         .header_padding(metrics::SPACE_2, metrics::SPACE_1)
         .header(heading(&ui::case(lower, title), buttons, k))

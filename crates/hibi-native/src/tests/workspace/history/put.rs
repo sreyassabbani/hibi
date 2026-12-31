@@ -5,7 +5,7 @@ use super::two::{chosen, shift_click};
 use super::*;
 
 /// The change buttons, top to bottom: key, and whether it can be pressed.
-fn buttons(rt: &Runtime<State>) -> Vec<(String, bool)> {
+pub(super) fn buttons(rt: &Runtime<State>) -> Vec<(String, bool)> {
     let mut found: Vec<(f32, String, bool)> = rt
         .elements()
         .into_iter()

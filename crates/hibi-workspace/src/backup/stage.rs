@@ -168,9 +168,14 @@ pub fn scan(
 
     let mut plan = Plan::default();
     let mut paths = BTreeMap::new();
+    // Taken out of the index, and the untracked files still to be seen there.
+    let (mut unstaged, mut untracked) = (BTreeSet::new(), BTreeSet::new());
     for record in fields(&out) {
         let (path, new) = match record.split_once(' ') {
-            Some(("?", path)) => (path.to_owned(), true),
+            Some(("?", path)) => {
+                untracked.insert(path.to_owned());
+                (path.to_owned(), true)
+            }
             Some(("1", rest)) => {
                 let parts: Vec<&str> = rest.splitn(8, ' ').collect();
                 let [_, sub, head_mode, index_mode, tree_mode, _, _, path] = parts[..] else {
@@ -184,6 +189,9 @@ pub fn scan(
                     );
                     continue;
                 }
+                if parts[0].starts_with('D') {
+                    unstaged.insert(path.to_owned());
+                }
                 (path.to_owned(), head_mode == "000000")
             }
             Some(("u", _)) => return Err(StageError::Blocked(Blocker::Conflicted)),
@@ -192,6 +200,14 @@ pub fn scan(
         // The same path is listed twice when it left the index but not the folder.
         let was_new = paths.entry(path).or_insert(new);
         *was_new &= new;
+    }
+
+    // Someone took these out of the index and ignored them, as `git rm --cached` does, so
+    // `git add -A` would leave them out too. Adding them again could publish a secret.
+    for path in unstaged.difference(&untracked) {
+        if paths.remove(path).is_some() {
+            plan.remove.insert(path.clone());
+        }
     }
 
     let (renamed, clashing) = compare_case(repo, index)?;

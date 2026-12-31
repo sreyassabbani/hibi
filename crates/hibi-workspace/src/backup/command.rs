@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::process::{self, Scratch};
 use super::repo::{Repo, quiet_env};
 use super::{
-    Backup, End, Engine, Failure, PushProblem, Report, Request, Saved, Status, StatusResult,
+    Backup, End, Engine, Failure, OpenNotes, PushProblem, Report, Request, Status, StatusResult,
     Trigger, now,
 };
 
@@ -120,7 +120,7 @@ impl CommandBackup {
 impl Backup for CommandBackup {
     /// Cancelling doesn't stop a command once started, since stopping it part way could leave
     /// its work half done. It leads its own process group, so it outlives Hibi.
-    fn run(&self, _saved: Saved, request: &Request) -> Report {
+    fn run(&self, _notes: OpenNotes, request: &Request) -> Report {
         if request.trigger == Trigger::Scheduled {
             return Report::new(End::NotDue);
         }

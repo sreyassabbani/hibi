@@ -620,12 +620,18 @@ fn toggle_row(
 }
 
 /// A row of the grouped card: label and description on the left, the control on the right.
-fn setting(theme: &Colors, key: &str, label: &str, description: String, control: El) -> El {
+pub(crate) fn setting(
+    theme: &Colors,
+    key: &str,
+    label: &str,
+    description: String,
+    control: El,
+) -> El {
     let detail = (!description.is_empty()).then(|| detail_text(theme, description));
     setting_with_detail(theme, key, label, detail, control)
 }
 
-fn detail_text(theme: &Colors, value: impl Into<String>) -> El {
+pub(crate) fn detail_text(theme: &Colors, value: impl Into<String>) -> El {
     text(value.into())
         .font(TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(16.8))
         .color(color(theme.muted))
@@ -661,7 +667,7 @@ fn display_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-fn setting_with_detail(
+pub(crate) fn setting_with_detail(
     theme: &Colors,
     key: &str,
     label: &str,

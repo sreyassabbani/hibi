@@ -4,8 +4,8 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use super::super::{
-    Backup, Blocker, Cancel, ChangeKind, CommandBackup, End, Failure, LeftOut, Overview,
-    PushProblem, Request, Saved, Summary, Trigger, now,
+    Backup, Blocker, Cancel, ChangeKind, CommandBackup, End, Failure, LeftOut, OpenNotes, Overview,
+    PushProblem, Request, Summary, Trigger, now,
 };
 use super::{World, write};
 
@@ -193,7 +193,7 @@ fn command(world: &World, args: &[&str]) -> CommandBackup {
 }
 
 fn run(backup: &CommandBackup, request: &Request) -> super::super::Report {
-    backup.run(Saved::after::<()>(Ok(())).unwrap(), request)
+    backup.run(OpenNotes::saved::<()>(Ok(())).unwrap(), request)
 }
 
 #[test]

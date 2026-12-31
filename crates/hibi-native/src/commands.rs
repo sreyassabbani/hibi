@@ -90,6 +90,16 @@ impl Command {
     pub fn available(&self, daily_notes: bool) -> bool {
         self.id != "open-today" || daily_notes
     }
+
+    /// Runs the command as picked by its name. ⌘G also shows Backups, but "Version history"
+    /// by name is always the history.
+    pub fn run_named(&self, s: &mut State, tx: &mut Tx) {
+        if self.id != "history" {
+            (self.run)(s, tx);
+        } else if !s.modal() {
+            crate::history::show(s, tx);
+        }
+    }
 }
 
 // Menu items take plain function pointers, so each command checks for the quit prompt itself.
@@ -266,7 +276,7 @@ static COMMANDS: &[Command] = &{
             "file",
             "Version history",
             "mod+g",
-            guarded!(crate::history::show),
+            guarded!(crate::backups::history_or_backups),
         ),
         command(
             "history-selection",
@@ -617,6 +627,15 @@ static COMMANDS: &[Command] = &{
             "Show file explorer",
             "mod+shift+e",
             guarded!(sidebar::show_workspace),
+        ),
+        command(
+            "show-backups",
+            "View",
+            "Backups",
+            "view",
+            "Show backups",
+            "",
+            guarded!(crate::backups::show),
         ),
         command(
             "workspace-search",

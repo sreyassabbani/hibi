@@ -371,3 +371,22 @@ fn typing_on_after_an_outside_change_still_never_overwrites_it() {
     rt.frame(DT);
     assert_eq!(dir.read("notes/Alpha.md"), "Theirs.\n");
 }
+
+/// Frames come only when the app asked to be woken, as in a window nobody is touching. Every
+/// part of the app polls in each frame, so one dropping another's wake shows here.
+#[test]
+fn a_copy_is_written_while_the_window_is_left_alone() {
+    let dir = Dir::new();
+    let mut rt = start(&dir, |s| s.ui.prefs.autosave.enabled = false);
+    open(&mut rt, &dir.path("notes/Alpha.md"));
+    type_text(&mut rt, "typed and left ");
+    let mut left = 60.0;
+    while let Some(wait) = rt.wake_deadline().map(|at| (at - rt.clock()).max(DT))
+        && wait <= left
+    {
+        rt.frame(wait);
+        left -= wait;
+    }
+    rt.state.recovery.writer.flush();
+    assert_eq!(dir.copies().len(), 1, "no copy of what was typed");
+}

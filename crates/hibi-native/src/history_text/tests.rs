@@ -588,9 +588,16 @@ fn a_put_back_beside_repeated_lines_lands_on_the_lines_it_came_from() {
             let ids: std::collections::HashSet<u32> = newer.iter().map(|l| l.0).collect();
             let kept: std::collections::HashSet<u32> = current.iter().map(|l| l.0).collect();
             let added = current.iter().filter(|l| !ids.contains(&l.0));
-            let lost: Vec<usize> = newer.iter().filter(|l| !kept.contains(&l.0)).map(|l| l.1).collect();
+            let lost: Vec<usize> = newer
+                .iter()
+                .filter(|l| !kept.contains(&l.0))
+                .map(|l| l.1)
+                .collect();
             let near: Vec<usize> = newer[held.clone()].iter().map(|l| l.1).collect();
-            if added.into_iter().any(|l| lost.contains(&l.1) || near.contains(&l.1)) {
+            if added
+                .into_iter()
+                .any(|l| lost.contains(&l.1) || near.contains(&l.1))
+            {
                 continue;
             }
             let c = text(&current, end);
@@ -621,7 +628,12 @@ fn a_put_back_beside_repeated_lines_lands_on_the_lines_it_came_from() {
         }
     }
     println!("put back {given}, refused {refused}, wrong {}", wrong.len());
-    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong[..wrong.len().min(6)].join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{}\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(6)].join("\n")
+    );
     assert!(given > 1000, "{given}");
 }
 

@@ -436,7 +436,7 @@ fn accept(s: &mut State, index: usize, right: bool, tx: &mut Tx) {
             s.open_right(|s, tx| crate::daily::open_day(s, date, tx), tx);
         }
         Action::Day { date, .. } => crate::daily::open_day(s, date, tx),
-        Action::Run(i) => (commands::all()[i].run)(s, tx),
+        Action::Run(i) => commands::all()[i].run_named(s, tx),
         Action::Recipe(action) => {
             let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
                 return;

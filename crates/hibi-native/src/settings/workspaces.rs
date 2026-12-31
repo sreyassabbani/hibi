@@ -294,7 +294,7 @@ fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
     })
     .build(k)
     .key("ws-math");
-    vec![
+    let mut rows = vec![
         setting_with_detail(
             theme,
             "ws-setting-daily-notes",
@@ -326,19 +326,21 @@ fn folder_rows(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Vec<El> {
             )
             .disabled(!wp.daily_notes),
         ),
-        setting_with_detail(
+    ];
+    rows.extend(crate::backups::settings::rows(s, path, theme, k));
+    rows.push(setting_with_detail(
+        theme,
+        "ws-display-math",
+        &ui::case(low, "Display math"),
+        Some(code_detail(
             theme,
-            "ws-display-math",
-            &ui::case(low, "Display math"),
-            Some(code_detail(
-                theme,
-                &format!("{} ", ui::case(low, "The language of")),
-                "$$",
-                &format!(" {}", ui::case(low, "blocks. Inline math is always LaTeX.")),
-            )),
-            math,
-        ),
-    ]
+            &format!("{} ", ui::case(low, "The language of")),
+            "$$",
+            &format!(" {}", ui::case(low, "blocks. Inline math is always LaTeX.")),
+        )),
+        math,
+    ));
+    rows
 }
 
 /// The folder's justfile, when it has one: whether to use it, and which recipe does what.

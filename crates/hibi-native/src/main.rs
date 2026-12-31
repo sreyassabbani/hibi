@@ -1,3 +1,4 @@
+mod backups;
 mod block_drag;
 mod blocks;
 mod buffer;
@@ -178,6 +179,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         palette::overlay(s, cx, theme, &kit, &mut overlays);
         peek::overlay(s, cx, theme, &kit, &mut overlays);
         settings::offer::overlay(s, theme, &kit, &mut overlays);
+        backups::panel::overlay(s, cx, &kit, &mut overlays);
         menus::overlay(s, theme, &kit, &mut overlays);
         remote::overlay(s, cx, theme, &kit, &mut overlays);
     }
@@ -348,6 +350,7 @@ fn app(mut state: State) -> App<State> {
             s.typeset.attach_waker(waker.clone());
             s.just.attach_waker(waker.clone());
             s.daily.attach_waker(waker.clone());
+            s.backups.attach_waker(waker.clone());
             s.open_tabs.writer.waker = Some(waker.clone());
             let wake = waker.clone();
             s.listen_for_commands(move || wake());
@@ -362,6 +365,7 @@ fn app(mut state: State) -> App<State> {
             let recovered = recovery::poll(s, now);
             let logged = daily::poll(s, now, tx);
             let just = s.just.poll();
+            let backed = backups::poll(s, now, tx);
             let remote = s.poll_remote(now, tx);
             let tabs = tab_motion::poll(s, now, tx);
             let groups = tab_groups::poll(s, now, tx);
@@ -385,6 +389,7 @@ fn app(mut state: State) -> App<State> {
                 || recovered
                 || logged
                 || just
+                || backed
         }),
         scenes: &[
             ("samples", State::samples),
@@ -470,6 +475,81 @@ fn app(mut state: State) -> App<State> {
             }),
             ("history-passage-rendered", history::passage_rendered_scene),
             ("recovery", recovery::scene),
+            ("backups-changes", backups::scenes::changes_scene),
+            ("backups-changes-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::changes_scene(s);
+            }),
+            ("backups-running", backups::scenes::running_scene),
+            ("backups-running-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::running_scene(s);
+            }),
+            ("backups-nothing", backups::scenes::nothing_scene),
+            ("backups-nothing-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::nothing_scene(s);
+            }),
+            ("backups-not-pushed", backups::scenes::not_pushed_scene),
+            ("backups-not-pushed-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::not_pushed_scene(s);
+            }),
+            ("backups-conflict", backups::scenes::conflict_scene),
+            ("backups-conflict-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::conflict_scene(s);
+            }),
+            ("backups-held", backups::scenes::held_scene),
+            ("backups-held-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::held_scene(s);
+            }),
+            ("backups-confirm", backups::scenes::confirm_scene),
+            ("backups-confirm-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::confirm_scene(s);
+            }),
+            ("backups-message", backups::scenes::message_scene),
+            ("backups-message-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::message_scene(s);
+            }),
+            ("backups-no-upstream", backups::scenes::no_upstream_scene),
+            ("backups-no-upstream-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::no_upstream_scene(s);
+            }),
+            ("backups-no-identity", backups::scenes::no_identity_scene),
+            ("backups-no-identity-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::no_identity_scene(s);
+            }),
+            (
+                "backups-no-repository",
+                backups::scenes::no_repository_scene,
+            ),
+            ("backups-no-repository-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::no_repository_scene(s);
+            }),
+            ("backups-settings", backups::scenes::settings_scene),
+            ("backups-settings-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::settings_scene(s);
+            }),
+            (
+                "backups-settings-command",
+                backups::scenes::settings_command_scene,
+            ),
+            ("backups-settings-command-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                backups::scenes::settings_command_scene(s);
+            }),
+            ("backups-wide", |s| {
+                backups::scenes::changes_scene(s);
+                s.ui.prefs.sidebar_width = Some(360);
+            }),
             ("split", panes::split_scene),
             ("split-resized", panes::resized_scene),
             ("wiki-menu", wiki_menu::scene),
@@ -637,7 +717,10 @@ fn app(mut state: State) -> App<State> {
                 QuitResponse::Quit
             }
         })
-        .on_quit(|s, _| s.typeset.stop())
+        .on_quit(|s, _| {
+            backups::quit(s);
+            s.typeset.stop();
+        })
         .font_smoothing(FontSmoothing::WindfoilChromium);
     for item in menu {
         app = app.menu_item(item);
