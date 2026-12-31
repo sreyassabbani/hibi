@@ -98,6 +98,7 @@ fn view(s: &mut State, set: impl FnOnce(&mut Overview)) {
         blocker: None,
         branch: Some("main".into()),
         upstream: Some("origin/main".into()),
+        link: Default::default(),
         unpushed: Some(0),
         last: Some(LastBackup {
             time: now() - 18 * 60,

@@ -14,11 +14,14 @@
 //! - Working files are only ever written by that fast-forward. Nothing resets, stashes, cleans or
 //!   checks out over them.
 
+mod address;
 mod configured;
+mod connect;
 mod engine;
+mod github;
 mod lock;
 mod merge;
-mod process;
+pub(crate) mod process;
 mod repo;
 mod stage;
 mod status;
@@ -32,8 +35,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use address::{Address, BadAddress, Form, Transport, parse as parse_address, redacted};
 pub use configured::{interval_is_fixed, turned_off};
+pub use connect::{Checked, Link, Question, Refusal, Step, Visibility, transport};
 pub use engine::{CreateError, Engine, Identity, SUGGESTED_IDENTITY};
+pub use github::{CreateFailure, Gh, GhState, suggested_name};
 pub use stage::Gone;
 pub use status::{Status, StatusResult};
 pub use summary::{Change, ChangeKind, LastBackup, Overview, Summary};

@@ -83,7 +83,7 @@ pub fn pull(
 const SSH: &str = "/usr/bin/ssh";
 
 /// SSH must fail where it would ask for something.
-fn ssh(repo: &Repo) -> Option<String> {
+pub(super) fn ssh(repo: &Repo) -> Option<String> {
     let set = |name: &str| {
         repo.env
             .iter()
@@ -106,7 +106,11 @@ fn ssh(repo: &Repo) -> Option<String> {
     ))
 }
 
-fn remote<'a>(repo: &'a Repo, engine: &Engine, cancel: &'a Cancel) -> super::repo::Call<'a> {
+pub(super) fn remote<'a>(
+    repo: &'a Repo,
+    engine: &Engine,
+    cancel: &'a Cancel,
+) -> super::repo::Call<'a> {
     let call = repo
         .git()
         .limit(engine.limits.network)

@@ -1,6 +1,7 @@
 //! Temporary repositories with a bare remote on disk. Nothing here reaches the network, the
 //! person's configuration or their repositories.
 
+pub(super) mod connect;
 mod contract;
 mod held;
 mod review;

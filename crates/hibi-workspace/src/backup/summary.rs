@@ -7,6 +7,7 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::connect::Link;
 use super::engine::{IndexLock, base, blocker, within};
 use super::merge;
 use super::repo::{OpenError, Repo, fields};
@@ -39,6 +40,8 @@ pub struct Overview {
     pub branch: Option<String>,
     /// Such as `origin/main`. `None` means backups are saved on this Mac only.
     pub upstream: Option<String>,
+    /// The remote, and how it is reached.
+    pub link: Link,
     /// Commits the upstream doesn't have.
     pub unpushed: Option<u64>,
     pub last: Option<LastBackup>,
@@ -116,6 +119,7 @@ pub fn summary(engine: &Engine, cancel: &Cancel) -> Summary {
         blocker: blocker(&repo, IndexLock::Old(Duration::from_secs(30))),
         unpushed: upstream.as_ref().map(|_| merge::unpushed(&repo)),
         branch,
+        link: super::connect::link(&repo),
         upstream,
         last: last_backup(&repo),
         changes: Vec::new(),
