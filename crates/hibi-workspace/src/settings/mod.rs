@@ -1,6 +1,7 @@
 //! Every setting Hibi has, the files that hold them and which value wins.
 //!
-//! - `config.json` is the person's (or Nix's). Hibi only reads it: [`Config`].
+//! - `config.json` is the person's (or Nix's). Hibi only reads it: [`Config`]. A change made in
+//!   Settings over it holds until the file says something else: see [`Difference`].
 //! - `preferences.json` holds what was chosen in Settings, and only what isn't a default.
 //! - `state.json` holds what Hibi remembers by itself, such as sidebar widths.
 //! - `<workspace>/.hibi/workspace.json` holds what travels with a folder.
@@ -11,6 +12,7 @@
 
 mod config;
 mod folder;
+mod over;
 mod store;
 pub mod table;
 mod values;
@@ -22,6 +24,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 pub use config::Config;
+pub use over::{Difference, Place};
 pub use store::{BEFORE_SPLIT, Settings, Source};
 pub use table::{GENERAL, Kind, Setting, Travel, WORKSPACE, WorkspacePrefs, general, workspace};
 pub use values::{

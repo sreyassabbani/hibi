@@ -163,6 +163,7 @@ pub struct General {
     pub setting: Setting,
     read: fn(&mut Values, &Value),
     write: fn(&Values) -> Value,
+    reset: fn(&mut Values),
 }
 
 impl General {
@@ -170,6 +171,15 @@ impl General {
     pub fn read(&self, values: &mut Values, value: &Value) {
         if self.setting.kind.accepts(value) {
             (self.read)(values, value);
+        }
+    }
+
+    /// As [`Self::read`] for a value Settings kept, where `Null` is the default.
+    pub fn restore(&self, values: &mut Values, value: &Value) {
+        if value.is_null() {
+            (self.reset)(values);
+        } else {
+            self.read(values, value);
         }
     }
 
@@ -202,6 +212,7 @@ macro_rules! general {
                 }
             },
             write: |values| Stored::<()>::write(&values.$($field).+),
+            reset: |values| values.$($field).+ = Values::default().$($field).+,
         }),*]
     };
     (@state) => { false };

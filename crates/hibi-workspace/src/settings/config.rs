@@ -1,5 +1,5 @@
 //! `config.json`: the person's own file, or one Nix links. Hibi reads it and never writes it,
-//! moves it or repairs it. A value here beats the one chosen in Settings.
+//! moves it or repairs it. Whoever spoke last wins: see [`super::over`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -192,6 +192,11 @@ impl Config {
 
     pub fn sets(&self, key: &str) -> bool {
         self.general.contains_key(key)
+    }
+
+    /// Something in the file wasn't understood, so a key that isn't here may still be meant.
+    pub(super) fn doubtful(&self) -> bool {
+        self.broken.is_some() || !self.problems.is_empty()
     }
 }
 

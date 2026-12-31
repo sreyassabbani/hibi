@@ -110,7 +110,6 @@ fn a_general_setting_is_config_over_settings_over_the_default() {
     let set = mac.load(mac.config(json!({"editor": {"padding": 12}})));
     assert_eq!(set.editor.padding, 12);
     assert_eq!(set.source("editor.padding"), Source::Config);
-    assert!(set.locked("editor.padding"));
 }
 
 #[test]
@@ -199,22 +198,157 @@ fn shortcuts_merge_command_by_command() {
     assert_eq!(settings.source("hotkeys.save"), Source::Config);
     assert_eq!(settings.source("hotkeys.quick-open"), Source::Default);
 
-    // Clearing every chosen one leaves the config's own, and what it covers, alone.
-    settings.hotkeys.clear();
+    // Taking the config's own shortcut off is a change over it, for that command alone.
+    settings.hotkeys.remove("save");
     settings.save().unwrap();
+    assert_eq!(settings.source("hotkeys.save"), Source::Changed);
+    assert_eq!(settings.source("hotkeys.find"), Source::Config);
+    assert!(!settings.hotkeys.contains_key("save"));
     assert_eq!(
-        mac.json("preferences.json")["hotkeys"],
-        json!({"save": "super+2"})
+        mac.json("preferences.json")["overConfig"],
+        json!({"hotkeys": {"save": {"config": "super+9", "yours": null}}})
     );
-    let left: Vec<_> = settings.hotkeys.keys().collect();
-    assert_eq!(left, ["find", "save"]);
+    settings.go_back(&Place::Hotkey("save".into()));
+    settings.save().unwrap();
+    assert_eq!(settings.hotkeys["save"], "super+9");
+    assert!(mac.json("preferences.json").get("overConfig").is_none());
+    // What was chosen before the file said anything is still underneath.
+    assert_eq!(mac.json("preferences.json")["hotkeys"]["save"], "super+2");
 }
 
 #[test]
-fn only_what_is_not_a_default_is_written_and_nothing_the_config_sets() {
+fn a_change_over_the_config_holds_until_the_file_says_something_else() {
+    let mac = Mac::new();
+    mac.write_prefs(json!({"editor": {"padding": 40}}));
+    let said = |mac: &Mac, padding: u64| mac.config(json!({"editor": {"padding": padding}}));
+    let mut settings = mac.load(said(&mac, 12));
+    assert_eq!(settings.editor.padding, 12);
+
+    settings.editor.padding = 80;
+    settings.save().unwrap();
+    assert_eq!(settings.source("editor.padding"), Source::Changed);
+    assert_eq!(
+        settings.differences(),
+        [Difference {
+            place: Place::General("editor.padding"),
+            yours: 80.into(),
+            config: 12.into(),
+        }]
+    );
+    // The same file, read again or after a restart.
+    settings.set_config(said(&mac, 12));
+    assert_eq!(settings.editor.padding, 80);
+    assert_eq!(mac.load(said(&mac, 12)).editor.padding, 80);
+    // A file that can't be read says nothing new.
+    let path = mac.dir.path().join("config.json");
+    let last = settings.config().clone();
+    fs::write(&path, "{").unwrap();
+    settings.set_config(last.reload(&path));
+    assert_eq!(settings.editor.padding, 80);
+    assert_eq!(mac.load(Config::load(Some(&path))).editor.padding, 80);
+
+    // The file says something else, so it has spoken last, and again when it goes back.
+    settings.set_config(said(&mac, 16));
+    assert_eq!(settings.editor.padding, 16);
+    assert!(settings.differences().is_empty());
+    settings.set_config(said(&mac, 12));
+    assert_eq!(settings.editor.padding, 12);
+    assert_eq!(
+        mac.json("preferences.json"),
+        json!({"editor": {"padding": 40}})
+    );
+}
+
+#[test]
+fn a_change_stays_when_the_file_stops_saying_anything() {
+    let mac = Mac::new();
+    let config = mac.config(json!({
+        "editor": {"spellCheck": false},
+        "hotkeys": {"save": "super+9"},
+        "workspaces": {key(&mac): {"keybindings": "vim", "backups": true}},
+    }));
+    let mut settings = mac.load(config);
+    settings.editor.spell_check = true;
+    settings.hotkeys.insert("save".into(), "super+8".into());
+    settings.edit_workspace(&mac.notes(), |w| {
+        w.keys = Some(Keybindings::Helix);
+        w.backups = false;
+    });
+    settings.save().unwrap();
+    assert_eq!(settings.differences().len(), 4);
+    assert!(
+        !mac.notes().join(".hibi").exists(),
+        "nothing is written to the folder"
+    );
+
+    let mut after = mac.load(mac.config(json!({})));
+    assert!(after.editor.spell_check);
+    assert_eq!(after.hotkeys["save"], "super+8");
+    let here = after.workspace_prefs(&mac.notes());
+    assert_eq!((here.keys, here.backups), (Some(Keybindings::Helix), false));
+    assert_eq!(after.source("editor.spellCheck"), Source::Default);
+    assert_eq!(
+        mac.json("preferences.json"),
+        json!({"hotkeys": {"save": "super+8"}, "workspaces": {key(&mac): {"backups": false}}})
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &fs::read_to_string(mac.notes().join(".hibi/workspace.json")).unwrap()
+        )
+        .unwrap(),
+        json!({"keybindings": "helix"})
+    );
+    after.read_workspace(&mac.notes()).unwrap();
+}
+
+#[test]
+fn setting_the_configs_value_by_hand_ends_the_change() {
+    let mac = Mac::new();
+    let config = mac.config(json!({
+        "window": {"statusBar": false},
+        "workspaces": {key(&mac): {"displayMath": "latex", "backups": true}},
+    }));
+    let mut settings = mac.load(config);
+    settings.status_bar = true;
+    settings.edit_workspace(&mac.notes(), |w| {
+        w.typst_display_math = true;
+        w.backups = false;
+    });
+    settings.save().unwrap();
+    assert_eq!(settings.differences().len(), 3);
+    assert!(!settings.workspace_prefs(&mac.notes()).backups);
+    assert_eq!(
+        settings.workspaces.source(&key(&mac), "backups"),
+        Source::Changed
+    );
+    settings.status_bar = false;
+    settings.edit_workspace(&mac.notes(), |w| w.typst_display_math = false);
+    settings.go_back(&Place::Workspace(key(&mac), "backups"));
+    settings.save().unwrap();
+    assert!(settings.differences().is_empty());
+    assert!(settings.workspace_prefs(&mac.notes()).backups);
+    assert_eq!(mac.json("preferences.json"), json!({}));
+}
+
+#[test]
+fn a_setting_the_file_does_not_mention_is_as_without_a_file() {
     let mac = Mac::new();
     let mut settings = mac.load(mac.config(json!({"editor": {"padding": 12}})));
-    settings.editor.padding = 80;
+    settings.status_bar = false;
+    settings.edit_workspace(&mac.notes(), |w| w.typst_display_math = true);
+    settings.save().unwrap();
+    assert!(settings.differences().is_empty());
+    assert_eq!(
+        mac.json("preferences.json"),
+        json!({"window": {"statusBar": false}})
+    );
+    assert!(mac.notes().join(".hibi/workspace.json").exists());
+}
+
+#[test]
+fn only_what_is_not_a_default_is_written() {
+    let mac = Mac::new();
+    let mut settings = mac.load(mac.config(json!({"editor": {"padding": 12}})));
     settings.editor.spell_check = false;
     settings.status_bar = false;
     settings.save().unwrap();
@@ -222,7 +356,6 @@ fn only_what_is_not_a_default_is_written_and_nothing_the_config_sets() {
         mac.json("preferences.json"),
         json!({"editor": {"spellCheck": false}, "window": {"statusBar": false}})
     );
-    assert_eq!(settings.editor.padding, 12);
     settings.status_bar = true;
     settings.save().unwrap();
     assert_eq!(
@@ -257,7 +390,7 @@ fn older_file(mac: &Mac) -> Value {
             "lowercaseUi": true, "sidebarWidth": 285, "statusBar": true,
         },
         "workspace": {"showAllFiles": true, "root": "/kept"},
-        "workspaces": {key(mac): {"typst": "/opt/typst", "backups": false}},
+        "workspaces": {key(mac): {"typst": "/opt/typst"}},
         "someoneElse": {"a": 1},
     })
 }
