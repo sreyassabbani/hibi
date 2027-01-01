@@ -176,9 +176,33 @@ fn a_way_that_does_not_work_is_not_switched_to() {
     let url = lone.world.git(&["remote", "get-url", "origin"]);
     rt.click("remote-switch");
     settle(&mut rt);
-    assert!(there(&rt, "remote-switch-failed"), "{:#?}", texts(&rt));
+    assert_eq!(
+        said(&rt, "remote-switch-failed"),
+        "HTTPS isn’t set up on this Mac, so backups still use SSH."
+    );
     assert_eq!(said(&rt, "remote-connected"), "Connected, via SSH.");
     assert_eq!(lone.world.git(&["remote", "get-url", "origin"]), url);
+
+    // Nothing changed, so it isn't said again once the dialog has been left.
+    rt.click("remote-close");
+    settle(&mut rt);
+    rt.click("backup-via");
+    settle(&mut rt);
+    assert!(!there(&rt, "remote-switch-failed"));
+    rt.click("remote-close");
+
+    // The same in Settings.
+    let root = rt.state.workspace.as_ref().unwrap().root.clone();
+    crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
+    settle(&mut rt);
+    rt.click("remote-switch");
+    settle(&mut rt);
+    shows(&rt, "so backups still use SSH");
+    rt.state.ui.open = false;
+    settle(&mut rt);
+    crate::backups::settings::open(&mut rt.state, root, &mut Default::default());
+    settle(&mut rt);
+    assert!(!there(&rt, "ws-remote-failed"));
 }
 
 #[test]

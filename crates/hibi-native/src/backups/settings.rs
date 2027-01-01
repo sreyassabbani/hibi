@@ -28,13 +28,16 @@ pub struct Fields {
 pub(super) fn sync(s: &mut State) {
     let path = s.ui.selected_workspace.as_ref().filter(|_| s.ui.open);
     let Some(path) = path else {
-        s.backups.fields.folder = None;
+        if s.backups.fields.folder.take().is_some() {
+            super::connect::forget_switch(s);
+        }
         return;
     };
     if s.backups.fields.folder.as_ref() == Some(path) {
         return;
     }
     let path = path.clone();
+    super::connect::forget_switch(s);
     let identity = super::suggested();
     s.backups.fields = Fields {
         name: TextEdit::new(&identity.name),
@@ -271,7 +274,7 @@ fn remote(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Option<El> {
                 detail = col().gap(3.0).child(detail).child(super::connect::line(
                     "ws-remote-failed",
                     &ui::case(low, failed),
-                    color(theme.status_danger),
+                    color(theme.status_warning),
                     theme,
                 ));
             }

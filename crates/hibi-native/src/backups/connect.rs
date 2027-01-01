@@ -198,6 +198,35 @@ pub fn show(s: &mut State, root: PathBuf, _: &mut Tx) {
 /// Stops whatever is being done and puts the dialog away.
 pub fn close(s: &mut State) {
     s.backups.remote = None;
+    forget_switch(s);
+}
+
+/// Lets go of why the other way wasn't switched to, once the place that said it is left. Nothing
+/// changed, so it isn't worth saying again.
+pub(super) fn forget_switch(s: &mut State) {
+    if !s.backups.switching.as_ref().is_some_and(Switching::busy) {
+        s.backups.switching = None;
+    }
+}
+
+/// Why the other way isn't used, and that the one that works still is.
+fn not_switched(s: &State, root: &Path, why: &Refusal) -> String {
+    let link = match s
+        .backups
+        .known(root)
+        .and_then(|known| known.summary.as_ref())
+    {
+        Some(Summary::Repository(overview)) => overview.link.clone(),
+        _ => return refused(why, false),
+    };
+    let now = link.to.and_then(|(_, how)| via(how));
+    match (why, link.other.and_then(via), now) {
+        (Refusal::NoAccess(_), Some(other), Some(now)) => {
+            format!("{other} isn’t set up on this Mac, so backups still use {now}.")
+        }
+        (_, _, Some(now)) => format!("{} Backups still use {now}.", refused(why, false)),
+        _ => refused(why, false),
+    }
 }
 
 /// Words for a refusal. Code is between backticks.
@@ -481,9 +510,11 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             Ok(Message::Switched(result)) => {
                 switching.job = None;
                 switching.doing = None;
-                switching.failed = result
-                    .err()
-                    .map(|why| refused(&why, gh_here(&s.backups.gh)));
+                let root = switching.root.clone();
+                let failed = result.err().map(|why| not_switched(s, &root, &why));
+                if let Some(switching) = &mut s.backups.switching {
+                    switching.failed = failed;
+                }
                 s.backups.changed();
             }
             Ok(_) | Err(TryRecvError::Empty) => break,
@@ -852,7 +883,7 @@ fn done(s: &State, connect: &Connect, name: &str, theme: &Colors, k: &Kit) -> El
                 line(
                     "remote-switch-failed",
                     &ui::case(low, why),
-                    color(theme.status_danger),
+                    color(theme.status_warning),
                     theme,
                 )
             }),
