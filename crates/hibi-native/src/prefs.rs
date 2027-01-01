@@ -42,11 +42,22 @@ fn default_id(appearance: Appearance) -> &'static str {
     }
 }
 
+/// The preferences that the last good config file is kept beside. None for a capture, whose config
+/// file is made up.
+fn beside() -> Option<PathBuf> {
+    let capture = rune::is_headless() || std::env::args_os().any(|arg| arg == "--scene");
+    Prefs::default_path().filter(|_| !capture)
+}
+
 /// The config file at `path`, without the shortcuts no command can take.
 pub fn read_config(path: Option<&Path>, last: Option<&Config>) -> Config {
     let mut config = match (path, last) {
-        (Some(path), Some(last)) => last.reload(path),
-        _ => Config::load(path),
+        (Some(path), Some(last)) => {
+            let next = last.reload(path);
+            next.keep(Some(path), beside().as_deref());
+            next
+        }
+        _ => Config::load_kept(path, beside().as_deref()),
     };
     // The last good values were checked when they were read.
     if config.broken.is_none() {

@@ -12,6 +12,8 @@ use super::table::{self, HOTKEYS, workspace};
 use super::{expand_home, workspace_key};
 
 const MAX_SIZE: u64 = 1024 * 1024;
+/// Beside the preferences: the config file as it was when it last made sense.
+const LAST_GOOD: &str = "config.last-good.json";
 
 /// What `config.json` sets.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -50,6 +52,52 @@ impl Config {
             broken: Some(why),
             ..Self::default()
         })
+    }
+
+    /// As [`Self::load`], for the app and `hibi-backup`. A file that is broken when they start gives
+    /// what it said when it last made sense, so that a slip neither stops what it turned on nor
+    /// starts what it turned off. The copy is kept beside `preferences`, once that folder is there.
+    pub fn load_kept(path: Option<&Path>, preferences: Option<&Path>) -> Self {
+        let config = Self::load(path);
+        let kept = preferences.map(|file| file.with_file_name(LAST_GOOD));
+        let (Some(_), Some(kept)) = (&config.broken, &kept) else {
+            config.keep(path, preferences);
+            return config;
+        };
+        match Self::read(kept) {
+            Ok(good) => Self {
+                broken: config.broken,
+                ..good
+            },
+            Err(_) => config,
+        }
+    }
+
+    /// Remembers the file at `path`, which `self` was read from, for [`Self::load_kept`].
+    pub fn keep(&self, path: Option<&Path>, preferences: Option<&Path>) {
+        let (Some(path), Some(preferences)) = (path, preferences) else {
+            return;
+        };
+        if self.empty || self.broken.is_some() || !preferences.parent().is_some_and(Path::is_dir) {
+            return;
+        }
+        let kept = preferences.with_file_name(LAST_GOOD);
+        // Read again, since it may have changed, and only what still makes sense is kept.
+        let result = match fs::read_to_string(path) {
+            Ok(text) if fs::read_to_string(&kept).is_ok_and(|before| before == text) => Ok(()),
+            Ok(_) if Self::read(path).as_ref() != Ok(self) => Ok(()),
+            Ok(text) => crate::write_atomic(&kept, &text),
+            Err(err) if err.kind() == ErrorKind::NotFound && path.symlink_metadata().is_err() => {
+                match fs::remove_file(&kept) {
+                    Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
+                    _ => Ok(()),
+                }
+            }
+            Err(err) => Err(err),
+        };
+        if let Err(err) = result {
+            eprintln!("Hibi: Couldn’t remember the config file. {err}");
+        }
     }
 
     /// As [`Self::load`], keeping `self`'s values when the file has stopped being readable.

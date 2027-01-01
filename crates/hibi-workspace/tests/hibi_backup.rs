@@ -771,6 +771,48 @@ fn the_config_file_says_who_commits_and_how_often() {
 }
 
 #[test]
+fn a_slip_in_the_config_file_neither_starts_nor_stops_backups() {
+    let world = World::new();
+    assert_eq!(world.run(&[]).code, Some(0));
+    let key = world.key();
+    // On in Settings, and the config file has since turned it off.
+    world.preferences(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":true}}}}}}"#
+    ));
+    world.config(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":false}}}}}}"#
+    ));
+    world.write("note.md", "changed\n");
+    world.overdue();
+    let head = world.head();
+    assert_eq!(world.run(&["--due"]).code, Some(0));
+    assert_eq!(world.head(), head);
+    world.config("{ \"workspaces\": ");
+    assert_eq!(world.run(&["--due"]).code, Some(0));
+    assert_eq!(world.head(), head, "a broken file must not turn it back on");
+
+    // And the other way around.
+    world.config(&format!(
+        r#"{{"workspaces":{{{key:?}:{{"backups":true}}}}}}"#
+    ));
+    assert_eq!(world.run(&["--due"]).code, Some(0));
+    assert_ne!(world.head(), head);
+    let head = world.head();
+    world.preferences(r#"{}"#);
+    world.write("note.md", "changed again\n");
+    world.overdue();
+    world.config("oops");
+    assert_eq!(world.run(&["--due"]).code, Some(0));
+    assert_ne!(world.head(), head);
+
+    // A file taken away is no longer meant, so what it said isn't remembered.
+    fs::remove_file(world.home.join(".config/hibi/config.json")).unwrap();
+    assert_eq!(world.run(&["--due"]).code, Some(0));
+    let data = world.home.join("Library/Application Support/Hibi Native");
+    assert!(!data.join("config.last-good.json").exists());
+}
+
+#[test]
 fn a_timer_leaves_a_folder_alone_once_its_backups_are_off() {
     let world = World::new();
     assert_eq!(world.run(&[]).code, Some(0));

@@ -60,12 +60,14 @@ small muted icon that goes back, with `Your config file says <value>`. While the
 
 The file is read at launch and again when it changes, including when it is a link that is swapped, as
 Home Manager does. A thread watches it with kqueue; nothing polls. A file that can't be parsed changes
-nothing: the last good values stay, or those from Settings at launch, and one quiet notice names the line.
+nothing: the last good values stay, and one quiet notice names the line. That holds at launch and for
+`hibi-backup` too: a copy of the file as it last made sense, `config.last-good.json`, is kept in `<data>`. So
+a slip neither stops what the file turned on nor starts what it turned off.
 An unknown key or a wrong type is ignored alone and named in Settings; the rest applies. While the file has
 such a problem, no change made over it is dropped for seeming unstated. Hibi never writes, moves or
 repairs this file.
 
-If the file is broken at launch and nothing else says whether to autosave, autosave stays off, as it does
+If the file is broken at launch, no copy is there and nothing else says whether to autosave, autosave stays off, as it does
 when Hibi's own preferences can't be read.
 
 ## One table

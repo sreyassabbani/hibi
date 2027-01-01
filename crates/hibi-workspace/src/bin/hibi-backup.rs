@@ -205,10 +205,9 @@ fn main() -> ExitCode {
 }
 
 fn settings() -> Settings {
-    Settings::peek(
-        preferences_path(),
-        Config::load(Config::default_path().as_deref()),
-    )
+    let preferences = preferences_path();
+    let config = Config::load_kept(Config::default_path().as_deref(), preferences.as_deref());
+    Settings::peek(preferences, config)
 }
 
 /// Adds `text` to a timer's log, which starts over in a second file when it has grown large.
