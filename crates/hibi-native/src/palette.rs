@@ -361,6 +361,7 @@ pub fn show(s: &mut State, mode: Mode) {
             .enumerate()
             .filter(|(_, c)| c.id != "palette")
             .filter(|(_, c)| c.enabled(crate::daily::enabled(s), crate::history::selected(s)))
+            .filter(|(_, c)| c.id != crate::commands::RESTART || s.update.waiting())
             .map(|(i, c)| Entry {
                 path: c.name.to_owned(),
                 open: false,

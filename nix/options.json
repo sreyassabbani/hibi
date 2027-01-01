@@ -501,7 +501,8 @@
         "toggle-zen",
         "back",
         "forward",
-        "palette"
+        "palette",
+        "restart-to-update"
       ],
       "path": [
         "hotkeys"

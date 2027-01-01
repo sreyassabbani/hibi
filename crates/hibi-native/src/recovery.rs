@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::history_points::date_time;
-use crate::session::{Origin, State};
+use crate::session::{Conflict, Origin, State};
 use crate::{UI, color, disk, editing};
 
 pub use hibi_workspace::settings::Recovery as Settings;
@@ -373,6 +373,48 @@ impl Journal {
     }
 }
 
+/// Writes a copy of every unsaved note now and reads each back. An error says why a note's
+/// text would not outlive this process.
+pub fn keep_all(s: &mut State) -> Result<(), String> {
+    let unsaved: Vec<usize> = (0..s.notes.len())
+        .filter(|&i| s.notes[i].changed())
+        .collect();
+    if unsaved.is_empty() {
+        return Ok(());
+    }
+    if s.recovery.folder.is_none() || !s.ui.prefs.recovery.keep {
+        return Err(
+            "unsaved notes only come along as recovery copies, which are off. Save them first"
+                .into(),
+        );
+    }
+    // Every copy again, whatever was thought to be on disk.
+    s.recovery.writer.flush();
+    s.recovery.writer.take_error();
+    for written in s.recovery.written.values_mut() {
+        written.key = written.key.wrapping_add(1);
+    }
+    s.recovery.too_large.clear();
+    write_due(s);
+    s.recovery.writer.flush();
+    if s.recovery.writer.take_error().is_some() {
+        return Err("a recovery copy couldn’t be written. Save your notes first".into());
+    }
+    for i in unsaved {
+        let kept = s.recovery.written.get(&i).is_some_and(|written| {
+            inspect(&written.file, 4096 * MIB)
+                .is_some_and(|(_, text)| text == *s.notes[i].edit.text)
+        });
+        if !kept {
+            return Err(format!(
+                "there is no room for a recovery copy of {}. Save it first",
+                s.notes[i].title
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Writes the copies due, on the writer thread.
 fn write_due(s: &mut State) {
     let settings = s.ui.prefs.recovery;
@@ -507,18 +549,32 @@ pub fn poll(s: &mut State, now: f64) -> bool {
 impl State {
     /// Keeps unsaved text under `folder`, and takes up what earlier runs left there.
     pub fn use_recovery(&mut self, folder: PathBuf) {
+        if self.open_journal(folder) {
+            self.offer_recovered();
+        }
+    }
+
+    /// Takes up `folder` and gathers what earlier runs left, without opening or offering it.
+    pub fn open_journal(&mut self, folder: PathBuf) -> bool {
         let settings = self.ui.prefs.recovery;
         let now = self.history.now();
         if let Err(err) = self.recovery.open(folder, settings, now) {
             self.error = Some(format!("Couldn’t open recovery copies. {err}"));
-            return;
+            return false;
         }
+        true
+    }
+
+    /// Opens or offers the waiting copies, as the setting says.
+    pub fn offer_recovered(&mut self) {
+        let settings = self.ui.prefs.recovery;
+        let now = self.history.now();
         if settings.open_at_launch {
             let count = self.recovery.waiting.len().min(OPEN_LIMIT);
             let mut opened = 0;
             let mut at = 0;
             for _ in 0..count {
-                if self.open_recovered(at) {
+                if self.open_recovered(at).is_some() {
                     opened += 1;
                 } else {
                     at += 1;
@@ -542,16 +598,14 @@ impl State {
 
     /// Opens waiting copy `at`, never touching its file. Over the text it began from, the note
     /// opens with it as unsaved edits. Otherwise it opens as a separate note.
-    fn open_recovered(&mut self, at: usize) -> bool {
-        let Some(copy) = self.recovery.waiting.get(at) else {
-            return false;
-        };
+    fn open_recovered(&mut self, at: usize) -> Option<usize> {
+        let copy = self.recovery.waiting.get(at)?;
         let Some((header, recovered)) = inspect(&copy.file, 4096 * MIB) else {
             self.error = Some("Hibi could not read this recovery copy. It stays waiting.".into());
-            return false;
+            return None;
         };
         if header.get("textHash").and_then(Value::as_str) != Some(&copy.text_hash) {
-            return false;
+            return None;
         }
         let (path, name, standing) = (copy.path.clone(), copy.name.clone(), copy.standing);
         let saved_hash = copy.saved_hash.clone();
@@ -578,19 +632,59 @@ impl State {
             }
         };
         let now = self.history.now();
+        self.put_recovered(index, &recovered, now);
+        // The old copy goes only once the note has one of its own.
+        let old = self.recovery.waiting.remove(at).file;
+        self.keep_opened(index, old);
+        Some(index)
+    }
+
+    fn put_recovered(&mut self, index: usize, recovered: &str, now: u64) {
         let note = &mut self.notes[index];
         let len = note.edit.text.len();
         note.edit
-            .undo_group(|edit| editing::replace(edit, 0..len, &recovered));
+            .undo_group(|edit| editing::replace(edit, 0..len, recovered));
         note.edit.set_caret(0);
         note.tree.observe(&note.edit, now);
         note.reparse(&self.parser);
         // Autosave waits for an edit, as after a failed save.
         note.save_failed = true;
-        // The old copy goes only once the note has one of its own.
+    }
+
+    fn waiting_with(&self, text_hash: &str) -> Option<usize> {
+        let waiting = &self.recovery.waiting;
+        waiting.iter().position(|copy| copy.text_hash == text_hash)
+    }
+
+    /// Opens the waiting copy holding the text with this hash.
+    pub fn recover(&mut self, text_hash: &str) -> Option<usize> {
+        self.open_recovered(self.waiting_with(text_hash)?)
+    }
+
+    /// Puts back a note whose buffer had parted from its file, as it was before a restart: over
+    /// the file, not as a separate note, and marked as before.
+    pub fn resume_conflict(
+        &mut self,
+        text_hash: &str,
+        path: &Path,
+        title: &str,
+        conflict: Conflict,
+    ) -> Option<usize> {
+        let at = self.waiting_with(text_hash)?;
+        let (_, recovered) = inspect(&self.recovery.waiting[at].file, 4096 * MIB)?;
+        let index = if conflict == Conflict::Changed && self.open_file(path).is_ok() {
+            self.active_note()?
+        } else {
+            let origin = Origin::File(path.to_owned());
+            self.add(title.to_owned(), origin, String::new());
+            self.notes.len() - 1
+        };
+        let now = self.history.now();
+        self.put_recovered(index, &recovered, now);
+        self.notes[index].conflict = Some(conflict);
         let old = self.recovery.waiting.remove(at).file;
         self.keep_opened(index, old);
-        true
+        Some(index)
     }
 
     fn keep_opened(&mut self, index: usize, old: PathBuf) {

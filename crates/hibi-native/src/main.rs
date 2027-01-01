@@ -70,6 +70,7 @@ mod tests;
 mod ui;
 mod undo_history;
 mod undo_tree;
+mod update;
 mod view_motion;
 mod vim;
 mod wiki_menu;
@@ -202,6 +203,24 @@ fn main() -> ExitCode {
         .run();
         return ExitCode::SUCCESS;
     }
+    // For tools/install-native, which has no other way to swap two folders in one step.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "swap-bundles")
+    {
+        let paths: Vec<_> = std::env::args_os().skip(2).collect();
+        let [from, to] = paths.as_slice() else {
+            eprintln!("usage: hibi-native swap-bundles NEW INSTALLED");
+            return ExitCode::from(2);
+        };
+        return match update::bundle::swap(Path::new(from), Path::new(to)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Hibi: Couldn’t put the app in place. {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|a| a == "open") && args.any(|a| a == "--help" || a == "-h") {
         println!("{}", launch::USAGE);
@@ -234,6 +253,24 @@ fn main() -> ExitCode {
             return remote::command(&folder, &args, request.background);
         }
     }
+    // A Hibi that restarted to update left its session to be taken up here. The copy made to
+    // try a new build instead opens what it is told to, and nothing else of the person's.
+    let trying = std::env::var_os(update::handover::TRY);
+    let resumed = std::env::var_os(update::handover::RESUME);
+    // SAFETY: no other thread has started. Programs Hibi starts must not see either.
+    unsafe {
+        std::env::remove_var(update::handover::TRY);
+        std::env::remove_var(update::handover::RESUME);
+    }
+    let data = hibi_workspace::Recents::default_directory().filter(|_| !capture);
+    let (arrived, session) = match data
+        .as_deref()
+        .map(|data| update::handover::arrive(data, resumed.map(Into::into)))
+    {
+        Some(update::handover::Arrival::Duplicate) => return ExitCode::SUCCESS,
+        Some(update::handover::Arrival::Restart(dir, session)) => (Some(dir), session),
+        Some(update::handover::Arrival::None) | None => (None, None),
+    };
     // Named notes say what to open, so the variable for one note has no say.
     let path = std::env::var_os("HIBI_NOTE").filter(|_| request.is_none());
     let mut state = match State::load(path.as_deref().map(Path::new)) {
@@ -244,6 +281,7 @@ fn main() -> ExitCode {
         }
     };
     let mut recovery_folder = None;
+    let mut tabs_folder = None;
     // A capture shows the same thing on every Mac, so it reads a config file only when
     // HIBI_CONFIG names one.
     let config_path = (!capture || std::env::var_os("HIBI_CONFIG").is_some())
@@ -266,12 +304,25 @@ fn main() -> ExitCode {
         if let Some(dir) = hibi_workspace::Recents::default_directory() {
             state.use_recents(hibi_workspace::Recents::new(&dir));
             state.use_history(dir.join("history"));
-            state.use_open_tabs(dir.join("tabs"));
+            tabs_folder = Some(dir.join("tabs"));
+            // A session puts the tabs back itself, so opening its workspace mustn't.
+            if session.is_none() {
+                state.use_open_tabs(dir.join("tabs"));
+            }
+            state.update.host = update::Host::of_this_app(&dir);
+            state.update.arrived = arrived.map(|dir| (dir, 0));
             state.remote.folder = Some(dir.clone());
             recovery_folder = Some(dir.join("recovery"));
         }
     }
-    if path.is_none() && (!capture || request.is_some()) {
+    if let Some(session) = &session {
+        update::handover::take_up(
+            &mut state,
+            session,
+            recovery_folder.take(),
+            tabs_folder.take(),
+        );
+    } else if path.is_none() && (!capture || request.is_some()) {
         // HIBI_WORKSPACE opens a folder for this run. Otherwise reopen the last one.
         let asked = request.as_ref().and_then(|r| r.workspace.clone());
         match asked
@@ -313,6 +364,18 @@ fn main() -> ExitCode {
     // After the workspace, so recovered notes are the ones in front.
     if let Some(folder) = recovery_folder {
         state.use_recovery(folder);
+    }
+    if let Some(list) = trying {
+        let notes: Vec<String> = std::fs::read(list)
+            .ok()
+            .and_then(|list| serde_json::from_slice(&list).ok())
+            .unwrap_or_default();
+        state.samples();
+        for note in notes {
+            if let Err(err) = state.open_file(Path::new(&note)) {
+                eprintln!("Hibi: Couldn’t open {note}. {err}");
+            }
+        }
     }
     if let Ok(id) = std::env::var("HIBI_THEME") {
         if let Some(scheme) = hibi_theme::colorscheme(&id) {
@@ -357,6 +420,7 @@ fn app(mut state: State) -> App<State> {
     state.visit();
     let menu = commands::menu(&state.ui.keymap, false, daily::enabled(&state));
     let slot = state.ui.menu_slot.clone();
+    let placement = state.update.placement;
     let spec = AppSpec::<State> {
         min_size: Some((680.0, 420.0)),
         fonts: &[GEIST, GEIST_MONO, preview::task::FONT],
@@ -373,6 +437,7 @@ fn app(mut state: State) -> App<State> {
                 .watch(s.ui.prefs.config().clone(), waker.clone());
             let wake = waker.clone();
             s.listen_for_commands(move || wake());
+            s.update.watch(waker.clone());
             s.attach_waker(waker);
         }),
         poll: Some(|s, now, tx| {
@@ -390,6 +455,7 @@ fn app(mut state: State) -> App<State> {
             let tabs = tab_motion::poll(s, now, tx);
             let groups = tab_groups::poll(s, now, tx);
             let panes = panes::poll(s, now, tx);
+            let updated = update::poll(s, now, tx);
             if just && let Some((_, Err(err))) = &s.just.last {
                 s.error = Some(err.clone());
             }
@@ -410,6 +476,7 @@ fn app(mut state: State) -> App<State> {
                 || logged
                 || just
                 || backed
+                || updated
         }),
         scenes: &[
             ("samples", State::samples),
@@ -499,6 +566,24 @@ fn app(mut state: State) -> App<State> {
             }),
             ("history-passage-rendered", history::passage_rendered_scene),
             ("recovery", recovery::scene),
+            ("restart-to-update", update::scene),
+            ("restart-to-update-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                update::scene(s);
+            }),
+            ("restart-to-update-lower", |s| {
+                s.ui.prefs.lowercase_ui = true;
+                update::scene(s);
+            }),
+            ("restart-to-update-hidden", |s| {
+                update::scene(s);
+                s.sidebar = false;
+            }),
+            ("restart-to-update-hidden-light", |s| {
+                s.ui.forced = Some(DEFAULT_LIGHT);
+                update::scene(s);
+                s.sidebar = false;
+            }),
             ("remote-form", backups::scenes::connect_form),
             ("remote-form-gh", backups::scenes::connect_gh),
             ("remote-checking", backups::scenes::connect_checking),
@@ -842,7 +927,15 @@ fn app(mut state: State) -> App<State> {
             backups::quit(s);
             s.typeset.stop();
         })
-        .font_smoothing(FontSmoothing::WindfoilChromium);
+        .font_smoothing(FontSmoothing::WindfoilChromium)
+        // Kept for a restart to update, which opens the window where it was.
+        .on_placement(|s, placement, _| {
+            s.update.placement = Some(placement);
+            false
+        });
+    if let Some(placement) = placement {
+        app = app.window_placement(placement);
+    }
     for item in menu {
         app = app.menu_item(item);
     }

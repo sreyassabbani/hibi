@@ -291,6 +291,8 @@ pub struct State {
     pub explorer: crate::explorer::Explorer,
     pub open_tabs: crate::open_tabs::OpenTabs,
     pub remote: crate::remote::Remote,
+    /// Restarting into a build that has replaced this one.
+    pub update: crate::update::Update,
     /// Selections of several tabs or notes, and the tabs closed lately.
     pub multi: crate::tabs::Tabs,
     pub groups: crate::tab_groups::Groups,
@@ -352,6 +354,7 @@ impl State {
             groups: Default::default(),
             open_tabs: Default::default(),
             remote: Default::default(),
+            update: Default::default(),
             trash: hibi_workspace::ops::trash,
         };
         if let Some(path) = path {
@@ -525,9 +528,15 @@ impl State {
         self.focus_active(tx);
     }
 
-    pub fn new_tab(&mut self, tx: &mut Tx) {
+    /// A blank tab's own number, not yet in the strip.
+    pub fn blank_tab(&mut self) -> Tab {
         let tab = Tab::Blank(self.next_blank);
         self.next_blank += 1;
+        tab
+    }
+
+    pub fn new_tab(&mut self, tx: &mut Tx) {
+        let tab = self.blank_tab();
         self.tabs.push(tab);
         self.active = Some(tab);
         self.focus_active(tx);

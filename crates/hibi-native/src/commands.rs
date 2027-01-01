@@ -57,6 +57,9 @@ pub fn toggle_sidebar(s: &mut State, tx: &mut Tx) {
     }
 }
 
+/// Takes up a build that has replaced the running one.
+pub const RESTART: &str = "restart-to-update";
+
 pub struct Command {
     /// Electron's id for the command (`src/shared/hotkeys.ts`), which preferences use too.
     pub id: &'static str,
@@ -761,6 +764,18 @@ static COMMANDS: &[Command] = &{
             palette::command_palette,
         )
         .once(),
+        // In the menu and the palette only while an update is waiting. It is last, so leaving
+        // it out of the menu moves no other command's place there.
+        command(
+            RESTART,
+            "",
+            "Restart to Update",
+            "app",
+            "Restart to update",
+            "",
+            guarded!(crate::update::restart),
+        )
+        .once(),
     ]
 };
 
@@ -1018,7 +1033,7 @@ pub fn rebind(
 /// The native menu for `keymap`. `plain` leaves off the key equivalents, so AppKit doesn't
 /// swallow a chord while a shortcut is being recorded.
 pub fn menu(keymap: &Keymap, plain: bool, daily_notes: bool) -> Vec<MenuItem<State>> {
-    menu_with(keymap, plain, daily_notes, false)
+    menu_with(keymap, plain, daily_notes, false, false)
 }
 
 /// [`menu`], with what works on a selection enabled when there is one.
@@ -1027,10 +1042,12 @@ pub fn menu_with(
     plain: bool,
     daily_notes: bool,
     selection: bool,
+    update: bool,
 ) -> Vec<MenuItem<State>> {
     COMMANDS
         .iter()
         .enumerate()
+        .filter(|(_, c)| update || c.id != RESTART)
         .map(|(i, c)| {
             let mut item = MenuItem::new(c.label, c.run).enabled(c.enabled(daily_notes, selection));
             if let (Some(shortcut), false) = (keymap.shortcut(i), plain) {

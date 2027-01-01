@@ -617,9 +617,17 @@ fn just_status(s: &State) -> Option<String> {
         .or_else(finished)
 }
 
+/// The update's words go in the bar while the sidebar, where they otherwise are, is hidden.
+fn update_words(s: &State) -> Option<String> {
+    crate::update::label(s).filter(|_| !s.sidebar && !s.zen)
+}
+
 /// Whether [`footer`] draws a bar.
 pub fn has_footer(s: &State) -> bool {
-    counted(s).is_some() || s.error.is_some() || just_status(s).is_some()
+    counted(s).is_some()
+        || s.error.is_some()
+        || just_status(s).is_some()
+        || update_words(s).is_some()
 }
 
 /// Space reserved at the bottom of a scrolled note so its last line clears the floating footer.
@@ -681,6 +689,30 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
             .shrink()
             .min_w(0.0)
     });
+    let update = update_words(s).map(|words| {
+        let pressable = !s.update.restarting();
+        let chip = row()
+            .key("restart-to-update")
+            .role("button")
+            .label(words.clone())
+            .min_h(22.0)
+            .px(metrics::SPACE_2)
+            .py(2.0)
+            .gap(metrics::SPACE_1)
+            .center_y()
+            .radius(metrics::RADIUS_CONTROL)
+            .border(1.0, color(theme.border))
+            .fill(color(theme.surface))
+            .child(icon(&icons::RESTART, 12.0).color(color(theme.muted)))
+            .child(text(words).font(small).color(color(theme.muted)));
+        if pressable {
+            chip.focusable(true)
+                .hover(color(theme.active))
+                .on_press(crate::update::restart)
+        } else {
+            chip
+        }
+    });
     Some(
         row()
             .key("statusbar")
@@ -701,7 +733,8 @@ pub fn footer(s: &State, theme: &Colors) -> Option<El> {
                     .fill(color(theme.background))
                     .color(color(theme.muted))
             }))
-            .children(error),
+            .children(error)
+            .children(update),
     )
 }
 

@@ -313,7 +313,12 @@ pub fn sidebar(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit) -> El {
         .inset(0.0)
         .header_padding(metrics::SPACE_2, metrics::SPACE_1)
         .header(heading(&ui::case(lower, title), buttons, k))
-        .body(body)
+        .body(body);
+    // A waiting update is a row at the foot, under whatever view is up.
+    if let Some(update) = crate::update::row(s, k) {
+        pane = pane.footer(update);
+    }
+    let mut pane = pane
         .build(k)
         .key("files")
         .w(width)

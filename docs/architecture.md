@@ -120,6 +120,23 @@ the remote and writes the choice, and `backup/github` runs `gh`; every outcome i
 and `backups/closed` keeps the app's job in step with the settings. `ssh`, `gh` and `launchctl` are
 paths or variables that tests replace, so they reach no network and no launchd.
 
+## Restart to update
+
+`update` watches the bundle the process was started from, through the same kqueue loop as
+`config_file`. A build is identified by its code signature's hash: the running one is read from the
+kernel, the one on disk with `codesign`, and it is offered only once its signature verifies.
+`update/mod.rs` lists the order of a restart. `update/handover` writes the session one Hibi leaves
+for the next (unsaved text stays in `recovery`'s copies), and `update/helper.sh` outlives the old
+process to start the new one and fall back if it doesn't come up. `nix/Info.plist`'s `HibiHandover`
+marks a build that can take a session up.
+
+`tools/install-native` swaps the new bundle in with one rename (`hibi-native swap-bundles`), so
+there is never no app or half of one. The launchd job for closed backups keeps pointing at the same
+path, and Hibi checks it at launch as always.
+
+The tests use stub bundles, real processes and temporary homes. `stays_open` is their stand-in app
+and is ignored on its own.
+
 ## Memory
 
 The undo cursor and saved text share an immutable snapshot until an edit.

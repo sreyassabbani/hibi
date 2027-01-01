@@ -188,7 +188,7 @@ pub struct Ui {
     pub picked: Option<(Section, String)>,
     /// Lets the settings reach the native menu, which only the running app can replace.
     pub menu_slot: Rc<RefCell<Option<AppHandle<State>>>>,
-    menu_sent: (u64, bool, bool, bool),
+    menu_sent: (u64, bool, bool, bool, bool),
     pub menu_log: MenuLog,
     /// The window appearance last handed to the platform, so it is only set when it changes.
     synced: Option<ColorScheme>,
@@ -219,7 +219,7 @@ impl Ui {
         let listed_all = prefs.all_files;
         let log = menu_log(&commands::menu(&keymap, false, false));
         Self {
-            menu_sent: (keymap.epoch, false, false, false),
+            menu_sent: (keymap.epoch, false, false, false, false),
             menu_log: log,
             keymap,
             committer: TextEdit::new(prefs.committer.as_deref().unwrap_or_default()),
@@ -305,16 +305,22 @@ impl Ui {
         }
     }
 
-    fn sync(&mut self, daily_notes: bool, selection: bool, tx: &mut Tx) {
+    fn sync(&mut self, daily_notes: bool, selection: bool, update: bool, tx: &mut Tx) {
         let want = self.window_scheme();
         if self.synced != Some(want) {
             tx.set_color_scheme(want);
             self.synced = Some(want);
         }
         // Keep the native menu's key equivalents in step with the keymap.
-        let wanted = (self.keymap.epoch, self.recording(), daily_notes, selection);
+        let wanted = (
+            self.keymap.epoch,
+            self.recording(),
+            daily_notes,
+            selection,
+            update,
+        );
         if self.menu_sent != wanted {
-            let items = commands::menu_with(&self.keymap, wanted.1, wanted.2, wanted.3);
+            let items = commands::menu_with(&self.keymap, wanted.1, wanted.2, wanted.3, wanted.4);
             self.menu_log = menu_log(&items);
             self.menu_sent = wanted;
             if let Some(handle) = self.menu_slot.borrow().as_ref()
@@ -348,7 +354,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let daily_notes = crate::daily::enabled(s);
     let selection = crate::history::selected(s);
-    s.ui.sync(daily_notes, selection, tx);
+    let update = s.update.waiting();
+    s.ui.sync(daily_notes, selection, update, tx);
     // The sidebar lists other files as soon as the choice changes.
     if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
         return s.rescan() || arrived;

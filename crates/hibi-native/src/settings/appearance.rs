@@ -15,7 +15,8 @@ fn set_mode(s: &mut State, mode: Mode, tx: &mut Tx) {
         tx.instant();
         let daily_notes = crate::daily::enabled(s);
         let selection = crate::history::selected(s);
-        s.ui.sync(daily_notes, selection, tx);
+        let update = s.update.waiting();
+        s.ui.sync(daily_notes, selection, update, tx);
     }
 }
 

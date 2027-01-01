@@ -2,6 +2,7 @@
 //! its data folder, the command sends it its arguments and prints the answer, and a bar says what
 //! arrived and puts the old tabs back. The socket takes `open` and nothing else.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -24,6 +25,8 @@ use crate::{UI, icons, launch};
 
 const SOCKET: &str = "hibi.sock";
 const REQUEST_LIMIT: u64 = 64 * 1024;
+/// How long a command waits out a restart to update.
+const RESTART_PATIENCE: Duration = Duration::from_secs(120);
 /// How long a command waits for an app that is busy or still starting.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Keys pressed this recently mean the person is mid-sentence, so tabs wait for a pause.
@@ -67,6 +70,8 @@ pub struct Remote {
     pub folder: Option<PathBuf>,
     inbox: Option<Receiver<Asked>>,
     waiting: Option<Asked>,
+    /// Asked of the Hibi that restarted into this one, and not done by it.
+    pub replay: VecDeque<(Vec<String>, PathBuf)>,
     /// When the last edit was made, by the app's clock.
     pub typed_at: Option<f64>,
     arrival: Option<Arrival>,
@@ -180,6 +185,37 @@ fn bundle() -> Option<PathBuf> {
         .then(|| app.to_owned())
 }
 
+/// [`deliver`], holding on while Hibi restarts to update: the one going stops answering and
+/// the one coming isn't there yet, and a third must not be started between them.
+pub(crate) fn deliver_past_restart(
+    folder: &Path,
+    args: &[String],
+    cwd: &Path,
+    start: impl Fn() -> std::io::Result<()>,
+    wait: Duration,
+) -> Result<(bool, String), String> {
+    let since = Instant::now();
+    loop {
+        let restarting = crate::update::handover::under_way(folder);
+        let started = deliver(
+            folder,
+            args,
+            cwd,
+            || {
+                if restarting { Ok(()) } else { start() }
+            },
+            wait,
+        );
+        let again = started.is_err()
+            && since.elapsed() < RESTART_PATIENCE
+            && (restarting || crate::update::handover::under_way(folder));
+        if !again {
+            return started;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The command's side: hand the request over, say what happened, and bring Hibi forward.
 pub fn command(folder: &Path, args: &[String], background: bool) -> ExitCode {
     let bundle = bundle();
@@ -201,7 +237,7 @@ pub fn command(folder: &Path, args: &[String], background: bool) -> ExitCode {
             .map(drop),
     };
     let cwd = std::env::current_dir().unwrap_or_default();
-    match deliver(folder, args, &cwd, start, Duration::from_secs(15)) {
+    match deliver_past_restart(folder, args, &cwd, start, Duration::from_secs(15)) {
         Ok((true, message)) => {
             println!("{message}");
             if !background && let Some(app) = launched {
@@ -240,11 +276,12 @@ impl State {
         self.remote.now = now;
         let mut changed = self.poll_bar(now, tx);
         if self.remote.waiting.is_none() {
-            self.remote.waiting = self
-                .remote
-                .inbox
-                .as_ref()
-                .and_then(|inbox| inbox.try_recv().ok());
+            self.remote.waiting = self.replayed().or_else(|| {
+                self.remote
+                    .inbox
+                    .as_ref()
+                    .and_then(|inbox| inbox.try_recv().ok())
+            });
         }
         if self.remote.waiting.is_none() || self.modal() {
             return changed;
@@ -265,6 +302,42 @@ impl State {
             tx.wake_at_key(WAKE, now + 0.05);
         }
         changed
+    }
+
+    fn replayed(&mut self) -> Option<Asked> {
+        let (args, cwd) = self.remote.replay.pop_front()?;
+        Some(Asked {
+            args: args.into_iter().map(OsString::from).collect(),
+            cwd,
+            // Whoever asked has had their answer.
+            answer: mpsc::sync_channel(1).0,
+        })
+    }
+
+    /// Before a restart: lets go of the socket, tells whoever is still waiting, and returns
+    /// what they asked for.
+    pub fn stop_listening(&mut self) -> Vec<(Vec<String>, PathBuf)> {
+        let mut left: Vec<(Vec<String>, PathBuf)> = self.remote.replay.drain(..).collect();
+        let Some(inbox) = self.remote.inbox.take() else {
+            return left;
+        };
+        if let Some(folder) = &self.remote.folder {
+            let _ = std::fs::remove_file(folder.join(SOCKET));
+        }
+        for asked in self
+            .remote
+            .waiting
+            .take()
+            .into_iter()
+            .chain(inbox.try_iter())
+        {
+            let args = asked.args.iter().filter_map(|arg| arg.to_str());
+            left.push((args.map(str::to_owned).collect(), asked.cwd));
+            let _ = asked.answer.send(Ok(
+                "Hibi is restarting; the tabs will open when it’s back".into()
+            ));
+        }
+        left
     }
 
     /// Does what `open` asked. Nothing changes if any of it can't be done.

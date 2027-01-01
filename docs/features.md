@@ -38,6 +38,25 @@ remembers its own last query until you switch workspaces or quit. Reopening
 selects the query so you can type over it and refreshes the results against
 the current notes.
 
+## Updating
+
+When the installed app is replaced while Hibi is open, by the installer, Nix or by hand,
+**Restart to update** appears at the foot of the sidebar, or at the right of the status bar while
+the sidebar is closed. It is also in the command palette and the app menu while it waits. It first
+shows when you pause typing, and never opens a dialog. Hibi only looks at its own app on disk:
+nothing is downloaded and no version is checked. Ignore it as long as you like; quitting and
+opening Hibi normally runs the new version too.
+
+Restarting brings back the window where it was, the workspace, tabs and splits, carets and scroll
+positions, the sidebar and, where **Keep undo history** is on, undo history. Unsaved notes come back
+unsaved, through crash recovery, without asking. Hibi stays open and says why if it can't keep an
+unsaved note safely, for example with recovery turned off or a full disk, or if the new version
+doesn't start when tried. If the new version fails after Hibi has quit, it is tried again without
+the restored session, then the old version if Nix still has it, and otherwise you are told to open
+Hibi again, which brings your tabs and unsaved notes back.
+
+A build run with `cargo run` never offers a restart.
+
 ## Tabs
 
 ⌘-click a link to open its note in a tab next to the one you are reading, or

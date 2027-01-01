@@ -51,15 +51,20 @@ impl ConfigFile {
             .name("config".into())
             .spawn(move || {
                 let mut last = last;
-                let result = follow(&path, &stopped, || {
-                    let next = read_config(Some(&path), Some(&last));
-                    if next != last {
-                        last = next.clone();
-                        if sender.send(next).is_ok() {
-                            waker();
+                let result = follow(
+                    || leads_to(&path),
+                    &stopped,
+                    || {
+                        let next = read_config(Some(&path), Some(&last));
+                        if next != last {
+                            last = next.clone();
+                            if sender.send(next).is_ok() {
+                                waker();
+                            }
                         }
-                    }
-                });
+                        None
+                    },
+                );
                 if let Err(err) = result {
                     eprintln!("Hibi: Couldn’t watch the config file. {err}");
                 }
@@ -71,8 +76,13 @@ impl ConfigFile {
     }
 }
 
-/// Calls `read` now and after every change to what `path` leads to, until `stopped` closes.
-fn follow(path: &Path, stopped: &UnixStream, mut read: impl FnMut()) -> io::Result<()> {
+/// Calls `read` now and after every change to what `places` names, until `stopped` closes.
+/// `read` may ask to be called again after a while without a change.
+pub(crate) fn follow(
+    places: impl Fn() -> BTreeSet<PathBuf>,
+    stopped: &UnixStream,
+    mut read: impl FnMut() -> Option<Duration>,
+) -> io::Result<()> {
     // SAFETY: `kqueue` takes nothing, and the descriptor it returns is owned here alone.
     let queue = unsafe { libc::kqueue() };
     if queue < 0 {
@@ -84,7 +94,7 @@ fn follow(path: &Path, stopped: &UnixStream, mut read: impl FnMut()) -> io::Resu
         // Watch first and read second, so nothing slips between. Closing a descriptor
         // takes its watch with it, and the links may lead elsewhere now.
         let mut watched = Vec::new();
-        for place in leads_to(path) {
+        for place in places() {
             if let Some(fd) = open_to_watch(&place) {
                 let changes = libc::NOTE_WRITE
                     | libc::NOTE_EXTEND
@@ -95,8 +105,8 @@ fn follow(path: &Path, stopped: &UnixStream, mut read: impl FnMut()) -> io::Resu
                 watched.push(fd);
             }
         }
-        read();
-        if wait(&queue, None)?.contains(&stopped.as_raw_fd()) {
+        let again = read();
+        if wait(&queue, again)?.contains(&stopped.as_raw_fd()) {
             return Ok(());
         }
         while !wait(&queue, Some(SETTLE))?.is_empty() {
@@ -184,7 +194,7 @@ fn open_to_watch(path: &Path) -> Option<OwnedFd> {
 /// What has to be watched to notice `path` changing: the folder of every link on the way, so a
 /// swapped link shows, and the file at the end with its folder. Where a folder is missing, the
 /// nearest one there is.
-fn leads_to(path: &Path) -> BTreeSet<PathBuf> {
+pub(crate) fn leads_to(path: &Path) -> BTreeSet<PathBuf> {
     let mut places = BTreeSet::new();
     let mut path = path.to_path_buf();
     'follow: for _ in 0..40 {

@@ -176,8 +176,9 @@ fn command_palette_filters_and_runs_toggle_sidebar() {
     command(&mut rt, 'k');
     let all: Vec<_> = commands::all()
         .iter()
-        // Daily notes are off without a workspace that has them, and nothing is selected.
-        .filter(|c| c.id != "palette" && c.enabled(false, false))
+        // Daily notes are off without a workspace that has them, nothing is selected and no
+        // update is waiting.
+        .filter(|c| c.id != "palette" && c.id != commands::RESTART && c.enabled(false, false))
         .map(|c| c.name)
         .collect();
     assert_eq!(names(&rt), all);

@@ -9,5 +9,7 @@
     <key>CFBundleIconFile</key><string>HibiNative.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>NSHighResolutionCapable</key><true/>
+    <!-- This build can take up a Hibi that restarts into it. -->
+    <key>HibiHandover</key><integer>1</integer>
 </dict>
 </plist>
