@@ -481,7 +481,7 @@ in
           message = "${at}: write the folder as an absolute path or one starting with ~/.";
         }
         {
-          assertion = builtins.length same < 2;
+          assertion = builtins.length same < 2 || key != builtins.head same;
           message = "${at}: ${concatStringsSep " and " (map show same)} are the same folder. Keep one.";
         }
         {
