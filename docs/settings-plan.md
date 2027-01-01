@@ -159,7 +159,7 @@ A flake at the repository's root, described for its users in [Hibi with Nix](nix
 - `packages`: `hibi`, the app with `hibi-backup` inside, and `hibi-backup` alone. Both build in
   Nix: the bundle is signed ad hoc by `rcodesign`, and the icon made by `libicns`. The toolchain is
   Rune's, from rust-overlay, since no nixpkgs release for Intel has it.
-- `homeModules.default` (and `homeManagerModules`): `programs.hibi` with `package`, `settings` and
+- `homeModules.default`: `programs.hibi` with `package`, `settings` and
   `workspaces.<folder>`, generated from `nix/options.json` at evaluation, so the module needs no
   edit for a new setting. Unset options are `null` and are not written; `null` in `config.json`
   states nothing either, so that a copied `null` means the same in both. An unknown name is caught

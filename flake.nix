@@ -42,8 +42,6 @@
       );
 
       homeModules.default = import ./nix/module.nix self;
-      # Home Manager's older name for the same.
-      homeManagerModules = self.homeModules;
 
       # The module against a stand-in for Home Manager, so that checking builds no app.
       checks = each (pkgs: {
