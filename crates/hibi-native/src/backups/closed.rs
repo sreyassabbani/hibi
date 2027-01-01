@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use hibi_theme::Colors;
-use hibi_workspace::agent::{AgentError, Job, Launchd, Other, PROGRAM};
+use hibi_workspace::agent::{AgentError, Covers, Job, Launchd, Other, PROGRAM};
 use rune::{El, Tx};
 use rune_kit::{Kit, Switch};
 
@@ -209,8 +209,13 @@ pub(super) fn row(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
     let low = s.ui.prefs.lowercase_ui;
     let closed = &s.backups.closed;
     let on = s.ui.prefs.workspace_prefs(path).backups_when_closed;
-    let other = closed.others.iter().find(|other| other.covers(path));
+    let covering = || closed.others.iter().filter(|other| other.covers(path));
+    // A job with its folder written into it backs up whatever the switch says. One that reads
+    // the settings, such as the Home Manager module's, does what the switch says.
+    let other = covering().find(|other| matches!(other.covers, Covers::Folder(_)));
+    let reads = covering().find(|other| other.covers == Covers::Everything);
     let unavailable = match &closed.host {
+        _ if reads.is_some() => None,
         Some(host) => host.program.as_ref().err().copied(),
         None => Some(Unavailable::Development),
     };
@@ -222,6 +227,15 @@ pub(super) fn row(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
             &other.label,
             ".",
         ))
+    } else if let Some(reads) = reads {
+        on.then(|| {
+            code_detail(
+                theme,
+                &ui::case(low, "Done by the launchd job "),
+                &reads.label,
+                ".",
+            )
+        })
     } else if let Some(why) = unavailable {
         Some(detail_text(theme, ui::case(low, why.words())))
     } else {

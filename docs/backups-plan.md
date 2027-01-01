@@ -72,8 +72,10 @@ turned off alone.
 `--notify` shows a macOS notification when a problem differs from the one the status file already
 held, so a repeating problem notifies once.
 
-`--closed` is what the app's own launchd job runs: `--due` over every workspace whose settings have
-backups on and `backupsWhenClosed`, and whose folder exists. `--log` appends to a file, which is
+`--closed` is what the app's own launchd job runs, and the Nix module's: `--due` over every workspace
+whose settings have backups on and `backupsWhenClosed`, and whose folder exists. With `--pull`, for
+a login job, each runs now whether or not it is due, and such a job doesn't count as backing a
+folder up. `--log` appends to a file, which is
 moved to `<file>.1` once it passes 512 KiB. [The settings plan](settings-plan.md#backups-while-hibi-is-closed)
 says who adds the job, and [how a remote is connected](settings-plan.md#connecting-to-a-remote).
 

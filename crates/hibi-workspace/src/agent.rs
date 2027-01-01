@@ -333,7 +333,7 @@ fn command(words: &[String], directory: Option<&str>) -> Option<(Covers, bool)> 
             .is_some_and(|name| name == PROGRAM)
     })?;
     let mut folder = None;
-    let (mut timed, mut everything) = (false, false);
+    let (mut timed, mut everything, mut pulls) = (false, false, false);
     let mut rest = words[at + 1..].iter();
     while let Some(word) = rest.next() {
         match word.as_str() {
@@ -342,7 +342,8 @@ fn command(words: &[String], directory: Option<&str>) -> Option<(Covers, bool)> 
                 break;
             }
             "--due" => timed = true,
-            "--closed" => (timed, everything) = (true, true),
+            "--closed" => everything = true,
+            "--pull" => pulls = true,
             "-m" | "--message" | "--committer" | "--log" => {
                 rest.next();
             }
@@ -351,7 +352,8 @@ fn command(words: &[String], directory: Option<&str>) -> Option<(Covers, bool)> 
         }
     }
     if everything {
-        return Some((Covers::Everything, timed));
+        // With `--pull` it is for logging in, and keeps nothing backed up on its own.
+        return Some((Covers::Everything, timed || !pulls));
     }
     let folder = folder.or_else(|| directory.map(str::to_owned))?;
     let home = std::env::var("HOME").unwrap_or_default();
@@ -482,6 +484,18 @@ mod tests {
         // A job that only pulls at login doesn't keep anything backed up.
         let login = "exec /nix/store/x/bin/hibi-backup --pull --notify /Users/me/notes";
         assert_eq!(backs_up(&printed(&["/bin/sh", "-c", login], "")), None);
+        let closed = "exec /nix/store/x/bin/hibi-backup --closed --notify";
+        assert_eq!(
+            backs_up(&printed(&["/bin/sh", "-c", closed], TIMER)),
+            Some(Covers::Everything)
+        );
+        assert_eq!(
+            backs_up(&printed(
+                &["/bin/sh", "-c", &format!("{closed} --pull")],
+                ""
+            )),
+            None
+        );
         assert_eq!(backs_up(&printed(&["/usr/bin/true"], TIMER)), None);
         // A wrapper script is read.
         let dir = TempDir::new();

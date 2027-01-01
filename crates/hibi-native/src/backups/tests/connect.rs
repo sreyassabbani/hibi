@@ -424,6 +424,39 @@ fn another_job_for_the_folder_is_said_and_nothing_is_added() {
 }
 
 #[test]
+fn a_job_that_reads_the_settings_leaves_the_switch_working() {
+    let world = World::new();
+    let machine = Machine::new(&world);
+    // As the Home Manager module declares it, here with a development build of the app.
+    write(
+        &machine
+            .dir
+            .join("loaded/org.nix-community.home.hibi-backup"),
+        "gui/501/x = {\n\tprogram = /bin/sh\n\targuments = {\n\t\t/bin/sh\n\t\t-c\n\
+         \t\t/bin/wait4path /nix/store && exec /nix/store/x/bin/hibi-backup --closed --notify\n\
+         \t}\n\trun interval = 60 seconds\n}\n",
+    );
+    let mut rt = world.app(true);
+    rt.state.backups.closed.host = Some(machine.host(Err(Unavailable::Development)));
+    open_page(&mut rt);
+    assert!(!texts(&rt).iter().any(|text| text.contains("launchd job")));
+    rt.click("ws-backup-closed");
+    settle(&mut rt);
+    assert!(when_closed(&rt));
+    shows(
+        &rt,
+        "Done by the launchd job org.nix-community.home.hibi-backup.",
+    );
+    rt.click("ws-backup-closed");
+    settle(&mut rt);
+    assert!(!when_closed(&rt));
+    rt.click("ws-backup-closed");
+    settle(&mut rt);
+    assert!(when_closed(&rt), "and on again");
+    assert_eq!(machine.plist(), None);
+}
+
+#[test]
 fn a_development_build_says_why_it_cannot() {
     let world = World::new();
     let machine = Machine::new(&world);

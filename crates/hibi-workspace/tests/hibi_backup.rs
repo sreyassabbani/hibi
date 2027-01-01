@@ -873,3 +873,43 @@ fn the_job_backs_up_only_the_folders_asked_to_stay_backed_up() {
     assert!(fs::metadata(&log).unwrap().len() < 4096);
     assert!(world.home.join("logs/backup.log.1").exists());
 }
+
+/// What a config file made by the Home Manager module, and a login job of its, come to.
+#[test]
+fn a_login_job_pulls_and_settings_over_the_config_file_still_turn_it_off() {
+    let world = World::new();
+    let key = world.key();
+    write(
+        &world.home.join(".config/hibi/config.json"),
+        &format!(r#"{{"workspaces":{{{key:?}:{{"backups":true,"backupsWhenClosed":true}}}}}}"#),
+    );
+    let log = world.home.join("logs/backup.log");
+    let log_arg = log.to_str().unwrap().to_owned();
+    // A run leaves the next one half an hour away.
+    world.write("note.md", "changed\n");
+    let ran = world.run(&["--closed", "--log", &log_arg]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    world.git(&world.other(), &["pull", "-q"]);
+    write(&world.other().join("theirs.md"), "theirs\n");
+    world.git(&world.other(), &["add", "-A"]);
+    world.git(&world.other(), &["commit", "-qm", "theirs"]);
+    world.git(&world.other(), &["push", "-q"]);
+    let theirs = world.mac().join("theirs.md");
+    world.run(&["--closed", "--log", &log_arg]);
+    assert!(!theirs.exists(), "nothing is due");
+
+    // Backups turned off in Settings, over what the file says.
+    world.preferences(&format!(
+        r#"{{"overConfig":{{"workspaces":{{{key:?}:{{"backups":{{"config":true,"yours":false}}}}}}}}}}"#
+    ));
+    let ran = world.run(&["--closed", "--pull", "--log", &log_arg]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(!theirs.exists(), "backups are off");
+
+    world.preferences("{}");
+    let ran = world.run(&["--closed", "--pull", "--log", &log_arg]);
+    assert_eq!((ran.code, ran.out.as_str()), (Some(0), ""), "{}", ran.err);
+    assert!(theirs.exists());
+    let said = fs::read_to_string(&log).unwrap();
+    assert!(said.contains("Pulled changes from the remote."), "{said}");
+}

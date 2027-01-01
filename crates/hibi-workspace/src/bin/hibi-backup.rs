@@ -32,7 +32,8 @@ with --due, a folder whose backups are off is left alone.
 Options:
       --due              Do nothing, silently, unless a backup is due (for a timer)
       --closed           Every folder whose settings say to keep backing it up while Hibi
-                         is closed, each as --due would (what Hibi's own launchd job runs)
+                         is closed, each as --due would (what Hibi's own launchd job runs).
+                         With --pull, each now, whether or not it is due (for a login job)
       --log <FILE>       Add what a timer's run says to FILE, kept under a megabyte
   -m, --message <TEXT>   The commit's message
       --pull             Bring in the remote's commits first (for a login job)
@@ -92,7 +93,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
             Some("-h" | "--help") => return Ok(Parsed::Help),
             Some("-V" | "--version") => return Ok(Parsed::Version),
             Some("--due") => out.due = true,
-            Some("--closed") => (out.closed, out.due) = (true, true),
+            Some("--closed") => out.closed = true,
             Some("--log") => {
                 out.log = Some(args.next().ok_or("--log needs a file.")?.into());
             }
@@ -123,6 +124,8 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String> {
     if out.closed && out.folder.is_some() {
         return Err("--closed takes no folder.".to_owned());
     }
+    // A timer's run waits until one is due. One that pulls is a person logging in.
+    out.due |= out.closed && !out.pull;
     // Agreeing to deletions is for a person who has seen them.
     if out.due && out.allow_deletions {
         return Err("--allow-deletions can’t be used with --due.".to_owned());
@@ -274,14 +277,16 @@ fn back_up(
         ..Request::default()
     };
     let report = engine.run(OpenNotes::unseen(), &request);
-    if args.due && matches!(report.end, End::NotDue | End::Busy) {
+    // Either way nobody is watching, so what it says goes in the log.
+    let job = args.due || args.closed;
+    if job && matches!(report.end, End::NotDue | End::Busy) {
         return 0;
     }
 
     let code = exit_code(&report);
     let mut lines = progress(&report);
     let last = ending(&report.end);
-    if args.due {
+    if job {
         // One block for the log, written at once.
         lines.insert(
             0,
@@ -502,6 +507,8 @@ mod tests {
         let closed = args(&["--closed", "--log", "a.log"]).unwrap();
         assert!(closed.closed && closed.due);
         assert!(args(&["--closed", "notes"]).is_err());
+        let login = args(&["--closed", "--pull"]).unwrap();
+        assert!(login.closed && login.pull && !login.due);
         assert_eq!(args(&["--", "--due"]).unwrap().folder, Some("--due".into()));
         for wrong in [
             &["--what"][..],
