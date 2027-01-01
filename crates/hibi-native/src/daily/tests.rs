@@ -448,20 +448,16 @@ fn the_switches_save_and_the_log_waits_for_daily_notes() {
     rt.frame(DT);
     assert_eq!(rt.state.ui.section, Section::Workspace);
     let prefs = |rt: &Runtime<State>| rt.state.ui.prefs.workspace_prefs(&dir.0);
-    let log = |rt: &Runtime<State>| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("ws-daily-log"))
-            .expect("the switch")
-    };
-    // Closed up under Daily notes, out of reach.
-    assert!(log(&rt).inert);
+    // The log is a word of the sentence, said only with daily notes on.
+    assert!(rt.find("dailyLog").is_none());
     rt.click("ws-daily-notes");
     rt.frame(DT);
     assert!(prefs(&rt).daily_notes);
     rt.settle_all();
     rt.frame(DT);
-    rt.click("ws-daily-log");
+    rt.click("dailyLog");
+    rt.frame(DT);
+    rt.click("word-menu-0");
     rt.frame(DT);
     assert!(prefs(&rt).daily_log);
     // Turning it on reads the folder.

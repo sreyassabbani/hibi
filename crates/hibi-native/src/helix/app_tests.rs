@@ -249,15 +249,9 @@ fn settings_offer_one_choice_of_keybindings() {
         s.ui.section = crate::settings::Section::Editor;
     });
     settle(&mut rt);
-    // The modal options are closed up under Keybindings until they apply.
-    let closed = |rt: &Runtime<State>, key: &str| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key))
-            .expect("the row")
-            .inert
-    };
-    assert!(closed(&rt, "setting-modal-insert"));
+    // The modal options are words of the sentence, there only when they apply.
+    let said = |rt: &Runtime<State>, key: &str| rt.find(key).is_some();
+    assert!(!said(&rt, "editor.vimStartInInsert"));
     for (segment, keys) in [
         ("keys-helix", Keybindings::Helix),
         ("keys-vim", Keybindings::Vim),
@@ -267,7 +261,7 @@ fn settings_offer_one_choice_of_keybindings() {
         rt.click(segment);
         settle(&mut rt);
         assert_eq!(rt.state.ui.prefs.editor.keys, keys);
-        assert!(!closed(&rt, "setting-modal-insert"));
-        assert!(!closed(&rt, "setting-modal-status"));
+        assert!(said(&rt, "editor.vimStartInInsert"));
+        assert!(said(&rt, "editor.vimStatus"));
     }
 }

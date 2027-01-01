@@ -295,7 +295,7 @@ fn repository(
                 row().px(metrics::SPACE_4).pt(metrics::SPACE_2).child(
                     Button::new(ui::case(lower, "Add them"))
                         .on_press(move |s: &mut State, tx: &mut Tx| {
-                            super::settings::open(s, target.clone(), tx)
+                            super::settings::open_identity(s, target.clone(), tx)
                         })
                         .build(k)
                         .key("backup-add-identity"),

@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant, Kit};
 
 use super::group;
 use crate::session::State;
-use crate::{SANS, UI, color, icons};
+use crate::{SANS, UI, color, icons, ui};
 
 const LINKS: [(&str, &str); 4] = [
     ("Docs", "https://docs.hibi.garden"),
@@ -26,7 +26,8 @@ fn rune_revision() -> &'static str {
         .unwrap_or("unknown")
 }
 
-pub fn about(theme: &Colors, k: &Kit) -> El {
+pub fn about(theme: &Colors, k: &Kit, low: bool) -> El {
+    let case = |text: &str| ui::case_names(low, text);
     let small = TextStyle::new(type_scale::SM, 400.0).family(SANS).lh(18.0);
     let identity = col()
         .w_full()
@@ -43,7 +44,8 @@ pub fn about(theme: &Colors, k: &Kit) -> El {
         )
         .child(
             text(format!(
-                "Native preview {} · Rune {}",
+                "{} {} · Rune {}",
+                case("Native preview"),
                 env!("CARGO_PKG_VERSION"),
                 rune_revision()
             ))
@@ -58,7 +60,7 @@ pub fn about(theme: &Colors, k: &Kit) -> El {
         .gap(metrics::SPACE_2)
         .flex_wrap()
         .children(LINKS.map(|(label, url)| {
-            Button::new(label)
+            Button::new(case(label))
                 .variant(ButtonVariant::Ghost)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     if let Err(err) = tx.open_url(url) {
@@ -68,7 +70,7 @@ pub fn about(theme: &Colors, k: &Kit) -> El {
                 .build(k)
         }))
         .child(
-            Button::new("Credits and licenses")
+            Button::new(case("Credits and licenses"))
                 .variant(ButtonVariant::Ghost)
                 .on_press(|s: &mut State, _: &mut Tx| s.ui.section = super::Section::Credits)
                 .build(k)

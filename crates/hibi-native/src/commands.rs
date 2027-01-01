@@ -969,6 +969,11 @@ fn position(id: &str) -> Option<usize> {
     COMMANDS.iter().position(|c| c.id == id)
 }
 
+/// The shortcut the command `id` answers to now, as keycaps run together.
+pub fn keys(s: &State, id: &str) -> Option<String> {
+    Some(s.ui.keymap.keycaps(position(id)?).concat()).filter(|keys| !keys.is_empty())
+}
+
 /// `label` with the shortcut command `id` has now, for a tooltip: `Quick open (⌘P)`.
 pub fn with_shortcut(s: &State, label: &str, id: &str) -> String {
     let caps = position(id).map_or_else(Vec::new, |i| s.ui.keymap.keycaps(i));

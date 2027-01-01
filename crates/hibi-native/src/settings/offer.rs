@@ -85,25 +85,28 @@ pub fn overlay(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     };
     let low = s.ui.prefs.lowercase_ui;
     let k = ui::toast_kit(k, theme);
-    let toast = Toast::new("math-toast", ui::case(low, "This looks like Typst math"))
-        .description(format!(
-            "{} {}.",
-            ui::case(low, "It is being read as LaTeX in"),
-            folder_name(&root)
-        ))
-        .action(
-            &k,
-            &ui::case(low, "Use Typst"),
-            true,
-            move |s: &mut State, _| {
-                let root = root.clone();
-                change(s, |prefs| {
-                    prefs.edit_workspace(&root, |w| w.typst_display_math = true)
-                });
-                s.ui.offer.showing = None;
-            },
-        )
-        .on_close(|s: &mut State| s.ui.offer.showing = None)
-        .build(&k);
+    let toast = Toast::new(
+        "math-toast",
+        ui::case_names(low, "This looks like Typst math"),
+    )
+    .description(format!(
+        "{} {}.",
+        ui::case_names(low, "It is being read as LaTeX in"),
+        folder_name(&root)
+    ))
+    .action(
+        &k,
+        &ui::case_names(low, "Use Typst"),
+        true,
+        move |s: &mut State, _| {
+            let root = root.clone();
+            change(s, |prefs| {
+                prefs.edit_workspace(&root, |w| w.typst_display_math = true)
+            });
+            s.ui.offer.showing = None;
+        },
+    )
+    .on_close(|s: &mut State| s.ui.offer.showing = None)
+    .build(&k);
     overlays.push(ToastRegion::new().toast(toast).build(&k));
 }

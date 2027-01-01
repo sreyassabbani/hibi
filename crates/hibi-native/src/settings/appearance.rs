@@ -65,7 +65,10 @@ fn scheme_select(s: &State, k: &Kit, overlays: &mut Vec<El>, appearance: Appeara
         }
     }
     let select = Select::options(key, options)
-        .label(format!("{} colorscheme", Mode::from(appearance).label()))
+        .label(ui::case_names(
+            s.ui.prefs.lowercase_ui,
+            format!("{} colorscheme", Mode::from(appearance).label()),
+        ))
         .current(Some(selected.id))
         .appearance(SelectAppearance::Field)
         .width(200.0)
@@ -86,13 +89,13 @@ fn scheme_select(s: &State, k: &Kit, overlays: &mut Vec<El>, appearance: Appeara
 pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> El {
     let theme = &active.colors;
     let lower = s.ui.prefs.lowercase_ui;
-    let modes = Mode::ALL.map(|m| ui::case(lower, m.label()));
+    let modes = Mode::ALL.map(|m| ui::case_names(lower, m.label()));
     let mode_labels: Vec<&str> = modes.iter().map(String::as_str).collect();
     let mode = SegmentedControl::new(
         &mode_labels,
         Mode::ALL.iter().position(|m| *m == s.ui.prefs.mode),
     )
-    .label(ui::case(lower, "Appearance"))
+    .label(ui::case_names(lower, "Appearance"))
     .width(Some(240.0))
     .segment_key(0, "mode-system")
     .segment_key(1, "mode-light")
@@ -103,7 +106,7 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
 
     let scheme_row = |appearance: Appearance, overlays: &mut Vec<El>| {
         let selected = s.ui.prefs.scheme_for(appearance);
-        let label = ui::case(
+        let label = ui::case_names(
             lower,
             format!("{} colorscheme", Mode::from(appearance).label()),
         );
@@ -127,8 +130,8 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
         setting(
             theme,
             "mode-row",
-            &ui::case(lower, "Appearance"),
-            ui::case(
+            &ui::case_names(lower, "Appearance"),
+            ui::case_names(
                 lower,
                 "Match your computer’s appearance or choose light or dark.",
             ),
@@ -139,13 +142,13 @@ pub fn appearance(s: &State, active: &Colorscheme, k: &Kit, overlays: &mut Vec<E
     ];
     let zen_description = "Hide navigation, tabs and the status bar while writing.";
     let zen = Switch::new(s.zen)
-        .label("Zen mode")
+        .label(ui::case_names(s.ui.prefs.lowercase_ui, "Zen mode"))
         .hide_label()
         .on_toggle(|s: &mut State| s.zen = !s.zen)
         .build(k)
         .key("zen-mode");
     let lower = s.ui.prefs.lowercase_ui;
-    let row = |label: &str| ui::case(lower, label);
+    let row = |label: &str| ui::case_names(lower, label);
     col()
         .key("appearance")
         .w_full()
@@ -240,7 +243,11 @@ fn license(s: &State, active: &Colorscheme, k: &Kit) -> El {
     let summary = row()
         .key("license-toggle")
         .role("button")
-        .label(format!("{} · license and credits", active.name))
+        .label(format!(
+            "{} · {}",
+            active.name,
+            ui::case_names(s.ui.prefs.lowercase_ui, "license and credits")
+        ))
         .focusable(true)
         .gap(metrics::SPACE_1)
         .center_y()
@@ -260,10 +267,14 @@ fn license(s: &State, active: &Colorscheme, k: &Kit) -> El {
             .a11y_hidden(),
         )
         .child(
-            text(format!("{} · license and credits", active.name))
-                .font(muted)
-                .color(color(theme.muted))
-                .a11y_hidden(),
+            text(format!(
+                "{} · {}",
+                active.name,
+                ui::case_names(s.ui.prefs.lowercase_ui, "license and credits")
+            ))
+            .font(muted)
+            .color(color(theme.muted))
+            .a11y_hidden(),
         )
         .child(spacer());
     let mut block = col()

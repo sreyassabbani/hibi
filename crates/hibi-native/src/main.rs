@@ -688,40 +688,50 @@ fn app(mut state: State) -> App<State> {
                 settings::scenes::config_hotkeys(s);
                 s.ui.forced = Some(DEFAULT_LIGHT);
             }),
-            ("nest-saving-on", settings::scenes::nest_saving_on),
-            ("nest-saving-on-light", |s| {
-                settings::scenes::nest_saving_on(s);
+            ("sentences-saving-on", settings::scenes::saving_on),
+            ("sentences-saving-off", settings::scenes::saving_off),
+            ("sentences-saving-lower", settings::scenes::saving_lower),
+            ("sentences-saving-light", |s| {
+                settings::scenes::saving_on(s);
                 s.ui.forced = Some(DEFAULT_LIGHT);
             }),
-            ("nest-saving-off", settings::scenes::nest_saving_off),
-            ("nest-saving-off-light", |s| {
-                settings::scenes::nest_saving_off(s);
+            ("sentences-keys-on", settings::scenes::keys_on),
+            ("sentences-keys-off", settings::scenes::keys_off),
+            ("sentences-keys-lower", settings::scenes::keys_lower),
+            ("sentences-keys-light", |s| {
+                settings::scenes::keys_on(s);
                 s.ui.forced = Some(DEFAULT_LIGHT);
             }),
-            ("nest-keys-on", settings::scenes::nest_keys_on),
-            ("nest-keys-on-light", |s| {
-                settings::scenes::nest_keys_on(s);
+            ("sentences-folder-on", settings::scenes::folder_on),
+            ("sentences-folder-off", settings::scenes::folder_off),
+            ("sentences-folder-lower", settings::scenes::folder_lower),
+            ("sentences-folder-light", |s| {
+                settings::scenes::folder_on(s);
                 s.ui.forced = Some(DEFAULT_LIGHT);
             }),
-            ("nest-keys-off", settings::scenes::nest_keys_off),
-            ("nest-keys-off-light", |s| {
-                settings::scenes::nest_keys_off(s);
+            ("sentences-justfile-on", settings::scenes::justfile_on),
+            ("sentences-justfile-off", settings::scenes::justfile_off),
+            ("sentences-justfile-lower", settings::scenes::justfile_lower),
+            ("sentences-justfile-light", |s| {
+                settings::scenes::justfile_on(s);
                 s.ui.forced = Some(DEFAULT_LIGHT);
             }),
-            ("nest-justfile-on", settings::scenes::nest_justfile_on),
-            ("nest-justfile-on-light", |s| {
-                settings::scenes::nest_justfile_on(s);
-                s.ui.forced = Some(DEFAULT_LIGHT);
+            ("sentences-search", settings::scenes::search_word),
+            ("settings-appearance-lower", |s| {
+                settings::scenes::saving_lower(s);
+                s.ui.section = settings::Section::Appearance;
             }),
-            ("nest-justfile-off", settings::scenes::nest_justfile_off),
-            ("nest-justfile-off-light", |s| {
-                settings::scenes::nest_justfile_off(s);
-                s.ui.forced = Some(DEFAULT_LIGHT);
+            ("settings-hotkeys-lower", |s| {
+                settings::scenes::saving_lower(s);
+                s.ui.section = settings::Section::Hotkeys;
             }),
-            ("nest-search", settings::scenes::nest_search),
-            ("nest-search-light", |s| {
-                settings::scenes::nest_search(s);
-                s.ui.forced = Some(DEFAULT_LIGHT);
+            ("settings-dependencies-lower", |s| {
+                settings::scenes::saving_lower(s);
+                s.ui.section = settings::Section::Dependencies;
+            }),
+            ("settings-about-lower", |s| {
+                settings::scenes::saving_lower(s);
+                s.ui.section = settings::Section::About;
             }),
             ("config-list", settings::scenes::config_list),
             ("config-list-light", |s| {

@@ -292,9 +292,9 @@ fn editor_settings_control_autosave_and_persist() {
     command(&mut rt, ',');
     rt.click("settings-workspace");
     rt.frame(DT);
-    rt.click("autosave-delay-trigger");
+    rt.click("autosave.delay");
     rt.frame(DT);
-    rt.click("autosave-delay-option-5");
+    rt.click("word-menu-2");
     rt.frame(DT);
     assert_eq!(rt.state.ui.prefs.autosave.delay, 5);
 

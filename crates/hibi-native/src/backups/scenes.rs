@@ -485,3 +485,39 @@ pub fn card_backups(s: &mut State) {
 pub fn card_lower(s: &mut State) {
     card(s, true, true, true);
 }
+
+/// Makes `root` look like a repository that backs up to GitHub, without asking Git.
+pub(crate) fn fake_repository(s: &mut State, root: &std::path::Path) {
+    s.backups.frozen = true;
+    let overview = Overview {
+        git_dir: root.join(".git"),
+        blocker: None,
+        branch: Some("main".into()),
+        upstream: Some("origin/main".into()),
+        link: Link {
+            to: Some(("sreyassabbani/thoughts".into(), Transport::Ssh)),
+            ..link()
+        },
+        unpushed: Some(0),
+        last: None,
+        changes: Vec::new(),
+        total: 0,
+        left_out: 0,
+        gone: None,
+        status: Some(status(StatusResult::Ok, None)),
+        identity: Some(Identity {
+            name: SUGGESTED_IDENTITY.0.into(),
+            email: SUGGESTED_IDENTITY.1.into(),
+        }),
+        error: None,
+    };
+    let known = s.backups.known_mut(root);
+    known.status.clone_from(&overview.status);
+    known.summary = Some(Summary::Repository(Box::new(overview)));
+    s.backups.closed.host = Some(Host {
+        launchd: None,
+        program: Ok("/Applications/Hibi.app/Contents/MacOS/hibi-backup".into()),
+        log: "backup.log".into(),
+        env: Default::default(),
+    });
+}

@@ -268,6 +268,14 @@ fn click_label(rt: &mut Runtime<State>, label: &str) {
     rt.frame(DT);
 }
 
+/// Picks `label` from the menu of a sentence's word.
+fn choose(rt: &mut Runtime<State>, word: &str, label: &str) {
+    rt.click(word);
+    settle(rt);
+    click_label(rt, label);
+    settle(rt);
+}
+
 /// The names in the list, in order.
 fn listed(rt: &Runtime<State>) -> Vec<String> {
     rt.elements()
@@ -736,7 +744,8 @@ fn a_folder_without_a_repository_makes_one_and_asks_who_commits() {
     rt.frame(DT);
     settle(&mut rt);
     assert!(rt.state.ui.open);
-    shows(&rt, "Committed as");
+    // Straight to the question, not to a page that has to be read first.
+    shows(&rt, "Commit backups as");
     rt.click("ws-backup-identity-save");
     rt.frame(DT);
     settle(&mut rt);
@@ -748,7 +757,7 @@ fn a_folder_without_a_repository_makes_one_and_asks_who_commits() {
         world.git_at(&folder, &["config", "--local", "user.email"]),
         EMAIL
     );
-    assert!(!there(&rt, "ws-setting-backup-identity"));
+    assert!(!there(&rt, "identity"));
 
     rt.click("settings-back");
     open_view(&mut rt);
@@ -874,14 +883,13 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
     let root = rt.state.workspace.as_ref().unwrap().root.clone();
     crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
     settle(&mut rt);
-    shows(&rt, "Saves this folder with Git while Hibi is open.");
-    // What only matters with backups on is closed up under the switch, out of reach.
-    assert!(element(&rt, "ws-backup-every").inert);
+    shows(&rt, "Saves this folder with Git");
+    // What only matters with backups on is only said with backups on.
+    assert!(!there(&rt, "backupMinutes"));
     rt.click("ws-backups");
     settle(&mut rt);
-    assert!(!element(&rt, "ws-backup-every").inert);
-    shows(&rt, "How often");
-    shows(&rt, "Not run yet.");
+    shows(&rt, "Every 30 minutes");
+    assert!(there(&rt, "backupMinutes"));
     // There is time to choose before anything is committed or pushed.
     let head = world.head();
     world.write("Note.md", "changed before choosing\n");
@@ -896,7 +904,7 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
 
     assert_eq!(world.status().unwrap().interval, 1800);
 
-    click_label(&mut rt, "15 min");
+    choose(&mut rt, "backupMinutes", "15 minutes");
     settle(&mut rt);
     assert_eq!(
         rt.state.ui.prefs.workspace_prefs(&root).backup_minutes,
@@ -920,7 +928,7 @@ fn switching_the_switch_in_settings_turns_it_on_for_this_mac_only() {
     // Off again, the daily settings are untouched and nothing runs.
     rt.click("ws-backups");
     settle(&mut rt);
-    assert!(element(&rt, "ws-backup-every").inert);
+    assert!(!there(&rt, "backupMinutes"));
     let head = world.head();
     world.write("Note.md", "x\n");
     a_minute(&mut rt);
@@ -950,15 +958,8 @@ fn the_interval_in_the_repository_goes_before_what_was_chosen_here() {
     assert_eq!(world.status().unwrap().interval, 3600);
     crate::backups::settings::open(&mut rt.state, root, &mut Default::default());
     settle(&mut rt);
-    let tree = rt.accessibility_tree();
-    let chosen: Vec<_> = tree
-        .nodes
-        .iter()
-        .filter(|(_, node)| format!("{:?}", node.toggled()) == "Some(True)")
-        .filter_map(|(_, node)| node.label())
-        .filter(|label| label.ends_with(" min"))
-        .collect();
-    assert_eq!(chosen, ["60 min"]);
+    let word = element(&rt, "backupMinutes");
+    assert_eq!(word.label.as_deref(), Some("How often, hour"));
 }
 
 #[test]
@@ -1370,15 +1371,13 @@ fn the_settings_page_reads_the_folder_again_without_being_touched() {
     let root = rt.state.workspace.as_ref().unwrap().root.clone();
     crate::backups::settings::open(&mut rt.state, root, &mut Default::default());
     settle(&mut rt);
-    assert!(
-        there(&rt, "ws-setting-backup-identity"),
-        "{:#?}",
-        texts(&rt)
-    );
+    assert!(there(&rt, "identity"), "{:#?}", texts(&rt));
+    rt.click("identity");
+    settle(&mut rt);
     rt.click("ws-backup-identity-save");
     idle(&mut rt, 20.0);
     assert!(
-        !there(&rt, "ws-setting-backup-identity"),
+        !there(&rt, "identity"),
         "the name was written, and the page still asks for it: {:#?}",
         texts(&rt)
     );
@@ -1419,16 +1418,16 @@ fn picking_the_config_files_interval_again_ends_the_change() {
         crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
         settle(&mut rt);
         let (first, back) = if stated == 30 {
-            ("15 min", "30 min")
+            ("15 minutes", "30 minutes")
         } else {
-            ("30 min", "15 min")
+            ("30 minutes", "15 minutes")
         };
-        click_label(&mut rt, first);
+        choose(&mut rt, "backupMinutes", first);
         settle(&mut rt);
         assert_eq!(rt.state.ui.prefs.differences().len(), 1, "{stated}");
         let minutes = if stated == 30 { 15 } else { 30 };
         assert_eq!(world.status().unwrap().interval, minutes * 60, "{stated}");
-        click_label(&mut rt, back);
+        choose(&mut rt, "backupMinutes", back);
         settle(&mut rt);
         assert!(rt.state.ui.prefs.differences().is_empty(), "{stated}");
         assert_eq!(world.status().unwrap().interval, stated * 60, "{stated}");

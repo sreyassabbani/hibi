@@ -38,6 +38,8 @@ pub enum Target {
     Title(usize),
     /// A folder in the list of known workspaces.
     Workspace(PathBuf),
+    /// A folder's Backups row in Settings.
+    Backups(PathBuf),
     /// A file left out of backups because it looks like a secret, by its path from the root.
     BackupSecret(String),
 }
@@ -779,6 +781,25 @@ fn items(s: &State, target: &Target) -> (String, Vec<Item>) {
                 })
                 .collect(),
         ),
+        Target::Backups(root) => {
+            let (connected, root) = (root.clone(), root.clone());
+            let low = s.ui.prefs.lowercase_ui;
+            (
+                format!("Actions for the backups of {}", root.display()),
+                vec![
+                    item(
+                        "backups-remote",
+                        ui::case(low, "Remote…"),
+                        move |s, tx| crate::backups::connect::open(s, connected.clone(), tx),
+                    ),
+                    item(
+                        "backups-committer",
+                        ui::case(low, "Commit as…"),
+                        crate::settings::ask_committer,
+                    ),
+                ],
+            )
+        }
         Target::BackupSecret(path) => {
             let path = path.clone();
             (

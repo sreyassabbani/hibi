@@ -303,6 +303,46 @@ pub fn case(lower: bool, text: impl Into<String>) -> String {
     if lower { text.to_lowercase() } else { text }
 }
 
+/// Words that keep their capitals in the lowercase interface: names of things.
+pub const NAMES: &[&str] = &[
+    "Discord", "Finder", "GB", "Git", "GitHub", "HTML", "HTTPS", "Helix", "Hibi", "JSON", "LaTeX",
+    "MB", "Mac", "Markdown", "Nix", "PDF", "Pandoc", "Rune", "SSH", "TeX", "Tectonic", "Typst",
+    "URL", "Vim", "macOS",
+];
+/// Names of more than one word.
+const PHRASES: &[&str] = &["Login Items", "System Settings"];
+
+/// [`case`] for a line that may name something: a name, and the key of a shortcut, stay as written.
+pub fn case_names(lower: bool, text: impl Into<String>) -> String {
+    let text = text.into();
+    if !lower {
+        return text;
+    }
+    let mut cased = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(first) = rest.chars().next() {
+        let word = rest
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(rest.len());
+        if word == 0 {
+            cased.push(first);
+            rest = &rest[first.len_utf8()..];
+            continue;
+        }
+        let (word, after) = rest.split_at(word);
+        if NAMES.contains(&word) || cased.ends_with(['⌘', '⇧', '⌥', '⌃']) {
+            cased.push_str(word);
+        } else {
+            cased.push_str(&word.to_lowercase());
+        }
+        rest = after;
+    }
+    for phrase in PHRASES {
+        cased = cased.replace(&phrase.to_lowercase(), phrase);
+    }
+    cased
+}
+
 /// Shows `range` of a text element as code inside a sentence: small monospace in a chip.
 ///
 /// The chip is a [`SpanBox`], whose padding takes up room in the line. A `Span::bg` only paints

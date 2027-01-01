@@ -14,11 +14,13 @@ mod dependencies;
 mod from_config;
 mod general;
 mod hotkeys;
-pub(crate) mod nest;
 pub mod offer;
 mod recovery;
 pub mod scenes;
 mod search;
+pub(crate) mod sentence;
+#[cfg(test)]
+mod sentence_tests;
 mod workspaces;
 
 pub use workspaces::open as open_workspace;
@@ -135,7 +137,12 @@ pub struct Ui {
     pub section: Section,
     pub light_select: SelectState,
     pub dark_select: SelectState,
-    pub delay_select: SelectState,
+    /// The word of a setting's sentence whose menu is open.
+    pub word: Option<sentence::Opened>,
+    /// The word that search, or the way back beside it, points to.
+    pub marked: Option<String>,
+    /// The word of the search result that was picked.
+    pub picked_word: Option<&'static str>,
     pub license: bool,
     /// Whether the sidebar last listed every file.
     listed_all: bool,
@@ -152,9 +159,6 @@ pub struct Ui {
     /// Decides whether the folders can stay at the foot of the sidebar.
     pub window_height: std::cell::Cell<f32>,
     pub offer: offer::Offer,
-    pub build_recipe_select: SelectState,
-    pub export_recipe_select: SelectState,
-    pub clean_recipe_select: SelectState,
     pub workspace_keys_select: SelectState,
     /// The workspace page last shown: the list, or one workspace.
     shown_workspaces: Option<Option<std::path::PathBuf>>,
@@ -177,6 +181,8 @@ pub struct Ui {
     /// The committer as it is being typed.
     pub committer: TextEdit,
     pub committer_error: Option<&'static str>,
+    /// The dialog that names the committer is open.
+    pub naming_committer: bool,
     /// The settings search box and the result the person picked from it.
     pub search: TextEdit,
     pub picked: Option<(Section, String)>,
@@ -223,7 +229,9 @@ impl Ui {
             section: Section::Appearance,
             light_select: SelectState::new(),
             dark_select: SelectState::new(),
-            delay_select: SelectState::new(),
+            word: None,
+            marked: None,
+            picked_word: None,
             license: false,
             listed_all,
             credit: None,
@@ -235,9 +243,6 @@ impl Ui {
             add_select: SelectState::new(),
             window_height: Default::default(),
             offer: Default::default(),
-            build_recipe_select: SelectState::new(),
-            export_recipe_select: SelectState::new(),
-            clean_recipe_select: SelectState::new(),
             workspace_keys_select: SelectState::new(),
             shown_workspaces: None,
             error: None,
@@ -249,6 +254,7 @@ impl Ui {
             differences_hovered: false,
             copied: Default::default(),
             committer_error: None,
+            naming_committer: false,
             search: TextEdit::new(""),
             picked: None,
             menu_slot: Rc::default(),
@@ -360,6 +366,9 @@ pub fn toggle(s: &mut State, tx: &mut Tx) {
         s.ui.hotkey_error = None;
         s.ui.error = None;
         s.ui.differences_open = false;
+        s.ui.word = None;
+        s.ui.marked = None;
+        s.ui.naming_committer = false;
         tx.blur();
     }
 }
@@ -370,20 +379,15 @@ pub fn find(s: &mut State, tx: &mut Tx) {
     for menu in [
         &mut s.ui.light_select,
         &mut s.ui.dark_select,
-        &mut s.ui.delay_select,
         &mut s.ui.view_select,
         &mut s.ui.indent_select,
         &mut s.ui.tab_limit_select,
-        &mut s.ui.build_recipe_select,
-        &mut s.ui.export_recipe_select,
-        &mut s.ui.clean_recipe_select,
         &mut s.ui.workspace_keys_select,
         &mut s.ui.add_select,
-        &mut s.recovery.days_select,
-        &mut s.recovery.size_select,
     ] {
         menu.close();
     }
+    s.ui.word = None;
     let end = s.ui.search.text.len();
     s.ui.search.set_selection(0, end);
     tx.focus(search::FIELD, false);
@@ -402,7 +406,10 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Changes preferences and saves them. If saving fails, the previous choice stays in effect and
 /// the page says why, so what Settings shows always matches the file.
+pub use committer::{ask as ask_committer, dialog as committer_dialog};
+pub(crate) use from_config::{beside_word, word_help};
 pub use recovery::confirm as confirm_recovery;
+pub(crate) use search::points_at;
 pub(crate) use workspaces::mark as workspace_mark;
 
 pub(crate) fn change(s: &mut State, edit: impl FnOnce(&mut Prefs)) -> bool {
@@ -475,7 +482,7 @@ pub fn screen(
 
 fn sidebar(s: &State, theme: &Colors, k: &Kit, width: f32) -> El {
     let lower = s.ui.prefs.lowercase_ui;
-    let back = SidebarRow::new(ui::case(lower, "Back to app"))
+    let back = SidebarRow::new(ui::case_names(lower, "Back to app"))
         .icon(&icons::ARROW_LEFT)
         .height(metrics::SIDEBAR_ROW_HEIGHT)
         .on_select(toggle)
@@ -486,11 +493,14 @@ fn sidebar(s: &State, theme: &Colors, k: &Kit, width: f32) -> El {
         .pr(metrics::SPACE_3);
     let searching = search::active(s);
     let mut list = Sidebar::new()
-        .label(if searching {
-            "Settings search results"
-        } else {
-            "Settings categories"
-        })
+        .label(ui::case_names(
+            lower,
+            if searching {
+                "Settings search results"
+            } else {
+                "Settings categories"
+            },
+        ))
         .inset(0.0)
         .header_padding(metrics::SPACE_2, metrics::SPACE_2)
         .header(
@@ -541,13 +551,14 @@ fn is_current(s: &State, section: Section) -> bool {
 /// Shows one of the app's pages.
 fn show(s: &mut State, section: Section) {
     s.ui.section = section;
+    s.ui.picked_word = None;
     if section == Section::Workspace {
         s.ui.selected_workspace = None;
     }
 }
 
 fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
-    let mut row = SidebarRow::new(ui::case(lower, section.label()))
+    let mut row = SidebarRow::new(ui::case_names(lower, section.label()))
         .icon(section.icon())
         .height(metrics::SIDEBAR_ROW_HEIGHT)
         .selected(selected)
@@ -565,7 +576,7 @@ fn nav_row(section: Section, selected: bool, lower: bool, k: &Kit) -> El {
 
 /// What the title bar says over the page.
 pub fn title(s: &State, theme: &Colors) -> El {
-    text(ui::case(s.ui.prefs.lowercase_ui, "Settings"))
+    text(ui::case_names(s.ui.prefs.lowercase_ui, "Settings"))
         .key("settings-title")
         .font(UI)
         .color(color(theme.muted))
@@ -581,7 +592,7 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
     // A folder's page has its own heading, and says itself when its file can't be read.
     let heading = folder
         .is_none()
-        .then(|| subheading(theme, &ui::case(lower, s.ui.section.label())));
+        .then(|| subheading(theme, &ui::case_names(lower, s.ui.section.label())));
     let broken = folder
         .is_some_and(|path| workspaces::trouble(s, path) == Some(workspaces::Trouble::Broken));
     let page = col()
@@ -614,7 +625,7 @@ fn content(s: &State, scheme: &Colorscheme, k: &Kit, overlays: &mut Vec<El>) -> 
         Section::Dependencies => page.child(dependencies::page(s, theme, k)),
         Section::Appearance => page.child(appearance(s, scheme, k, overlays)),
         Section::Hotkeys => page.child(hotkeys::page(s, theme, k, overlays)),
-        Section::About => page.child(about::about(theme, k)),
+        Section::About => page.child(about::about(theme, k, s.ui.prefs.lowercase_ui)),
         Section::Credits => page.child(about::credits(s, theme, k)),
     };
     col()
@@ -678,8 +689,8 @@ fn toggle_row(
     setting(
         theme,
         &format!("setting-{key}"),
-        &ui::case(lower, label),
-        ui::case(lower, description),
+        &ui::case_names(lower, label),
+        ui::case_names(lower, description),
         flip(s, k, key, label, field),
     )
 }
@@ -701,7 +712,7 @@ fn flip(
         .find(|row| row.write(&s.ui.prefs) != row.write(&flipped))
         .map(|row| Place::General(row.setting.key));
     let switch = Switch::new(on)
-        .label(ui::case(lower, label))
+        .label(ui::case_names(lower, label))
         .hide_label()
         .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
             change(s, |prefs| {
@@ -772,24 +783,11 @@ pub(crate) fn setting_with_detail(
     detail: Option<El>,
     control: El,
 ) -> El {
-    row_of(theme, key, label, detail, control, false)
-}
-
-/// A row, lighter and closer to its neighbours when it is a `child` of the one above (see
-/// [`nest`]).
-fn row_of(
-    theme: &Colors,
-    key: &str,
-    label: &str,
-    detail: Option<El>,
-    control: El,
-    child: bool,
-) -> El {
-    let weight = if child { 400.0 } else { 500.0 };
     let mut copy = col().grow(1.0).min_w(0.0).gap(3.0).child(
         text(label)
-            .font(TextStyle::new(type_scale::UI, weight).family(SANS).lh(18.0))
-            .color(color(theme.ink)),
+            .font(TextStyle::new(type_scale::UI, 500.0).family(SANS).lh(18.0))
+            .color(color(theme.ink))
+            .wrap(),
     );
     if let Some(detail) = detail {
         copy = copy.child(detail);
@@ -797,8 +795,8 @@ fn row_of(
     row()
         .key(key)
         .w_full()
-        .min_h(if child { 48.0 } else { 68.0 })
-        .py(if child { 8.0 } else { 14.0 })
+        .min_h(68.0)
+        .py(14.0)
         .gap(metrics::SPACE_5)
         .center_y()
         .child(copy)

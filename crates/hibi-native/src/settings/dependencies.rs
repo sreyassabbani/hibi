@@ -9,12 +9,12 @@ use rune::{El, FileDialogOptions, Tx, row};
 use rune_kit::{Button, IconButton, IconButtonVariant, Kit};
 
 use super::{change, detail_text, group, path_detail, setting_with_detail};
-use crate::icons;
 use crate::preview::typeset::{Engine, compiler};
 use crate::session::State;
+use crate::{icons, ui};
 
-pub(super) fn refresh(k: &Kit, engine: Engine) -> El {
-    let label = format!("Check for {} again", engine.label());
+pub(super) fn refresh(k: &Kit, engine: Engine, low: bool) -> El {
+    let label = ui::case_names(low, format!("Check for {} again", engine.label()));
     IconButton::new(&icons::RESET)
         .variant(IconButtonVariant::Outline)
         .label(label.clone())
@@ -42,6 +42,8 @@ fn choose(tx: &mut Tx, engine: Engine, directory: Option<PathBuf>) {
 }
 
 fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let case = |text: &str| ui::case_names(low, text);
     let label = engine.label();
     let key = engine.command();
     let found = compiler(s, s.active_note(), engine);
@@ -55,20 +57,22 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
                 Origin::Project => "From this project’s environment",
                 Origin::System => "Found on this computer",
             };
-            path_detail(theme, &format!("{origin}: "), &tool.path, "")
+            path_detail(theme, &format!("{}: ", case(origin)), &tool.path, "")
         }
         None => match chosen {
-            Some(path) => path_detail(theme, "No executable at ", path, ""),
+            Some(path) => path_detail(theme, &case("No executable at "), path, ""),
             None => detail_text(
                 theme,
-                format!("Install {label}, then check again, or choose the program."),
+                case(&format!(
+                    "Install {label}, then check again, or choose the program."
+                )),
             ),
         },
     };
     let buttons = row()
         .gap(metrics::SPACE_2)
         .children(chosen.is_some().then(|| {
-            Button::new("Find automatically")
+            Button::new(case("Find automatically"))
                 .on_press(move |s: &mut State, _: &mut Tx| {
                     change(s, |prefs| *engine.pref(prefs) = None);
                     s.typeset.look_again();
@@ -76,13 +80,13 @@ fn dependency(s: &State, theme: &Colors, k: &Kit, engine: Engine) -> El {
                 .build(k)
                 .key(format!("{key}-automatic"))
         }))
-        .child(refresh(k, engine))
+        .child(refresh(k, engine, low))
         .child(
-            Button::new(if path.is_some() {
+            Button::new(case(if path.is_some() {
                 "Change…"
             } else {
                 "Choose…"
-            })
+            }))
             .on_press(move |_: &mut State, tx: &mut Tx| choose(tx, engine, directory.clone()))
             .build(k)
             .key(format!("{key}-choose")),

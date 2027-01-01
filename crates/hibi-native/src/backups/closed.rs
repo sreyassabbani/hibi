@@ -6,15 +6,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use hibi_theme::Colors;
 use hibi_workspace::agent::{AgentError, Covers, Job, Launchd, Other, PROGRAM};
-use rune::{El, Tx};
-use rune_kit::{Kit, Switch};
+use rune::Tx;
 
 use crate::session::State;
-use crate::settings::nest::child_with_detail;
-use crate::settings::{change, code_detail, detail_text};
-use crate::{color, ui};
+use crate::settings::change;
+use crate::settings::sentence::{Choice, Word};
+use crate::ui;
 
 /// Why this copy of Hibi can't be what the job runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,77 +202,109 @@ fn host_of(closed: &Closed) -> Option<Host> {
     closed.host.clone()
 }
 
-/// The row under Backups on a folder's page.
-pub(super) fn row(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
-    let low = s.ui.prefs.lowercase_ui;
+const LABEL: &str = "Keep backing up when Hibi is closed";
+
+fn value(closed: bool) -> &'static str {
+    if closed {
+        "even when Hibi is closed"
+    } else {
+        "while Hibi is open"
+    }
+}
+
+/// What the job situation is for `path`.
+struct Jobs<'a> {
+    /// A job with its folder written into it, which backs up whatever the setting says.
+    fixed: Option<&'a Other>,
+    /// One that reads the settings, such as the Home Manager module's.
+    reads: Option<&'a Other>,
+    /// Why this copy of Hibi can't add one.
+    unavailable: Option<Unavailable>,
+}
+
+fn jobs<'a>(s: &'a State, path: &Path) -> Jobs<'a> {
     let closed = &s.backups.closed;
-    let on = s.ui.prefs.workspace_prefs(path).backups_when_closed;
     let covering = || closed.others.iter().filter(|other| other.covers(path));
-    // A job with its folder written into it backs up whatever the switch says. One that reads
-    // the settings, such as the Home Manager module's, does what the switch says.
-    let other = covering().find(|other| matches!(other.covers, Covers::Folder(_)));
+    let fixed = covering().find(|other| matches!(other.covers, Covers::Folder(_)));
     let reads = covering().find(|other| other.covers == Covers::Everything);
     let unavailable = match &closed.host {
         _ if reads.is_some() => None,
         Some(host) => host.program.as_ref().err().copied(),
         None => Some(Unavailable::Development),
     };
-    let trouble = |words: String| detail_text(theme, words).color(color(theme.status_danger));
-    let detail = if let Some(other) = other {
-        Some(code_detail(
-            theme,
-            &ui::case(low, "Already done by the launchd job "),
-            &other.label,
-            ".",
-        ))
-    } else if let Some(reads) = reads {
-        on.then(|| {
-            code_detail(
-                theme,
-                &ui::case(low, "Done by the launchd job "),
-                &reads.label,
-                ".",
-            )
-        })
-    } else if let Some(why) = unavailable {
-        Some(detail_text(theme, ui::case(low, why.words())))
-    } else {
-        closed
-            .error
-            .as_ref()
-            .filter(|_| on)
-            .map(|error| match error {
-                AgentError::TurnedOffByPerson => trouble(ui::case(
-                    low,
-                    "Turned off in System Settings, under Login Items.",
-                )),
-                AgentError::Refused(said) | AgentError::Io(said) => trouble(format!(
-                    "{} {said}",
-                    ui::case(low, "macOS didn’t set it up.")
-                )),
-            })
+    Jobs {
+        fixed,
+        reads,
+        unavailable,
+    }
+}
+
+/// The word of the Backups sentence that says whether Hibi has to be open.
+pub(super) fn word(s: &State, path: &Path) -> Word {
+    let on = s.ui.prefs.workspace_prefs(path).backups_when_closed;
+    let jobs = jobs(s, path);
+    // It can't be turned on where it wouldn't add a job, and can always be turned off.
+    let refused = match (jobs.fixed, jobs.unavailable) {
+        _ if on => None,
+        (Some(_), _) => None,
+        (None, why) => why.map(Unavailable::words),
     };
-    let target = path.to_path_buf();
-    let label = "Keep backing up when Hibi is closed";
-    let switch = Switch::new(on)
-        .label(ui::case(low, label))
-        .hide_label()
-        // It can't be turned on where it wouldn't add a job, and can always be turned off.
-        .disabled(!on && (other.is_some() || unavailable.is_some()))
-        .on_toggle_tx(move |s: &mut State, _: &mut Tx| {
-            change(s, |prefs| {
-                prefs.edit_workspace(&target, |w| w.backups_when_closed = !on);
-            });
-        })
-        .build(k)
-        .key("ws-backup-closed");
-    child_with_detail(
-        theme,
-        "ws-setting-backup-closed",
-        &ui::case(low, label),
-        detail,
-        crate::settings::workspace_mark(s, k, path, "backupsWhenClosed", switch),
-    )
+    let fixed = jobs.fixed.is_some();
+    let choices = [true, false].map(|closed| {
+        let target = path.to_path_buf();
+        let choice = Choice::new(
+            value(closed),
+            closed == (on || fixed),
+            move |s: &mut State, _: &mut Tx| {
+                // Someone else's job already does it, so choosing what is said adds nothing.
+                if closed && fixed && !on {
+                    return;
+                }
+                change(s, |prefs| {
+                    prefs.edit_workspace(&target, |w| w.backups_when_closed = closed);
+                });
+            },
+        );
+        match (closed, refused) {
+            (true, Some(why)) => choice.blocked(true).note(why),
+            (false, _) if fixed && !on => choice.blocked(true).note("A launchd job does it"),
+            _ => choice,
+        }
+    });
+    let mut word = super::settings::word(s, path, "backupsWhenClosed", LABEL, value(on || fixed))
+        .choices(choices);
+    // The job's own name is of use only to someone who goes looking for it.
+    let job = jobs.fixed.or(jobs.reads.filter(|_| on));
+    if let Some(job) = job {
+        let low = s.ui.prefs.lowercase_ui;
+        word = word.help(format!(
+            "{} {} {}",
+            ui::case_names(low, "The launchd job"),
+            job.label,
+            ui::case_names(low, "does it")
+        ));
+    }
+    word
+}
+
+/// What keeps the job from doing what the word says.
+pub(super) fn trouble(s: &State, path: &Path) -> Option<String> {
+    let on = s.ui.prefs.workspace_prefs(path).backups_when_closed;
+    let jobs = jobs(s, path);
+    if !on || jobs.fixed.is_some() || jobs.reads.is_some() {
+        return None;
+    }
+    if let Some(why) = jobs.unavailable {
+        return Some(why.words().to_owned());
+    }
+    s.backups.closed.error.as_ref().map(|error| match error {
+        AgentError::TurnedOffByPerson => {
+            "Turned off in System Settings, under Login Items".to_owned()
+        }
+        AgentError::Refused(said) | AgentError::Io(said) => {
+            format!("macOS didn’t set up the job. {said}")
+        }
+    })
 }
 
 /// A folder taken off the list is no longer backed up behind the person's back.

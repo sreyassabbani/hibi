@@ -1,17 +1,21 @@
 //! The Editor and Workspace pages (`SettingsScreen.tsx`, `AutosaveSettings.tsx`,
 //! `WorkspaceSettings.tsx`). Both list only what native Hibi already does.
 
+use std::path::Path;
+
 use hibi_theme::{Colors, metrics};
 use hibi_workspace::settings::Place;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Slider, Switch};
 
-use super::nest::{child, nested};
-use super::{change, group, setting, subheading, toggle_row};
-use crate::UI;
+use super::points_at;
+use super::sentence::{Choice, Sentence, Word};
+use super::{change, group, setting, setting_with_detail, subheading, toggle_row};
 use crate::panes::View;
-use crate::prefs::{Autosave, Editor, Indent, Keybindings, Prefs};
+use crate::prefs::{Autosave, Editor, Indent, Keybindings};
 use crate::session::State;
+use crate::workspace::folder_name;
+use crate::{UI, ui};
 
 fn delay_label(seconds: u64) -> String {
     format!(
@@ -21,17 +25,18 @@ fn delay_label(seconds: u64) -> String {
 }
 
 pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let t = |text: &str| ui::case_names(s.ui.prefs.lowercase_ui, text);
     let prefs = &s.ui.prefs;
     let indent = Select::options(
         "indent-unit",
-        Indent::ALL.map(|i| SelectOption::new(i.label(), i.label())),
+        Indent::ALL.map(|i| SelectOption::new(i.label(), t(i.label()))),
     )
-    .label("Indent with")
+    .label(t("Indent with"))
     .current(Some(prefs.editor.indent.label()))
     .appearance(SelectAppearance::Field)
     .width(160.0)
     // Helix's `>` indents with it whatever Tab does.
-    .disabled(!prefs.editor.tab_indents && !super::nest::helix_keys(s))
+    .disabled(!prefs.editor.tab_indents && !helix_keys(s))
     .open_state(&s.ui.indent_select, |s: &mut State| &mut s.ui.indent_select)
     .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
         if let Some(indent) = Indent::ALL.into_iter().find(|i| i.label() == id) {
@@ -50,10 +55,13 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         } else {
             format!("{n} tabs")
         };
-        SelectOption::new(n.to_string(), label)
+        SelectOption::new(
+            n.to_string(),
+            ui::case_names(s.ui.prefs.lowercase_ui, label),
+        )
     });
     let limit = Select::options("tab-limit", limits)
-        .label("Tab limit")
+        .label(t("Tab limit"))
         .current(Some(&prefs.editor.tab_limit.to_string()))
         .appearance(SelectAppearance::Field)
         .width(160.0)
@@ -76,12 +84,12 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
     let view = Select::options(
         "default-view",
         [
-            SelectOption::new("normal", "Normal"),
-            SelectOption::new("side-by-side", "Side-by-side"),
-            SelectOption::new("markdown", "Source view"),
+            SelectOption::new("normal", t("Normal")),
+            SelectOption::new("side-by-side", t("Side-by-side")),
+            SelectOption::new("markdown", t("Source view")),
         ],
     )
-    .label("Default view")
+    .label(t("Default view"))
     .current(Some(prefs.editor.view.id()))
     .appearance(SelectAppearance::Field)
     .width(160.0)
@@ -105,7 +113,7 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
         .gap(metrics::SPACE_5)
         .child(section(
             theme,
-            "Writing",
+            &t("Writing"),
             "writing-group",
             vec![
                 toggle_row(
@@ -165,21 +173,21 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                 setting(
                     theme,
                     "setting-indent-unit",
-                    "Indent with",
-                    "Used when a file has no indented lines yet.".into(),
+                    &t("Indent with"),
+                    t("Used when a file has no indented lines yet."),
                     indent,
                 ),
             ],
         ))
         .child(section(
             theme,
-            "Layout",
+            &t("Layout"),
             "layout-group",
             vec![
                 setting(
                     theme,
                     "setting-default-view",
-                    "Default view",
+                    &t("Default view"),
                     String::new(),
                     view,
                 ),
@@ -195,30 +203,30 @@ pub fn editor(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El 
                 setting(
                     theme,
                     "setting-editor-padding",
-                    "Content padding",
+                    &t("Content padding"),
                     String::new(),
-                    mark(s, k, "editor.padding", padding(prefs.editor.padding, theme, k)),
+                    mark(s, k, "editor.padding", padding(prefs.editor.padding, theme, k, prefs.lowercase_ui)),
                 ),
                 setting(
                     theme,
                     "setting-tab-limit",
-                    "Tab limit",
-                    "Past it, the saved tab used longest ago closes. Pinned tabs stay.".into(),
+                    &t("Tab limit"),
+                    t("Past it, the saved tab used longest ago closes. Pinned tabs stay."),
                     limit,
                 ),
             ],
         ))
         .child(section(
             theme,
-            "Undo history",
+            &t("Undo history"),
             "undo-history",
             vec![setting(
                 theme,
                 "setting-keep-undo",
-                "Keep undo history",
-                "Keep undo steps when reopening a saved note. Turning this off removes undo steps stored on this device.".into(),
+                &t("Keep undo history"),
+                t("Keep undo steps when reopening a saved note. Turning this off removes undo steps stored on this device."),
 mark(s, k, "editor.keepUndoHistory",                 Switch::new(prefs.editor.keep_undo)
-                    .label("Keep undo history")
+                    .label(t("Keep undo history"))
                     .hide_label()
                     .on_toggle_tx(|s: &mut State, _: &mut Tx| {
                         let keep = !s.ui.prefs.editor.keep_undo;
@@ -233,78 +241,118 @@ mark(s, k, "editor.keepUndoHistory",                 Switch::new(prefs.editor.ke
             ), setting(
                 theme,
                 "setting-clear-undo",
-                "Clear undo history",
-                "Removes the undo steps of open notes and the ones kept for closed notes.".into(),
-                crate::ui::danger_button(k, "Clear")
+                &t("Clear undo history"),
+                t("Removes the undo steps of open notes and the ones kept for closed notes."),
+                crate::ui::danger_button(k, &t("Clear"))
                     .on_press(|s: &mut State, _: &mut Tx| s.history.ask_clear())
                     .build(k).key("clear-undo-history"),
             )],
         ))
-        .child(section(theme, "Keyboard", "keyboard-settings", keyboard(s, theme, k)))
+        .child(section(
+            theme,
+            &t("Keyboard"),
+            "keyboard-settings",
+            vec![keyboard(s, theme, k, overlays)],
+        ))
 }
 
 /// Autosave and recovery.
 pub(super) fn saving(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let rows = vec![
+        autosave(s, theme, k, overlays),
+        super::recovery::setting_row(s, theme, k, overlays),
+    ];
+    section(theme, &ui::case_names(low, "Saving"), "saving-group", rows)
+}
+
+fn autosave(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     let prefs = &s.ui.prefs;
-    let options = Autosave::DELAYS.map(|s| SelectOption::new(s.to_string(), delay_label(s)));
-    let delay = Select::options("autosave-delay", options)
-        .label("Save after")
-        .current(Some(&prefs.autosave.delay.to_string()))
-        .appearance(SelectAppearance::Field)
-        .width(160.0)
-        .open_state(&s.ui.delay_select, |s: &mut State| &mut s.ui.delay_select)
-        .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
-            if let Ok(delay) = id.parse()
-                && Autosave::DELAYS.contains(&delay)
-            {
-                change(s, |prefs| prefs.autosave.delay = delay);
-            }
-        });
-    let delay = mark(
-        s,
-        k,
-        "autosave.delay",
-        crate::ui::select(delay, k, overlays),
-    );
-    let autosave = nested(
+    let low = prefs.lowercase_ui;
+    let delay = prefs.autosave.delay;
+    let place = Place::General("autosave.delay");
+    let choices = Autosave::DELAYS.map(|seconds| {
+        Choice::new(
+            delay_label(seconds),
+            seconds == delay,
+            move |s: &mut State, _: &mut Tx| {
+                change(s, |prefs| prefs.autosave.delay = seconds);
+            },
+        )
+    });
+    let on = prefs.autosave.enabled || points_at(s, "autosave.delay");
+    let says = Sentence::new("autosave-says", low);
+    let says = if on {
+        says.say(if prefs.autosave.enabled {
+            "Saves "
+        } else {
+            "When on, saves "
+        })
+        .word(
+            Word::new("autosave.delay", "Save after", delay_label(delay))
+                .choices(choices)
+                .help(super::word_help(s, &place)),
+        )
+        .say(" after you stop typing, once a note has a file")
+    } else {
+        match crate::commands::keys(s, "save") {
+            Some(keys) => says.say("You save with ").name(keys),
+            None => says.say("You save from the File menu"),
+        }
+    };
+    let says = says.build(s, theme, k, overlays);
+    setting_with_detail(
         theme,
-        "group-autosave",
-        "Autosave",
-        toggle_row(
+        "setting-autosave-enabled",
+        &ui::case_names(low, "Autosave"),
+        Some(says),
+        super::from_config::beside_word(
             s,
-            theme,
             k,
-            "autosave-enabled",
-            "Autosave",
-            "Save new drafts once before using autosave.",
-            |p| &mut p.autosave.enabled,
-        ),
-        prefs.autosave.enabled,
-        vec![child(
-            theme,
-            "setting-autosave-delay",
+            place,
+            "autosave.delay",
             "Save after",
-            String::new(),
-            delay,
-        )],
-    );
-    section(
-        theme,
-        "Saving",
-        "saving-group",
-        vec![autosave, super::recovery::rows(s, theme, k, overlays)],
+            super::flip(s, k, "autosave-enabled", "Autosave", |p| {
+                &mut p.autosave.enabled
+            }),
+        ),
     )
 }
 
-/// The choice of keybindings, and the options of the modal ones.
-fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
-    let chosen = s.ui.prefs.editor.keys;
-    let labels = Keybindings::ALL.map(Keybindings::label);
+/// Whether Vim or Helix keys are in use anywhere: everywhere, or in a folder that chose them.
+fn modal_keys(s: &State) -> bool {
+    any_keys(s, |keys| keys != Keybindings::Standard)
+}
+
+fn helix_keys(s: &State) -> bool {
+    any_keys(s, |keys| keys == Keybindings::Helix)
+}
+
+fn any_keys(s: &State, wanted: impl Fn(Keybindings) -> bool) -> bool {
+    wanted(s.ui.prefs.editor.keys)
+        || s.ui.prefs.workspace_keys().into_iter().any(|folder| {
+            s.ui.prefs
+                .canonical_workspace_prefs(Path::new(&folder))
+                .and_then(|prefs| prefs.keys)
+                .is_some_and(&wanted)
+        })
+}
+
+const START: &str = "editor.vimStartInInsert";
+const STATUS: &str = "editor.vimStatus";
+
+/// The choice of keybindings, with the options of the modal ones in its sentence.
+fn keyboard(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let editor = s.ui.prefs.editor;
+    let chosen = editor.keys;
+    let labels = Keybindings::ALL.map(|keys| ui::case_names(low, keys.label()));
+    let labels = labels.each_ref().map(String::as_str);
     let picker = SegmentedControl::new(
         &labels,
         Keybindings::ALL.iter().position(|keys| *keys == chosen),
     )
-    .label("Keybindings")
+    .label(ui::case_names(low, "Keybindings"))
     .fit()
     .segment_key(0, "keys-standard")
     .segment_key(1, "keys-vim")
@@ -316,56 +364,103 @@ fn keyboard(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
     })
     .build(k)
     .key("keybindings");
-    let description = match chosen {
-        Keybindings::Standard => "",
-        Keybindings::Vim => "Vim keys, in source view.",
-        Keybindings::Helix => "Helix keys: select with a motion, then act on the selection.",
+
+    // A folder may use modal keys while everywhere else doesn't, and these apply there too.
+    let modal = modal_keys(s);
+    let pointed = [START, STATUS].iter().any(|id| points_at(s, id));
+    let word = |id: &'static str, name: &str, value: &str| {
+        let place = Place::General(id);
+        Word::new(id, name, value).help(super::word_help(s, &place))
     };
-    let elsewhere =
-        super::workspaces::exceptions(s, theme, |w| w.keys.map(|keys| keys.label().to_owned()));
-    let parent = super::setting_with_detail(
+    let starts = |insert: bool| if insert { "Insert mode" } else { "Normal mode" };
+    let shows = |on: bool| {
+        if on {
+            "shows the mode"
+        } else {
+            "hides the mode"
+        }
+    };
+    let start = word(
+        START,
+        "Start in Insert mode",
+        starts(editor.start_in_insert),
+    )
+    .choices([false, true].map(|insert| {
+        Choice::new(
+            starts(insert),
+            insert == editor.start_in_insert,
+            move |s: &mut State, _: &mut Tx| {
+                change(s, |prefs| prefs.editor.start_in_insert = insert);
+            },
+        )
+    }));
+    let status =
+        word(STATUS, "Show the mode", shows(editor.mode_status)).choices([true, false].map(|on| {
+            Choice::new(
+                shows(on),
+                on == editor.mode_status,
+                move |s: &mut State, _: &mut Tx| {
+                    change(s, |prefs| prefs.editor.mode_status = on);
+                },
+            )
+            .note(if on {
+                "In the status bar, with the command being typed"
+            } else {
+                ""
+            })
+        }));
+    let mut says = Sentence::new("keybindings-says", low);
+    let folders = super::workspaces::exceptions(s, |w| w.keys);
+    says = if modal || pointed {
+        let says = says
+            .say(if modal {
+                "Starts in "
+            } else {
+                "When modal, starts in "
+            })
+            .word(start)
+            .say(" and ")
+            .word(status);
+        if chosen == Keybindings::Vim {
+            says.say(", in source view")
+        } else {
+            says
+        }
+    } else {
+        says.say("The usual Mac shortcuts")
+    };
+    for (i, (path, keys)) in folders.into_iter().enumerate() {
+        let name = folder_name(&path);
+        says = says
+            .say(if i == 0 { ". " } else { ", " })
+            .name(keys.label())
+            .say(" in ")
+            .word(
+                Word::new(format!("exception-{i}"), keys.label(), name)
+                    .as_written()
+                    .does(move |s: &mut State, _: &mut Tx| {
+                        s.ui.section = super::Section::Workspace;
+                        s.ui.selected_workspace = Some(path.clone());
+                    }),
+            );
+    }
+    let says = says.build(s, theme, k, overlays);
+    let control = mark(s, k, "editor.keybindings", picker);
+    let control = [(STATUS, "Show the mode"), (START, "Start in Insert mode")]
+        .into_iter()
+        .fold(control, |control, (id, name)| {
+            super::from_config::beside_word(s, k, Place::General(id), id, name, control)
+        });
+    setting_with_detail(
         theme,
         "setting-keybindings",
-        "Keybindings",
-        elsewhere
-            .or_else(|| (!description.is_empty()).then(|| super::detail_text(theme, description))),
-        mark(s, k, "editor.keybindings", picker),
-    );
-    let option = |key, label, description: &str, field| {
-        child(
-            theme,
-            &format!("setting-{key}"),
-            label,
-            description.to_owned(),
-            super::flip(s, k, key, label, field),
-        )
-    };
-    let options = vec![
-        option(
-            "modal-insert",
-            "Start in Insert mode",
-            "Start new buffers ready to type.",
-            |p: &mut Prefs| &mut p.editor.start_in_insert,
-        ),
-        option(
-            "modal-status",
-            "Show the mode",
-            "Show the mode and pending command in the status bar.",
-            |p: &mut Prefs| &mut p.editor.mode_status,
-        ),
-    ];
-    // A folder may use modal keys while everywhere else doesn't, and these apply there too.
-    vec![nested(
-        theme,
-        "group-keybindings",
-        "Keybindings",
-        parent,
-        super::nest::modal_keys(s),
-        options,
-    )]
+        &ui::case_names(low, "Keybindings"),
+        Some(says),
+        control,
+    )
 }
 
-fn padding(points: u64, theme: &Colors, k: &Kit) -> El {
+fn padding(points: u64, theme: &Colors, k: &Kit, low: bool) -> El {
     row()
         .gap(metrics::SPACE_3)
         .center_y()
@@ -373,7 +468,7 @@ fn padding(points: u64, theme: &Colors, k: &Kit) -> El {
             Slider::new("editor-padding", points as f32)
                 .range(0.0..=Editor::MAX_PADDING as f32)
                 .step(4.0)
-                .label("Content padding")
+                .label(ui::case_names(low, "Content padding"))
                 .hide_label()
                 .width(160.0)
                 .value_text(format!("{points} px"))

@@ -73,7 +73,7 @@ pub(super) fn buttons(s: &State, k: &Kit, wanted: Wanted, variant: ButtonVariant
             }
             _ => None,
         };
-        Button::new(ui::case(low, said.unwrap_or(format.label())))
+        Button::new(ui::case_names(low, said.unwrap_or(format.label())))
             .variant(variant)
             .on_press(move |s: &mut State, tx: &mut Tx| copy(s, wanted, format, tx))
             .build(k)

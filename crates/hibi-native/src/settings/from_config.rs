@@ -40,21 +40,21 @@ fn says(s: &State, place: &Place, value: &Value) -> String {
         Place::Workspace(_, name) => workspace(name).map(|setting| setting.kind),
         Place::Hotkey(_) => Some(Kind::Hotkeys),
     };
-    let default = || ui::case(low, "the default");
+    let default = || ui::case_names(low, "the default");
     match (kind, value) {
         (Some(Kind::Hotkeys), Value::String(keys)) => match keys.parse::<rune::Shortcut>() {
             Ok(shortcut) => shortcut.keycaps().concat(),
-            Err(_) => ui::case(low, "no shortcut"),
+            Err(_) => ui::case_names(low, "no shortcut"),
         },
         (_, Value::Null) => default(),
-        (_, Value::Bool(on)) => ui::case(low, if *on { "on" } else { "off" }),
+        (_, Value::Bool(on)) => ui::case_names(low, if *on { "on" } else { "off" }),
         (Some(Kind::Scheme(_)), Value::String(scheme)) => hibi_theme::colorscheme(scheme)
             .map_or_else(|| scheme.clone(), |scheme| scheme.name.to_owned()),
         (Some(Kind::Path), Value::String(path)) => super::display_path(Path::new(path)),
         (_, Value::String(text)) => match text.as_str() {
-            "\t" => ui::case(low, "tabs"),
-            "  " => ui::case(low, "2 spaces"),
-            "    " => ui::case(low, "4 spaces"),
+            "\t" => ui::case_names(low, "tabs"),
+            "  " => ui::case_names(low, "2 spaces"),
+            "    " => ui::case_names(low, "4 spaces"),
             "typst" => "Typst".into(),
             "latex" => "LaTeX".into(),
             _ => text.clone(),
@@ -77,31 +77,81 @@ fn stated(s: &State, place: &Place) -> Option<Value> {
 /// file's, or with a way back beside it when it was changed since.
 pub(super) fn control(s: &State, k: &Kit, place: Place, control: El) -> El {
     let low = s.ui.prefs.lowercase_ui;
-    let holder = || row().gap(metrics::SPACE_2).center_y();
     match source(s, &place) {
         Source::Config => holder()
             .key(format!("from-config-{}", id(&place)))
-            .help(ui::case(low, FROM))
-            .description(ui::case(low, FROM))
+            .help(ui::case_names(low, FROM))
+            .description(ui::case_names(low, FROM))
             .child(control),
         Source::Changed => {
             let value = stated(s, &place).unwrap_or_default();
             let tip = format!(
                 "{} {}",
-                ui::case(low, "Your config file says"),
+                ui::case_names(low, "Your config file says"),
                 says(s, &place, &value)
             );
-            let key = format!("go-back-{}", id(&place));
-            let label = ui::case(low, "Go back to your config file’s value");
-            let back = ui::tool(&key, &label, &icons::UNDO_2, false, k)
-                .help(tip.clone())
-                .description(tip)
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    go_back(s, std::slice::from_ref(&place), tx)
-                });
-            holder().child(back).child(control)
+            holder().child(back(s, k, place, tip, None)).child(control)
         }
         _ => control,
+    }
+}
+
+/// [`control`] for a value that is a word of a sentence. Only the way back takes room, beside
+/// the row's own control, and it says which word it is for.
+pub(crate) fn beside_word(
+    s: &State,
+    k: &Kit,
+    place: Place,
+    word: &str,
+    name: &str,
+    control: El,
+) -> El {
+    if source(s, &place) != Source::Changed {
+        return control;
+    }
+    let low = s.ui.prefs.lowercase_ui;
+    let value = stated(s, &place).unwrap_or_default();
+    let tip = format!(
+        "{}: {} {}",
+        ui::case_names(low, name),
+        ui::case_names(low, "your config file says"),
+        says(s, &place, &value)
+    );
+    holder()
+        .child(back(s, k, place, tip, Some(word.to_owned())))
+        .child(control)
+}
+
+/// What a word's tooltip says when its value is the config file's.
+pub(crate) fn word_help(s: &State, place: &Place) -> String {
+    if source(s, place) == Source::Config {
+        ui::case_names(s.ui.prefs.lowercase_ui, FROM)
+    } else {
+        String::new()
+    }
+}
+
+fn holder() -> El {
+    row().gap(metrics::SPACE_2).center_y()
+}
+
+/// The way back to the config file's value. One for a word marks it while the pointer is here.
+fn back(s: &State, k: &Kit, place: Place, tip: String, word: Option<String>) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let key = format!("go-back-{}", id(&place));
+    let label = ui::case_names(low, "Go back to your config file’s value");
+    let back = ui::tool(&key, &label, &icons::UNDO_2, false, k)
+        .help(tip.clone())
+        .description(tip)
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.ui.marked = None;
+            go_back(s, std::slice::from_ref(&place), tx)
+        });
+    match word {
+        Some(word) => back.on_hover_change(move |s: &mut State, on, _: &mut Tx| {
+            s.ui.marked = on.then(|| word.clone());
+        }),
+        None => back,
     }
 }
 
@@ -166,7 +216,7 @@ pub(super) fn lines(s: &State, theme: &Colors) -> Option<El> {
     if let Some(why) = &config.broken {
         lines.push(note(
             "config-broken".into(),
-            format!("{} {why}", ui::case(low, "Your config file can’t be read.")),
+            ui::case_names(low, format!("Your config file can’t be read. {why}")),
         ));
     }
     for (i, problem) in config.problems.iter().enumerate() {
@@ -174,13 +224,13 @@ pub(super) fn lines(s: &State, theme: &Colors) -> Option<El> {
             format!("config-problem-{i}"),
             format!(
                 "{} {problem}",
-                ui::case(low, "Ignored in your config file:")
+                ui::case_names(low, "Ignored in your config file:")
             ),
         ));
     }
     if count > 0 {
         // Not a call to action: muted until the pointer is on it.
-        let words = ui::case(low, count_line(count));
+        let words = ui::case_names(low, count_line(count));
         let under = if s.ui.differences_hovered {
             color(theme.muted)
         } else {
@@ -237,7 +287,7 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
     ) in found.iter().enumerate()
     {
         let (title, beside) = name(place);
-        let title = text(ui::case(low, title))
+        let title = text(ui::case_names(low, title))
             .key(format!("difference-{i}"))
             .font(crate::UI)
             .color(color(theme.ink))
@@ -248,7 +298,7 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
             .help(raw_key(place))
             .description(raw_key(place));
         let beside = (!beside.is_empty()).then(|| {
-            text(ui::case(low, beside))
+            text(ui::case_names(low, beside))
                 .key(format!("difference-{i}-page"))
                 .font(small)
                 .color(color(theme.muted))
@@ -261,9 +311,9 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
             .children(beside);
         let words = format!(
             "{} {}. {} {}.",
-            ui::case(low, "Your config file says"),
+            ui::case_names(low, "Your config file says"),
             says(s, place, config),
-            ui::case(low, "Now"),
+            ui::case_names(low, "Now"),
             says(s, place, yours),
         );
         let target = place.clone();
@@ -283,7 +333,7 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
                     ),
                 )
                 .child(
-                    Button::new(ui::case(low, "Go back"))
+                    Button::new(ui::case_names(low, "Go back"))
                         .on_press(move |s: &mut State, tx: &mut Tx| {
                             go_back(s, std::slice::from_ref(&target), tx);
                         })
@@ -311,7 +361,7 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
         )
         .child(spacer())
         .child(
-            Button::new(ui::case(low, "Go back for all"))
+            Button::new(ui::case_names(low, "Go back for all"))
                 .disabled(every.is_empty())
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     go_back(s, &every, tx);
@@ -321,14 +371,14 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
                 .key("differences-back-all"),
         )
         .child(
-            Button::new(ui::case(low, "Done"))
+            Button::new(ui::case_names(low, "Done"))
                 .on_press(close)
                 .build(k)
                 .key("differences-close"),
         );
     Dialog::new(
         "differences-dialog",
-        ui::case(low, "Changed from your config file"),
+        ui::case_names(low, "Changed from your config file"),
     )
     .open(true)
     .width(580.0)

@@ -195,14 +195,20 @@ fn a_way_that_does_not_work_is_not_switched_to() {
     let root = rt.state.workspace.as_ref().unwrap().root.clone();
     crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
     settle(&mut rt);
+    rt.click("remote");
+    settle(&mut rt);
     rt.click("remote-switch");
     settle(&mut rt);
     shows(&rt, "so backups still use SSH");
+    rt.click("remote-close");
     rt.state.ui.open = false;
     settle(&mut rt);
     crate::backups::settings::open(&mut rt.state, root, &mut Default::default());
     settle(&mut rt);
-    assert!(!there(&rt, "ws-remote-failed"));
+    rt.click("remote");
+    settle(&mut rt);
+    assert!(there(&rt, "remote-done"));
+    assert!(!there(&rt, "remote-switch-failed"));
 }
 
 #[test]
@@ -377,6 +383,16 @@ impl Machine {
     }
 }
 
+/// Says the other thing in "even when Hibi is closed" or "while Hibi is open".
+fn flip_closed(rt: &mut Runtime<State>) {
+    let value = if when_closed(rt) {
+        "while Hibi is open"
+    } else {
+        "even when Hibi is closed"
+    };
+    choose(rt, "backupsWhenClosed", value);
+}
+
 /// The folder's page of the settings.
 fn open_page(rt: &mut Runtime<State>) {
     let root = root(rt);
@@ -399,8 +415,7 @@ fn the_switch_adds_the_job_and_takes_it_away() {
     rt.state.backups.closed.host = Some(machine.installed());
     open_page(&mut rt);
     assert!(!machine.loaded());
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    flip_closed(&mut rt);
     assert!(when_closed(&rt));
     assert!(machine.loaded());
     assert!(
@@ -409,14 +424,12 @@ fn the_switch_adds_the_job_and_takes_it_away() {
             .unwrap()
             .contains("<string>--closed</string>")
     );
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    flip_closed(&mut rt);
     assert!(!machine.loaded());
     assert_eq!(machine.plist(), None);
 
     // Turning backups off takes it away too, and on again brings it back.
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    flip_closed(&mut rt);
     rt.click("ws-backups");
     settle(&mut rt);
     assert!(!machine.loaded());
@@ -440,9 +453,13 @@ fn another_job_for_the_folder_is_said_and_nothing_is_added() {
     let mut rt = world.app(true);
     rt.state.backups.closed.host = Some(machine.installed());
     open_page(&mut rt);
-    shows(&rt, "Already done by the launchd job org.example.backup.");
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    let word = element(&rt, "backupsWhenClosed");
+    assert!(word.label.unwrap().ends_with("even when Hibi is closed"));
+    let help = word.help.unwrap();
+    assert_eq!(help, "The launchd job org.example.backup does it");
+    // Someone else's job can't be turned off from here, and choosing what it does adds nothing.
+    choose(&mut rt, "backupsWhenClosed", "while Hibi is open");
+    choose(&mut rt, "backupsWhenClosed", "even when Hibi is closed");
     assert!(!when_closed(&rt));
     assert_eq!(machine.plist(), None);
 }
@@ -464,18 +481,15 @@ fn a_job_that_reads_the_settings_leaves_the_switch_working() {
     rt.state.backups.closed.host = Some(machine.host(Err(Unavailable::Development)));
     open_page(&mut rt);
     assert!(!texts(&rt).iter().any(|text| text.contains("launchd job")));
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    flip_closed(&mut rt);
     assert!(when_closed(&rt));
-    shows(
-        &rt,
-        "Done by the launchd job org.nix-community.home.hibi-backup.",
+    assert_eq!(
+        element(&rt, "backupsWhenClosed").help.as_deref(),
+        Some("The launchd job org.nix-community.home.hibi-backup does it")
     );
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    flip_closed(&mut rt);
     assert!(!when_closed(&rt));
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
+    flip_closed(&mut rt);
     assert!(when_closed(&rt), "and on again");
     assert_eq!(machine.plist(), None);
 }
@@ -487,8 +501,11 @@ fn a_development_build_says_why_it_cannot() {
     let mut rt = world.app(true);
     rt.state.backups.closed.host = Some(machine.host(Err(Unavailable::Development)));
     open_page(&mut rt);
+    // The menu says why, under the choice that can't be made.
+    rt.click("backupsWhenClosed");
+    settle(&mut rt);
     shows(&rt, "This is a development build.");
-    rt.click("ws-backup-closed");
+    click_label(&mut rt, "even when Hibi is closed");
     settle(&mut rt);
     assert!(!when_closed(&rt));
     assert_eq!(machine.plist(), None);
@@ -505,9 +522,8 @@ fn a_job_turned_off_in_system_settings_is_said() {
     let mut rt = world.app(true);
     rt.state.backups.closed.host = Some(machine.installed());
     open_page(&mut rt);
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
-    shows(&rt, "Turned off in System Settings, under Login Items.");
+    flip_closed(&mut rt);
+    shows(&rt, "Turned off in System Settings, under Login Items");
     assert_eq!(machine.plist(), None);
 }
 
@@ -517,60 +533,53 @@ fn a_repository_is_connected_from_the_folders_page() {
     lone.repository("github.com/you/notes");
     let mut rt = lone.app(true, false);
     open_page(&mut rt);
-    shows(&rt, "Saved on this Mac only.");
-    rt.click("ws-remote-connect");
+    shows(&rt, "on this Mac only.");
+    rt.click("remote");
     settle(&mut rt);
     connect_to(&mut rt, "you/notes");
     assert!(there(&rt, "remote-done"), "{:#?}", texts(&rt));
     rt.click("remote-close");
     settle(&mut rt);
     assert!(rt.state.ui.open, "still in Settings");
-    shows(&rt, "github.com/you/notes via SSH");
+    rt.click("remote");
+    settle(&mut rt);
+    assert_eq!(said(&rt, "remote-connected"), "Connected, via SSH.");
     rt.click("remote-switch");
     settle(&mut rt);
-    shows(&rt, "github.com/you/notes via HTTPS");
+    assert_eq!(said(&rt, "remote-connected"), "Connected, via HTTPS.");
 }
 
 #[test]
-fn what_is_under_a_switch_closes_up_keeps_its_value_and_leaves_focus() {
+fn words_go_with_their_switch_keep_their_value_and_leave_focus() {
     let world = World::new();
     let machine = Machine::new(&world);
     let mut rt = world.app(true);
     rt.state.backups.closed.host = Some(machine.installed());
     open_page(&mut rt);
-    let height = |rt: &Runtime<State>| element(rt, "ws-group-backups-under").rect[3];
-    let open = height(&rt);
-    assert!(open > 100.0, "{open}");
-    rt.click("ws-backup-closed");
-    settle(&mut rt);
-    let under = element(&rt, "ws-group-backups-under");
-    assert_eq!(under.role, "group");
-    assert_eq!(under.label.as_deref(), Some("Backups"));
+    flip_closed(&mut rt);
 
     rt.click("ws-backups");
-    // It closes over several frames, with the rows below following.
-    rt.frame(0.05);
-    let closing = height(&rt);
-    assert!(closing > 0.0 && closing < open, "{closing} of {open}");
     settle(&mut rt);
-    assert_eq!(height(&rt), 0.0);
-    // Tab goes all the way around without landing in it.
+    shows(&rt, "Saves this folder with Git");
+    assert!(!there(&rt, "backupMinutes") && !there(&rt, "backupsWhenClosed"));
     for _ in 0..60 {
         press(&mut rt, Key::Tab);
-        let inside = rt
-            .elements()
-            .into_iter()
-            .any(|e| e.focused && e.path.contains("ws-group-backups-under"));
-        assert!(!inside, "focus reached a closed row");
+        let inside = rt.elements().into_iter().any(|e| {
+            e.focused
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key == "backupMinutes" || key == "backupsWhenClosed")
+        });
+        assert!(!inside, "focus reached a word that isn't said");
     }
     rt.click("ws-backups");
     settle(&mut rt);
-    assert_eq!(height(&rt), open);
+    assert!(there(&rt, "backupMinutes"));
     assert!(when_closed(&rt), "the value was kept");
 }
 
 #[test]
-fn a_child_setting_is_found_with_its_parent_and_leads_to_it_while_closed() {
+fn a_word_of_a_row_that_is_off_is_found_by_its_old_name_and_marked() {
     let world = World::new();
     let mut rt = world.app(false);
     rt.state.ui.prefs.autosave.enabled = false;
@@ -578,18 +587,17 @@ fn a_child_setting_is_found_with_its_parent_and_leads_to_it_while_closed() {
     rt.click("settings-search");
     rt.ime(Ime::Commit("save after".into()));
     settle(&mut rt);
-    assert!(there(&rt, "search-hit-setting-autosave-enabled"));
+    assert!(!there(&rt, "autosave.delay"));
     rt.click("search-hit-setting-autosave-delay");
     settle(&mut rt);
-    assert!(element(&rt, "setting-autosave-delay").inert);
-    let parent = element(&rt, "setting-autosave-enabled").rect;
-    assert!(parent[1] >= 0.0 && parent[1] < 720.0, "{parent:?}");
-    let under = element(&rt, "group-autosave-under");
-    assert_eq!(under.label.as_deref(), Some("Autosave"));
+    shows(&rt, "When on, saves 2 seconds after you stop typing");
+    assert!(there(&rt, "autosave.delay"));
+    let row = element(&rt, "setting-autosave-enabled").rect;
+    assert!(row[1] >= 0.0 && row[1] < 720.0, "{row:?}");
 
     rt.click("autosave-enabled");
     settle(&mut rt);
-    assert!(!element(&rt, "setting-autosave-delay").inert);
+    shows(&rt, "Saves 2 seconds after you stop typing");
 }
 
 #[test]
@@ -599,7 +607,7 @@ fn modal_options_show_wherever_modal_keys_are_used() {
     command(&mut rt, ',');
     rt.click("settings-editor");
     settle(&mut rt);
-    assert!(element(&rt, "setting-modal-insert").inert);
+    assert!(!there(&rt, "editor.vimStartInInsert"));
     // A folder with Vim keys of its own is reason enough.
     let root = root(&rt);
     rt.update(move |s: &mut State, _| {
@@ -608,5 +616,5 @@ fn modal_options_show_wherever_modal_keys_are_used() {
         });
     });
     settle(&mut rt);
-    assert!(!element(&rt, "setting-modal-insert").inert);
+    assert!(there(&rt, "editor.vimStartInInsert"));
 }

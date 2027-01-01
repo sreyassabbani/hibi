@@ -4,24 +4,40 @@
 //! Picking one opens its page and scrolls to its row. The hotkey filter on the Hotkeys page is a
 //! separate field that narrows that page's own list.
 
+use std::path::PathBuf;
+
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, Key, KeyEvent, TextStyle, Tx, col, icon, text};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Kit, TextInput};
 
-use super::{Section, nav_row, nest};
+use super::{Section, nav_row};
 use crate::session::State;
+use crate::workspace::folder_name;
 use crate::{SANS, color, commands, icons, ui};
 
 /// The search field's key.
 pub const FIELD: &str = "settings-search";
 
-/// One row the search can find. `key` is the element key of the row on its page.
+/// One setting the search can find: a row, or a word of a row's sentence.
 struct Entry {
     section: Section,
+    /// The row's element key, or for a word a key of its own.
     key: String,
     label: String,
     keywords: String,
+    /// The row a word is in, and the word.
+    word: Option<(&'static str, &'static str)>,
+    /// The folder whose page has it.
+    folder: Option<PathBuf>,
+}
+
+impl Entry {
+    /// A word of the sentence in `row`.
+    fn word(mut self, row: &'static str, word: &'static str) -> Self {
+        self.word = Some((row, word));
+        self
+    }
 }
 
 fn entry(section: Section, key: &str, label: &str, keywords: &str) -> Entry {
@@ -30,6 +46,8 @@ fn entry(section: Section, key: &str, label: &str, keywords: &str) -> Entry {
         key: key.into(),
         label: label.into(),
         keywords: keywords.into(),
+        word: None,
+        folder: None,
     }
 }
 
@@ -137,31 +155,35 @@ fn index() -> Vec<Entry> {
             "setting-autosave-delay",
             "Save after",
             "autosave delay seconds wait",
-        ),
+        )
+        .word("setting-autosave-enabled", "autosave.delay"),
         entry(
             Section::Workspace,
             "setting-keep-recovery",
-            "Keep unsaved text for recovery",
-            "crash restore copies unsaved privacy",
+            "Recover unsaved text",
+            "keep unsaved text for recovery crash restore copies privacy",
         ),
         entry(
             Section::Workspace,
             "setting-recovery-days",
             "Delete unclaimed copies after",
             "recovery retention expire",
-        ),
+        )
+        .word("setting-keep-recovery", "recovery.days"),
         entry(
             Section::Workspace,
             "setting-recovery-megabytes",
             "Recovery copies size limit",
             "recovery storage disk space",
-        ),
+        )
+        .word("setting-keep-recovery", "recovery.megabytes"),
         entry(
             Section::Workspace,
             "setting-recovery-open",
             "Open unsaved text at launch",
             "recovery restore startup",
-        ),
+        )
+        .word("setting-keep-recovery", "recovery.openAtLaunch"),
         entry(
             Section::Editor,
             "setting-keep-undo",
@@ -185,13 +207,15 @@ fn index() -> Vec<Entry> {
             "setting-modal-insert",
             "Start in Insert mode",
             "vim helix normal insert",
-        ),
+        )
+        .word("setting-keybindings", "editor.vimStartInInsert"),
         entry(
             Section::Editor,
             "setting-modal-status",
             "Show the mode",
             "vim helix normal insert visual select status bar",
-        ),
+        )
+        .word("setting-keybindings", "editor.vimStatus"),
         entry(
             Section::Editor,
             "setting-default-view",
@@ -282,6 +306,73 @@ fn index() -> Vec<Entry> {
     entries
 }
 
+/// The rows of a folder's page, for the folder being looked at.
+fn folder_index(s: &State) -> Vec<Entry> {
+    let Some(folder) = (s.ui.selected_workspace.clone())
+        .or_else(|| s.workspace.as_ref().map(|ws| ws.root.clone()))
+    else {
+        return Vec::new();
+    };
+    let page = |key, label, keywords| entry(Section::Workspace, key, label, keywords);
+    let mut entries = vec![
+        page(
+            "ws-setting-daily-notes",
+            "Daily notes",
+            "journal today date",
+        ),
+        page(
+            "ws-setting-daily-log",
+            "Daily log",
+            "daily notes changed links",
+        )
+        .word("ws-setting-daily-notes", "dailyLog"),
+        page("ws-setting-backups", "Backups", "git commit push save"),
+        page(
+            "ws-setting-backup-every",
+            "How often",
+            "backups interval minutes",
+        )
+        .word("ws-setting-backups", "backupMinutes"),
+        page(
+            "ws-setting-backup-closed",
+            "Keep backing up when Hibi is closed",
+            "backups background launchd",
+        )
+        .word("ws-setting-backups", "backupsWhenClosed"),
+        page(
+            "ws-setting-remote",
+            "Remote",
+            "backups github ssh https connect repository push",
+        )
+        .word("ws-setting-backups", "remote"),
+        page("ws-display-math", "Display math", "latex typst equations"),
+    ];
+    if crate::justfile::find(&folder).is_some() {
+        entries.push(page(
+            "ws-justfile-row",
+            "Use justfile actions",
+            "just recipe build",
+        ));
+        for (key, label, word) in [
+            ("ws-setting-build-recipe", "Build", "buildRecipe"),
+            ("ws-setting-export-recipe", "Export PDF", "exportRecipe"),
+            ("ws-setting-clean-recipe", "Clean", "cleanRecipe"),
+        ] {
+            entries.push(page(key, label, "just justfile recipe").word("ws-justfile-row", word));
+        }
+    }
+    for entry in &mut entries {
+        entry.folder = Some(folder.clone());
+    }
+    entries
+}
+
+/// Whether search, or the way back beside it, points at the word `id`.
+pub(crate) fn points_at(s: &State, id: &str) -> bool {
+    s.ui.marked.as_deref() == Some(id)
+        || (active(s) && s.ui.picked_word.is_some_and(|word| word == id))
+}
+
 /// The row of its page that each general setting is, for naming a setting away from the page.
 const ROWS: [(&str, &str); 36] = [
     ("colorscheme.mode", "mode-row"),
@@ -351,17 +442,16 @@ fn matches(s: &State) -> Vec<(Section, Vec<Entry>)> {
             let haystack = format!("{} {} {}", section.label(), e.label, e.keywords).to_lowercase();
             terms.iter().all(|t| haystack.contains(t))
         };
-        let mut hits: Vec<Entry> = index()
+        let folder = if section == Section::Workspace {
+            folder_index(s)
+        } else {
+            Vec::new()
+        };
+        let hits: Vec<Entry> = index()
             .into_iter()
-            .filter(|e| e.section == section)
+            .chain(folder)
+            .filter(|e| e.section == section && matched(e))
             .collect();
-        // A child that matches brings its parent, so it makes sense.
-        let parents: Vec<&str> = hits
-            .iter()
-            .filter(|e| matched(e))
-            .filter_map(|e| nest::parent_of(&e.key))
-            .collect();
-        hits.retain(|e| matched(e) || parents.contains(&e.key.as_str()));
         if !hits.is_empty() {
             found.push((section, hits));
         }
@@ -371,8 +461,8 @@ fn matches(s: &State) -> Vec<(Section, Vec<Entry>)> {
 
 pub fn field(s: &State, k: &Kit) -> El {
     TextInput::new(&s.ui.search)
-        .label("Search settings")
-        .placeholder("Search settings…")
+        .label(ui::case_names(s.ui.prefs.lowercase_ui, "Search settings"))
+        .placeholder(ui::case_names(s.ui.prefs.lowercase_ui, "Search settings…"))
         .width(None)
         .on_edit(|s: &mut State| &mut s.ui.search)
         .on_key_preview(|s: &mut State, event: &KeyEvent, _: &mut Tx| {
@@ -388,16 +478,23 @@ pub fn field(s: &State, k: &Kit) -> El {
         .key(FIELD)
 }
 
-fn pick(s: &mut State, section: Section, key: &str, tx: &mut Tx) {
+fn pick(
+    s: &mut State,
+    section: Section,
+    key: &str,
+    word: Option<(&'static str, &'static str)>,
+    folder: Option<PathBuf>,
+    tx: &mut Tx,
+) {
     super::show(s, section);
+    if folder.is_some() {
+        s.ui.selected_workspace = folder;
+    }
     s.ui.picked = Some((section, key.to_owned()));
+    s.ui.picked_word = word.map(|(_, word)| word);
     // A hotkey filter would hide the row, so it gives way.
     s.ui.hotkey_filter = Default::default();
-    // A child that is closed up has no place to scroll to, so its parent is shown.
-    let row = match nest::parent_of(key) {
-        Some(parent) if !nest::is_open(s, parent) => parent,
-        _ => key,
-    };
+    let row = word.map_or(key, |(row, _)| row);
     tx.scroll_into_view_in("settings-content", row.to_owned());
 }
 
@@ -415,9 +512,12 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
                 .py(metrics::SPACE_5)
                 .child(icon(&icons::SEARCH, 32.0).color(muted).a11y_hidden())
                 .child(
-                    text("No matching settings")
-                        .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
-                        .color(muted),
+                    text(ui::case_names(
+                        s.ui.prefs.lowercase_ui,
+                        "No matching settings",
+                    ))
+                    .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
+                    .color(muted),
                 ),
         ];
     }
@@ -432,15 +532,27 @@ pub fn results(s: &State, theme: &Colors, k: &Kit) -> Vec<El> {
         for hit in hits {
             let key = hit.key.clone();
             let selected = s.ui.picked.as_ref() == Some(&(section, key.clone()));
-            let inset = nest::parent_of(&key).map_or(0.0, |_| nest::INDENT);
-            let mut row = SidebarRow::new(&hit.label)
+            let (word, folder) = (hit.word, hit.folder.clone());
+            // The names of programs keep their capitals.
+            let label = if section == Section::Dependencies {
+                hit.label.clone()
+            } else {
+                ui::case_names(s.ui.prefs.lowercase_ui, &hit.label)
+            };
+            let mut row = SidebarRow::new(label);
+            if let Some(path) = &folder {
+                row = row.detail(folder_name(path));
+            }
+            let mut row = row
                 .height(metrics::SIDEBAR_ROW_HEIGHT)
                 .selected(selected)
-                .on_select(move |s: &mut State, tx: &mut Tx| pick(s, section, &key, tx))
+                .on_select(move |s: &mut State, tx: &mut Tx| {
+                    pick(s, section, &key, word, folder.clone(), tx)
+                })
                 .build(k)
                 .key(format!("search-hit-{}", hit.key))
                 .radius(0.0)
-                .pl(metrics::SPACE_4 + metrics::SPACE_5 + inset)
+                .pl(metrics::SPACE_4 + metrics::SPACE_5)
                 .pr(metrics::SPACE_3);
             if selected {
                 row = ui::selected(row, super::SELECTION, k.c.pressed, 0.0);

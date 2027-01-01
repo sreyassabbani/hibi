@@ -20,7 +20,7 @@ use super::{change, detail_text, group, workspaces};
 use crate::commands::{self, Keymap};
 use crate::session::State;
 use crate::workspace::folder_name;
-use crate::{SANS, color, icons};
+use crate::{SANS, color, icons, ui};
 
 /// Gives command `command` the shortcut `shortcut` (or none), if Electron's rules allow it, and
 /// saves the choice. The native menu and every other reader follow on the next frame.
@@ -100,6 +100,7 @@ fn reset_all(s: &mut State, _: &mut Tx) {
 }
 
 fn confirm_reset(s: &State, k: &Kit, overlays: &mut Vec<El>) {
+    let low = s.ui.prefs.lowercase_ui;
     let description = if s.ui.prefs.config().hotkeys.is_empty() {
         "Custom shortcuts will be replaced with the defaults."
     } else {
@@ -112,19 +113,19 @@ fn confirm_reset(s: &State, k: &Kit, overlays: &mut Vec<El>) {
         .gap(metrics::SPACE_2)
         .justify_end()
         .child(
-            Button::new("Cancel")
+            Button::new(ui::case_names(low, "Cancel"))
                 .on_press(cancel)
                 .build(k)
                 .key("hotkey-keep"),
         )
         .child(
-            crate::ui::danger_button(k, "Reset all")
+            ui::danger_button(k, &ui::case_names(low, "Reset all"))
                 .on_press(reset_all)
                 .build(k)
                 .key("hotkey-confirm-reset"),
         );
-    Dialog::alert("reset-hotkeys", "Reset all shortcuts?")
-        .description(description)
+    Dialog::alert("reset-hotkeys", ui::case_names(low, "Reset all shortcuts?"))
+        .description(ui::case_names(low, description))
         .open(true)
         .width(400.0)
         .fit()
@@ -156,18 +157,27 @@ fn icon_button(
 /// Under a command that needs daily notes while the open workspace has none: where to turn them
 /// on. The shortcut itself is the same in every workspace.
 fn needs_daily_notes(s: &State, theme: &Colors, k: &Kit) -> El {
+    let low = s.ui.prefs.lowercase_ui;
     let Some(root) = s.workspace.as_ref().map(|ws| ws.root.clone()) else {
-        return detail_text(theme, "Needs a workspace with daily notes.");
+        return detail_text(
+            theme,
+            ui::case_names(low, "Needs a workspace with daily notes."),
+        );
     };
-    Link::new(format!("Turn on daily notes in {}", folder_name(&root)))
-        .control_size(ControlSize::Small)
-        .truncate()
-        .on_press(move |s: &mut State, tx: &mut Tx| workspaces::open_daily(s, root.clone(), tx))
-        .build(k)
-        .key("hotkey-turn-on-daily")
+    Link::new(format!(
+        "{} {}",
+        ui::case_names(low, "Turn on daily notes in"),
+        folder_name(&root)
+    ))
+    .control_size(ControlSize::Small)
+    .truncate()
+    .on_press(move |s: &mut State, tx: &mut Tx| workspaces::open_daily(s, root.clone(), tx))
+    .build(k)
+    .key("hotkey-turn-on-daily")
 }
 
 pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
+    let low = s.ui.prefs.lowercase_ui;
     if s.ui.confirm_hotkey_reset {
         confirm_reset(s, k, overlays);
     }
@@ -189,8 +199,8 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
 
     let control_height = k.text_size(32.0);
     let filter = TextInput::new(&s.ui.hotkey_filter)
-        .label("Filter hotkeys")
-        .placeholder("Filter commands…")
+        .label(ui::case_names(low, "Filter hotkeys"))
+        .placeholder(ui::case_names(low, "Filter commands…"))
         .width(None)
         .height(control_height)
         .on_edit(|s: &mut State| &mut s.ui.hotkey_filter)
@@ -200,7 +210,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     let untouched = Keymap::new(&s.ui.prefs.config().hotkeys);
     let all_default =
         (0..commands::all().len()).all(|i| s.ui.keymap.shortcut(i) == untouched.shortcut(i));
-    let reset_all = crate::ui::danger_button(k, "Reset all")
+    let reset_all = ui::danger_button(k, &ui::case_names(low, "Reset all"))
         .disabled(capturing || all_default)
         .on_press(|s: &mut State, tx: &mut Tx| {
             s.ui.confirm_hotkey_reset = true;
@@ -229,23 +239,28 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
             &state,
             move |s: &mut State| recorder(s, i),
         )
-        .label(info.name)
+        .label(ui::case_names(low, info.name))
         .width(260.0)
         .disabled(!available)
         .on_change(move |s: &mut State, shortcut, _: &mut Tx| apply(s, i, shortcut))
         .error_message(move |error, shortcut| match (error, shortcut) {
             (ShortcutError::Conflict, Some(shortcut)) => {
                 let owner = owners.iter().find(|(s, _)| s == shortcut);
-                format!(
-                    "Already used by {}.",
-                    owner.map_or("another command", |o| o.1)
+                ui::case_names(
+                    low,
+                    format!(
+                        "Already used by {}.",
+                        owner.map_or("another command", |o| o.1)
+                    ),
                 )
             }
-            _ => commands::refusal_message(error)
-                .map_or_else(|| shortcut_error_message(error, shortcut), str::to_owned),
+            _ => commands::refusal_message(error).map_or_else(
+                || ui::case_names(low, shortcut_error_message(error, shortcut)),
+                |text| ui::case_names(low, text),
+            ),
         })
         .build(k);
-        let name = text(info.name)
+        let name = text(ui::case_names(low, info.name))
             .font(TextStyle::new(type_scale::UI, 400.0).family(SANS).lh(18.0))
             .color(if available { ink } else { muted.alpha(0.6) })
             .wrap();
@@ -280,7 +295,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                         k,
                         &icons::RESET,
                         format!("hotkey-reset-{}", info.id),
-                        format!("Reset shortcut for {}", info.name),
+                        ui::case_names(low, format!("Reset shortcut for {}", info.name)),
                         capturing || at_default,
                         IconButtonVariant::GhostMuted,
                     )
@@ -291,7 +306,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
                         k,
                         &icons::CLOSE,
                         format!("hotkey-clear-{}", info.id),
-                        format!("Clear shortcut for {}", info.name),
+                        ui::case_names(low, format!("Clear shortcut for {}", info.name)),
                         capturing || unassigned,
                         IconButtonVariant::GhostDanger,
                     )
@@ -311,7 +326,7 @@ pub fn page(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) -> El {
     );
     if rows.is_empty() {
         page = page.child(
-            text("No matching commands")
+            text(ui::case_names(low, "No matching commands"))
                 .key("hotkey-empty")
                 .font(small)
                 .color(muted),

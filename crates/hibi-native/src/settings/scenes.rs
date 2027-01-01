@@ -17,9 +17,19 @@ fn write(path: &Path, text: &str) {
     let _ = std::fs::write(path, text);
 }
 
+/// Where a scene keeps its files. Tests run scenes side by side, so each thread has its own.
+fn home(name: &str) -> PathBuf {
+    if cfg!(test) {
+        let thread = format!("{:?}", std::thread::current().id());
+        std::env::temp_dir().join(format!("{name}-{}-{thread}", std::process::id()))
+    } else {
+        std::env::temp_dir().join(name)
+    }
+}
+
 /// Opens the first folder and leaves the second in the recent list.
 fn folders(s: &mut State) -> (PathBuf, PathBuf) {
-    let base = std::env::temp_dir().join("hibi-scene-home/workflow");
+    let base = home("hibi-scene-home").join("workflow");
     let _ = std::fs::remove_dir_all(&base);
     let thoughts = base.join("thoughts");
     let math = base.join("courses/math-3012");
@@ -90,7 +100,7 @@ pub fn math_offer(s: &mut State) {
 /// A config file over two folders, with some of what it says changed in Settings since.
 fn configured(s: &mut State) -> PathBuf {
     let (thoughts, _) = folders(s);
-    let base = std::env::temp_dir().join("hibi-scene-config");
+    let base = home("hibi-scene-config");
     let _ = std::fs::remove_dir_all(&base);
     let folder = thoughts.to_string_lossy().into_owned();
     let config = json!({
@@ -153,7 +163,7 @@ pub fn config_folder(s: &mut State) {
 
 /// A file with a stray comma.
 pub fn config_broken(s: &mut State) {
-    let base = std::env::temp_dir().join("hibi-scene-broken");
+    let base = home("hibi-scene-broken");
     let config = base.join("config.json");
     write(&config, "{\n  \"editor\": {\"padding\": 40,},\n}\n");
     s.ui.adopt(Prefs::load_with(
@@ -165,14 +175,14 @@ pub fn config_broken(s: &mut State) {
     s.ui.section = Section::Appearance;
 }
 
-/// A page with the settings that have children switched on or off.
-fn nest(s: &mut State, section: Section, on: bool) {
+/// A general page of settings with sentences, with their switches on or off.
+fn sentences(s: &mut State, section: Section, on: bool) {
     s.ui = Ui::new(Prefs::default());
     s.ui.prefs.mode = hibi_theme::Mode::Dark;
     s.ui.prefs.autosave.enabled = on;
     s.ui.prefs.recovery.keep = on;
     s.ui.prefs.editor.keys = if on {
-        crate::prefs::Keybindings::Helix
+        crate::prefs::Keybindings::Vim
     } else {
         crate::prefs::Keybindings::Standard
     };
@@ -181,41 +191,83 @@ fn nest(s: &mut State, section: Section, on: bool) {
     s.samples();
 }
 
-pub fn nest_saving_on(s: &mut State) {
-    nest(s, Section::Workspace, true);
+pub fn saving_on(s: &mut State) {
+    sentences(s, Section::Workspace, true);
 }
 
-pub fn nest_saving_off(s: &mut State) {
-    nest(s, Section::Workspace, false);
+pub fn saving_off(s: &mut State) {
+    sentences(s, Section::Workspace, false);
 }
 
-pub fn nest_keys_on(s: &mut State) {
-    nest(s, Section::Editor, true);
+pub fn saving_lower(s: &mut State) {
+    saving_on(s);
+    s.ui.prefs.lowercase_ui = true;
 }
 
-pub fn nest_keys_off(s: &mut State) {
-    nest(s, Section::Editor, false);
+pub fn keys_on(s: &mut State) {
+    sentences(s, Section::Editor, true);
+}
+
+pub fn keys_off(s: &mut State) {
+    sentences(s, Section::Editor, false);
+}
+
+pub fn keys_lower(s: &mut State) {
+    keys_on(s);
+    s.ui.prefs.lowercase_ui = true;
+}
+
+/// A folder with daily notes and backups to GitHub, everything on or off.
+fn folder_sentences(s: &mut State, on: bool, low: bool) {
+    let (thoughts, _) = folders(s);
+    s.ui.prefs.lowercase_ui = low;
+    s.ui.prefs.edit_workspace(&thoughts, |w| {
+        w.daily_notes = on;
+        w.daily_log = true;
+        w.backups = on;
+        w.backups_when_closed = on;
+    });
+    crate::backups::scenes::fake_repository(s, &thoughts);
+    show(s, thoughts);
+}
+
+pub fn folder_on(s: &mut State) {
+    folder_sentences(s, true, false);
+}
+
+pub fn folder_off(s: &mut State) {
+    folder_sentences(s, false, false);
+}
+
+pub fn folder_lower(s: &mut State) {
+    folder_sentences(s, true, true);
 }
 
 /// A folder with a justfile, using it or not.
-fn justfile(s: &mut State, on: bool) {
+fn justfile(s: &mut State, on: bool, low: bool) {
     let (_, math) = folders(s);
-    s.ui.prefs.lowercase_ui = false;
+    s.ui.prefs.lowercase_ui = low;
     s.ui.prefs
         .edit_workspace(&math, |w| w.justfile_enabled = on);
     show(s, math);
 }
 
-pub fn nest_justfile_on(s: &mut State) {
-    justfile(s, true);
+pub fn justfile_on(s: &mut State) {
+    justfile(s, true, false);
 }
 
-pub fn nest_justfile_off(s: &mut State) {
-    justfile(s, false);
+pub fn justfile_off(s: &mut State) {
+    justfile(s, false, false);
 }
 
-/// A search that finds a child whose parent is off.
-pub fn nest_search(s: &mut State) {
-    nest(s, Section::Workspace, false);
-    s.ui.search = rune::TextEdit::new("recovery");
+pub fn justfile_lower(s: &mut State) {
+    justfile(s, true, true);
+}
+
+/// A search that finds a word of a sentence that is off.
+pub fn search_word(s: &mut State) {
+    sentences(s, Section::Workspace, false);
+    s.ui.search = rune::TextEdit::new("size limit");
+    s.ui.picked = Some((Section::Workspace, "setting-recovery-megabytes".into()));
+    s.ui.picked_word = Some("recovery.megabytes");
 }

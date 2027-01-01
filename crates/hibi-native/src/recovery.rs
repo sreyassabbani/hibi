@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hibi_theme::{Colors, metrics};
 use rune::{El, ScrollSpec, TextStyle, Tx, WakeKey, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, SelectState};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -99,8 +99,6 @@ pub struct Journal {
     gap: f64,
     too_large: HashSet<usize>,
     pub writer: disk::Writer,
-    pub days_select: SelectState,
-    pub size_select: SelectState,
     /// Declared after `writer`, so it is let go only once this run's last copy is written.
     lock: Option<Lock>,
 }

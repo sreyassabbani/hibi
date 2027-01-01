@@ -645,14 +645,14 @@ fn form(s: &State, connect: &Connect, theme: &Colors, k: &Kit) -> El {
         .child(col().grow(1.0).min_w(0.0).child(field(
             &connect.address,
             ADDRESS,
-            ui::case(low, "Repository address"),
-            &ui::case(low, "you/notes, a link or an address"),
+            ui::case_names(low, "Repository address"),
+            &ui::case_names(low, "you/notes, a link or an address"),
             |c| &mut c.address,
             submit,
             k,
         )))
         .child(
-            Button::new(ui::case(low, "Connect"))
+            Button::new(ui::case_names(low, "Connect"))
                 .variant(ButtonVariant::Contrast)
                 .disabled(connect.address.text.trim().is_empty())
                 .on_press(submit)
@@ -668,12 +668,12 @@ fn form(s: &State, connect: &Connect, theme: &Colors, k: &Kit) -> El {
             connect
                 .failed
                 .as_ref()
-                .map(|why| line("remote-failed", &ui::case(low, why), danger, theme)),
+                .map(|why| line("remote-failed", &ui::case_names(low, why), danger, theme)),
         )
         .children(
             connect
                 .note
-                .map(|note| line("remote-note", &ui::case(low, note), muted, theme)),
+                .map(|note| line("remote-note", &ui::case_names(low, note), muted, theme)),
         );
     if connect.gh == Some(GhState::SignedIn) {
         let create_row = row()
@@ -683,14 +683,14 @@ fn form(s: &State, connect: &Connect, theme: &Colors, k: &Kit) -> El {
             .child(col().grow(1.0).min_w(0.0).child(field(
                 &connect.name,
                 NAME,
-                ui::case(low, "Name of the new repository"),
+                ui::case_names(low, "Name of the new repository"),
                 "notes",
                 |c| &mut c.name,
                 create,
                 k,
             )))
             .child(
-                Button::new(ui::case(low, "Create"))
+                Button::new(ui::case_names(low, "Create"))
                     .disabled(connect.name.text.trim().is_empty())
                     .on_press(create)
                     .build(k)
@@ -699,22 +699,24 @@ fn form(s: &State, connect: &Connect, theme: &Colors, k: &Kit) -> El {
         body = body
             .child(
                 heading(
-                    ui::case(low, "Or a new private repository on GitHub"),
+                    ui::case_names(low, "Or a new private repository on GitHub"),
                     theme,
                 )
                 .key("remote-new")
                 .mt(metrics::SPACE_3),
             )
             .child(create_row)
-            .children(
-                connect
-                    .create_failed
-                    .as_ref()
-                    .map(|why| line("remote-create-failed", &ui::case(low, why), danger, theme)),
-            );
+            .children(connect.create_failed.as_ref().map(|why| {
+                line(
+                    "remote-create-failed",
+                    &ui::case_names(low, why),
+                    danger,
+                    theme,
+                )
+            }));
     } else {
         let name = connect.name.text.clone();
-        let make = text(ui::case(low, "Make one on GitHub"))
+        let make = text(ui::case_names(low, "Make one on GitHub"))
             .key("remote-on-github")
             .role("link")
             .focusable(true)
@@ -751,7 +753,7 @@ fn questions(s: &State, checked: &Checked, theme: &Colors, k: &Kit) -> El {
                 public = true;
                 line(
                     &key,
-                    &ui::case(low, "Anyone can read this repository."),
+                    &ui::case_names(low, "Anyone can read this repository."),
                     warn,
                     theme,
                 )
@@ -760,7 +762,7 @@ fn questions(s: &State, checked: &Checked, theme: &Colors, k: &Kit) -> El {
                 public = true;
                 line(
                     &key,
-                    &ui::case(low, "Hibi couldn’t check whether anyone can read it."),
+                    &ui::case_names(low, "Hibi couldn’t check whether anyone can read it."),
                     warn,
                     theme,
                 )
@@ -769,8 +771,8 @@ fn questions(s: &State, checked: &Checked, theme: &Colors, k: &Kit) -> El {
                 &key,
                 &format!(
                     "`origin` {} {url}. {}",
-                    ui::case(low, "is"),
-                    ui::case(low, "It will point here instead.")
+                    ui::case_names(low, "is"),
+                    ui::case_names(low, "It will point here instead.")
                 ),
                 ink,
                 theme,
@@ -779,16 +781,16 @@ fn questions(s: &State, checked: &Checked, theme: &Colors, k: &Kit) -> El {
                 &key,
                 &format!(
                     "{} `{}`, {}",
-                    ui::case(low, "This folder is part of"),
+                    ui::case_names(low, "This folder is part of"),
                     crate::settings::display_path(top),
-                    ui::case(low, "and all of its history goes there.")
+                    ui::case_names(low, "and all of its history goes there.")
                 ),
                 ink,
                 theme,
             ),
         });
     }
-    let go = Button::new(ui::case(
+    let go = Button::new(ui::case_names(
         low,
         if public { "Connect anyway" } else { "Connect" },
     ))
@@ -807,7 +809,7 @@ fn questions(s: &State, checked: &Checked, theme: &Colors, k: &Kit) -> El {
             .gap(metrics::SPACE_2)
             .justify_end()
             .child(
-                Button::new(ui::case(low, "Back"))
+                Button::new(ui::case_names(low, "Back"))
                     .on_press(back)
                     .build(k)
                     .key("remote-back"),
@@ -830,8 +832,8 @@ fn done(s: &State, connect: &Connect, name: &str, theme: &Colors, k: &Kit) -> El
     };
     let how = link.and_then(|link| link.to.as_ref().map(|(_, how)| *how));
     let said = match how.and_then(via) {
-        Some(how) => format!("{} {how}.", ui::case(low, "Connected, via")),
-        None => ui::case(low, "Connected."),
+        Some(how) => format!("{} {how}.", ui::case_names(low, "Connected, via")),
+        None => ui::case_names(low, "Connected."),
     };
     let mut body = col()
         .key("remote-done")
@@ -846,7 +848,7 @@ fn done(s: &State, connect: &Connect, name: &str, theme: &Colors, k: &Kit) -> El
     // What the first backup is coming to.
     let known = s.backups.known(&connect.root);
     let pushed = if s.backups.running(&connect.root) {
-        Some((ui::case(low, "Pushing…"), muted))
+        Some((ui::case_names(low, "Pushing…"), muted))
     } else {
         known.and_then(|known| {
             let status = known.status.as_ref()?;
@@ -862,8 +864,8 @@ fn done(s: &State, connect: &Connect, name: &str, theme: &Colors, k: &Kit) -> El
                 Some(wrong) => (
                     format!(
                         "{} {}",
-                        ui::case(low, wrong.text),
-                        ui::case(low, wrong.detail)
+                        ui::case_names(low, wrong.text),
+                        ui::case_names(low, wrong.detail)
                     ),
                     color(theme.status_warning),
                 ),
@@ -882,7 +884,7 @@ fn done(s: &State, connect: &Connect, name: &str, theme: &Colors, k: &Kit) -> El
             .map(|why| {
                 line(
                     "remote-switch-failed",
-                    &ui::case(low, why),
+                    &ui::case_names(low, why),
                     color(theme.status_warning),
                     theme,
                 )
@@ -897,7 +899,7 @@ fn done(s: &State, connect: &Connect, name: &str, theme: &Colors, k: &Kit) -> El
             .children(switch)
             .child(spacer())
             .child(
-                Button::new(ui::case(low, "Done"))
+                Button::new(ui::case_names(low, "Done"))
                     .on_press(|s: &mut State, _: &mut Tx| close(s))
                     .build(k)
                     .key("remote-close"),
@@ -922,8 +924,8 @@ pub(super) fn switch_button(
         .and_then(|w| w.doing.clone());
     let busy = doing.is_some();
     let label = doing.map_or_else(
-        || format!("{} {how}", ui::case(low, "Use")),
-        |doing| ui::case(low, doing),
+        || format!("{} {how}", ui::case_names(low, "Use")),
+        |doing| ui::case_names(low, doing),
     );
     let target = root.to_path_buf();
     Some(
@@ -937,6 +939,8 @@ pub(super) fn switch_button(
 
 /// The dialog itself.
 pub fn overlay(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
+    // Who commits is asked for from here and from Settings, so its dialog is drawn with this one.
+    crate::settings::committer_dialog(s, theme, k, overlays);
     let Some(connect) = &s.backups.remote else {
         return;
     };
@@ -948,10 +952,10 @@ pub fn overlay(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
             .key("remote-working")
             .w_full()
             .gap(metrics::SPACE_3)
-            .child(line("remote-doing", &ui::case(low, doing), muted, theme).role("status"))
+            .child(line("remote-doing", &ui::case_names(low, doing), muted, theme).role("status"))
             .child(
                 row().w_full().justify_end().child(
-                    Button::new(ui::case(low, "Cancel"))
+                    Button::new(ui::case_names(low, "Cancel"))
                         .on_press(back)
                         .build(k)
                         .key("remote-cancel"),
@@ -970,12 +974,17 @@ pub fn overlay(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     if matches!(connect.stage, Stage::Form | Stage::Working(_)) {
         content = content.child(line(
             "remote-once",
-            &ui::case(low, "Hibi warns you if the repository is public."),
+            &ui::case_names(low, "Hibi warns you if the repository is public."),
             muted,
             theme,
         ));
     }
-    Dialog::new("remote-dialog", ui::case(low, "Connect to a remote"))
+    let mut dialog = Dialog::new("remote-dialog", ui::case_names(low, "Connect to a remote"));
+    // Settings asks with a word of a sentence, which Rune can’t find for itself.
+    if s.ui.open {
+        dialog = dialog.focus_return("remote");
+    }
+    dialog
         .open(true)
         .width(420.0)
         .fit()

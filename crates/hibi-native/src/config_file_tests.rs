@@ -372,9 +372,13 @@ fn the_committer_is_typed_on_the_general_page_over_the_file() {
     let mut rt = home.launch("config.json");
     command(&mut rt, ',');
     click(&mut rt, "settings-workspace");
-    assert!(has(&rt, "from-config-backups.committer"));
+    assert_eq!(
+        help(&rt, "backups.committer").as_deref(),
+        Some("From your config file")
+    );
     let type_in = |rt: &mut Runtime<State>, text: &str| {
-        click(rt, "committer");
+        click(rt, "backups.committer");
+        rt.frame(DT);
         command(rt, 'a');
         rt.ime(rune::Ime::Commit(text.into()));
         rt.key(KeyEvent {
@@ -384,19 +388,24 @@ fn the_committer_is_typed_on_the_general_page_over_the_file() {
         rt.frame(DT);
     };
     type_in(&mut rt, "Ada");
-    assert!(has(&rt, "committer-error"));
+    assert!(has(&rt, "committer-ask-error"));
     assert_eq!(
         rt.state.ui.prefs.committer.as_deref(),
         Some("Nix <n@local.invalid>")
     );
+    // The dialog stayed open on the mistake, so the field is still there to put right.
+    click(&mut rt, "committer-cancel");
     type_in(&mut rt, "Ada <ada@local.invalid>");
-    assert!(!has(&rt, "committer-error"));
+    assert!(!has(&rt, "committer-ask"));
     assert_eq!(
         rt.state.ui.prefs.committer.as_deref(),
         Some("Ada <ada@local.invalid>")
     );
     click(&mut rt, "go-back-backups.committer");
-    assert_eq!(rt.state.ui.committer.text, "Nix <n@local.invalid>");
+    assert_eq!(
+        rt.state.ui.prefs.committer.as_deref(),
+        Some("Nix <n@local.invalid>")
+    );
 }
 
 fn copied(rt: &mut Runtime<State>) -> Option<String> {

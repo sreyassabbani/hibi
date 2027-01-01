@@ -380,13 +380,13 @@ fn workspace_settings_pane_detects_justfile_and_persists_overrides() {
 
     // Pick a Build recipe and verify it persists in the workspace, not in preferences.json.
     rt.update(|_: &mut State, tx| {
-        tx.scroll_into_view_in("settings-content", "ws-build-recipe-trigger");
+        tx.scroll_into_view_in("settings-content", "ws-justfile-row");
     });
     rt.frame(DT);
     rt.settle_all();
-    rt.click("ws-build-recipe-trigger");
+    rt.click("buildRecipe");
     rt.frame(DT);
-    rt.click("ws-build-recipe-option-build");
+    rt.click(&item(&rt, "build"));
     rt.frame(DT);
     let mut saved = prefs::Prefs::load(Some(prefs_path.clone()));
     saved.read_workspace(&ws).unwrap();
@@ -535,7 +535,9 @@ fn the_folders_wait_at_the_foot_and_each_row_opens_its_page() {
     });
     rt.click("settings-editor");
     rt.frame(DT);
-    rt.update(|_: &mut State, tx| tx.scroll_into_view_in("settings-content", "exception-0"));
+    rt.update(|_: &mut State, tx| {
+        tx.scroll_into_view_in("settings-content", "setting-keybindings")
+    });
     rt.frame(DT);
     rt.settle_all();
     rt.click("exception-0");
@@ -635,4 +637,14 @@ fn the_tab_limit_is_chosen_in_settings_and_survives_a_restart() {
     drop(rt);
     assert_eq!(with_prefs(&path).state.ui.prefs.editor.tab_limit, 10);
     cleanup(&path);
+}
+
+/// The key of the entry of the open word menu that says `label`.
+fn item(rt: &Runtime<State>, label: &str) -> String {
+    rt.elements()
+        .into_iter()
+        .filter(|e| e.label.as_deref() == Some(label))
+        .filter_map(|e| e.key)
+        .find(|key| key.starts_with("word-menu-"))
+        .unwrap_or_else(|| panic!("no {label} in the menu"))
 }
