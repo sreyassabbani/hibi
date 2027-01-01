@@ -289,6 +289,65 @@ fn a_repository_anyone_can_read_is_asked_about() {
 }
 
 #[test]
+fn an_alias_that_looks_like_a_domain_is_still_the_forge_it_names() {
+    let s = Servers::new();
+    // The usual way of naming a second account in `~/.ssh/config`.
+    for (alias, address) in [
+        ("github.com-work", "github.com-work:you/notes"),
+        ("github.work", "git@github.work:you/notes.git"),
+    ] {
+        s.repository(&format!("{alias}/you/notes"));
+        s.says(&format!("alias/{alias}"), "hostname github.com\n");
+        s.repository("github.com/you/notes");
+        s.says("github.com/you/notes.public", "");
+        let checked = s.check(address).unwrap();
+        assert_eq!(checked.questions, [Question::Public], "{address}");
+    }
+}
+
+#[test]
+fn a_shorthand_git_rewrites_is_looked_at_where_it_leads() {
+    let s = Servers::new();
+    s.repository("github.com/you/notes");
+    s.says("github.com/you/notes.public", "");
+    let engine = s
+        .engine()
+        // Beside the two rewrites that keep the test off the network.
+        .env("GIT_CONFIG_COUNT", "3")
+        .env("GIT_CONFIG_KEY_2", "url.git@github.com:.insteadOf")
+        .env("GIT_CONFIG_VALUE_2", "gh:");
+    let address = parse_address("gh:you/notes").unwrap();
+    let checked = engine.check(&address, &Cancel::default(), &|_| {}).unwrap();
+    assert_eq!(checked.questions, [Question::Public]);
+}
+
+#[test]
+fn a_push_address_of_its_own_is_not_taken_for_the_repository_named() {
+    let s = Servers::new();
+    let there = s.repository("github.com/you/notes");
+    let elsewhere = s.repository("github.com/other/public");
+    s.world
+        .git(&["remote", "add", "origin", "git@github.com:you/notes.git"]);
+    s.world.git(&[
+        "config",
+        "remote.origin.pushurl",
+        "git@github.com:other/public.git",
+    ]);
+    let checked = s.check("you/notes").unwrap();
+    assert_eq!(
+        checked.questions,
+        [Question::ReplaceOrigin(
+            "git@github.com:other/public.git".into()
+        )]
+    );
+    s.connect("you/notes");
+    s.back_up();
+    assert_eq!(s.there(&there, "main"), s.world.git(&["rev-parse", "HEAD"]));
+    let (pushed, _) = super::git_in(s.world.home(), &elsewhere, &["rev-parse", "main"]);
+    assert!(!pushed, "the other repository was pushed to");
+}
+
+#[test]
 fn an_origin_is_never_replaced_unasked() {
     let s = Servers::new();
     s.repository("github.com/you/notes");

@@ -336,6 +336,21 @@ impl Engine {
             .collect()
     }
 
+    /// Where `name` pushes, when it has addresses of its own for that.
+    fn push_urls(repo: &Repo, name: &str) -> Vec<String> {
+        let listed = repo
+            .git()
+            .args([
+                "config",
+                "-z",
+                "--get-all",
+                &format!("remote.{name}.pushurl"),
+            ])
+            .ok()
+            .unwrap_or_default();
+        super::repo::fields(&listed).collect()
+    }
+
     fn server<'a>(
         &self,
         repo: &'a Repo,
@@ -399,9 +414,10 @@ impl Engine {
         Ok(found)
     }
 
-    /// Whether `url` can be read with no key, no password and no settings of this person's.
-    fn visibility(&self, look: &Look, address: &Address, cancel: &Cancel) -> Visibility {
-        let Some(web) = self.web_side(look, address) else {
+    /// Whether what `url` leads to can be read with no key, no password and no settings of this
+    /// person's.
+    fn visibility(&self, look: &Look, address: &Address, url: &str, cancel: &Cancel) -> Visibility {
+        let Some(web) = self.web_side(look, address, url) else {
             return Visibility::Private;
         };
         let scratch = look.repo.scratch.file("anonymous");
@@ -436,23 +452,28 @@ impl Engine {
         }
     }
 
-    /// Where `address` could be read by anyone. An SSH alias is looked up, as `github-work`
-    /// may well be GitHub.
-    fn web_side(&self, look: &Look, address: &Address) -> Option<String> {
-        if let Some(web) = &address.web {
-            return Some(web.clone());
+    /// Where what `url` leads to could be read by anyone. Git may rewrite it, and an SSH alias
+    /// is looked up, as `github-work` or `github.com-work` may well be GitHub.
+    fn web_side(&self, look: &Look, address: &Address, url: &str) -> Option<String> {
+        let rewritten = look
+            .repo
+            .git()
+            .args(["ls-remote", "--get-url", "--", url])
+            .text()
+            .ok();
+        let reached = rewritten.and_then(|url| Some((transport(&url)?, parse(&url).ok()?)));
+        if let Some((Transport::Ssh, reached)) = &reached
+            && let Some(alias) = reached.host.as_deref()
+        {
+            let real = self.real_host(look, alias);
+            let real = real.as_deref().unwrap_or(alias);
+            // GitHub's SSH on the web's port.
+            let real = real.strip_prefix("ssh.").unwrap_or(real);
+            if FORGES.contains(&real) {
+                return Some(format!("https://{real}/{}.git", reached.path));
+            }
         }
-        let alias = address.host.as_deref()?;
-        let real = if alias.contains('.') {
-            alias.to_owned()
-        } else {
-            self.real_host(look, alias)?
-        };
-        // GitHub's SSH on the web's port.
-        let real = real.strip_prefix("ssh.").unwrap_or(&real).to_owned();
-        FORGES
-            .contains(&real.as_str())
-            .then(|| format!("https://{real}/{}.git", address.path))
+        address.web.clone()
     }
 
     /// What `~/.ssh/config` makes of a host's name. `ssh -G` only reads it.
@@ -487,7 +508,16 @@ impl Engine {
             .iter()
             .find(|(name, _)| name == "origin")
             .map(|(_, url)| url.clone());
-        let known = remotes.iter().find(|(_, url)| address.is(url)).cloned();
+        // One that pushes somewhere else than it fetches from isn't a way to this repository.
+        let astray = |name: &str| {
+            Self::push_urls(&look.repo, name)
+                .into_iter()
+                .find(|url| !address.is(url))
+        };
+        let known = remotes
+            .iter()
+            .find(|(name, url)| address.is(url) && astray(name).is_none())
+            .cloned();
 
         // A folder of this repository is no remote of it.
         if address.host.is_none() {
@@ -542,7 +572,7 @@ impl Engine {
 
         let visibility = if address.host.is_some() {
             progress(Step::Public);
-            self.visibility(&look, address, cancel)
+            self.visibility(&look, address, &form.url, cancel)
         } else {
             Visibility::Private
         };
@@ -567,7 +597,11 @@ impl Engine {
         if remote == Remote::Replace
             && let Some(origin) = &origin
         {
-            questions.push(Question::ReplaceOrigin(redacted(origin)));
+            // Naming the same repository, it is only its push address that differs.
+            let pushes = astray("origin").filter(|_| address.is(origin));
+            questions.push(Question::ReplaceOrigin(redacted(
+                pushes.as_ref().unwrap_or(origin),
+            )));
         }
         if !look.repo.prefix.is_empty() {
             questions.push(Question::Whole(look.repo.top.clone()));
@@ -801,7 +835,11 @@ fn pushes_to(repo: &Repo) -> Option<(String, String)> {
 
 pub(super) fn link(repo: &Repo) -> Link {
     let origin = repo.config("remote.origin.url").map(|url| redacted(&url));
-    let to = pushes_to(repo).and_then(|(_, url)| {
+    let to = pushes_to(repo).and_then(|(name, url)| {
+        // What is said is where commits go.
+        let url = repo
+            .config(&format!("remote.{name}.pushurl"))
+            .unwrap_or(url);
         let how = transport(&url)?;
         let name = parse(&url).map_or_else(|_| redacted(&url), |address| address.name);
         Some((name, how, url))
