@@ -1,5 +1,7 @@
 use hibi_lezer_md::{Parser, Span as Node};
 
+use std::ops::Range;
+
 use super::*;
 use crate::preview::Preview;
 
@@ -210,6 +212,20 @@ fn a_change_of_formatting_alone_says_what_changed() {
 }
 
 #[test]
+fn a_note_of_what_changed_stays_on_the_page_when_words_were_taken_out() {
+    // The block is longer on the page than in the new version, which once cut a character in two.
+    let page = composed(
+        ">o本and &amp; boat p n&p;t e日本\n",
+        "and &amp; boat d the日本 ש\n",
+    );
+    for (range, _) in &page.formatted {
+        assert_eq!(page.text[range.clone()].trim_end().len(), range.len());
+        assert!(page.text[range.end..].trim().is_empty(), "{:?}", page.text);
+    }
+    assert!(!page.formatted.is_empty());
+}
+
+#[test]
 fn a_split_paragraph_keeps_its_words() {
     let old = "The tide came in slowly over the flats. The boats rose with it one by one.\n";
     let new = "The tide came in slowly over the flats.\n\nThe boats rose with it one by one.\n";
@@ -409,4 +425,332 @@ fn a_hyphenated_word_is_replaced_whole() {
         (removed, added),
         (vec!["co-lead".to_owned()], vec!["co-run".to_owned()])
     );
+}
+
+/// What the formatted view shows of a whole text.
+fn shown(text: &str) -> String {
+    let read = Read::new(text);
+    Reading::new(read.side()).shown(0..text.len())
+}
+
+/// Documents built from whole constructs, edited construct by construct.
+fn document(dice: &mut Dice, blocks: usize) -> Vec<String> {
+    const WORDS: [&str; 20] = [
+        "tide",
+        "boat",
+        "gull",
+        "harbor",
+        "the",
+        "a",
+        "and",
+        "lamp",
+        "naïve",
+        "👩‍👩‍👧",
+        "שלום",
+        "e\u{301}cole",
+        "日本",
+        "co-lead",
+        "don't",
+        "3.14",
+        "x_y",
+        "a*b",
+        "<b>",
+        "&amp;",
+    ];
+    let mut out = Vec::new();
+    for _ in 0..blocks {
+        let words = |dice: &mut Dice, most: usize| {
+            (0..1 + dice.roll(most))
+                .map(|_| WORDS[dice.roll(WORDS.len())])
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let w = words(dice, 14);
+        let v = words(dice, 6);
+        out.push(match dice.roll(22) {
+            0 => format!("{w}."),
+            1 => format!("### {v}"),
+            2 => format!("{v}\n==="),
+            3 => format!("- {w}\n- {v}\n    - [ ] {w}"),
+            4 => format!("3. {w}\n4. {v}"),
+            5 => format!("> {w}\n> ```\n> {v}\n> ```\n{w}"),
+            6 => format!("~~~py\n{w}\n\n{v}\n~~~"),
+            7 => format!("    {w}\n    {v}"),
+            8 => format!("| a | {v} |\n|---|:-:|\n| {w} | \\| |"),
+            9 => format!("[^{}]: {w}", dice.roll(3)),
+            10 => format!("See [{v}][ref] and [^1]."),
+            11 => "[ref]: http://a.example \"t\"".to_owned(),
+            12 => format!("<div>\n{w}\n</div>"),
+            13 => format!("$$\n{v}\n$$"),
+            14 => format!("%% {w} %%"),
+            15 => format!("**{w}** _{v}_ ~~{w}~~ ==x== `{v}` ![[{v}.png]]"),
+            16 => "***".to_owned(),
+            17 => format!("\t- {w}\n\t  {v}"),
+            18 => format!("{w}  \n{v}\\\n{w}"),
+            19 => format!("> - [x] {w}\n> - {v}"),
+            20 => format!("```\n{w}"),
+            _ => format!("- \n- {v}\n-"),
+        });
+    }
+    out
+}
+
+fn reworked(dice: &mut Dice, blocks: &[String]) -> Vec<String> {
+    let mut out = blocks.to_vec();
+    for _ in 0..1 + dice.roll(4) {
+        let n = out.len().max(1);
+        let at = dice.roll(n);
+        match dice.roll(9) {
+            0 if !out.is_empty() => {
+                out.remove(at);
+            }
+            1 => out.insert(at.min(out.len()), document(dice, 1).remove(0)),
+            2 if !out.is_empty() => {
+                let copy = out[at].clone();
+                out.insert(dice.roll(out.len() + 1), copy);
+            }
+            3 if !out.is_empty() => {
+                let other = dice.roll(out.len());
+                out.swap(at, other);
+            }
+            4 if !out.is_empty() => {
+                out[at] = out[at]
+                    .lines()
+                    .map(|l| format!("> {l}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            5 if out.len() > at + 1 => {
+                let next = out.remove(at + 1);
+                out[at] = format!("{}\n{next}", out[at]);
+            }
+            6 if !out.is_empty() => {
+                let mut words: Vec<&str> = out[at].split(' ').collect();
+                let i = dice.roll(words.len());
+                words[i] = ["sea", "", "**bold**", "[[x]]", "\n"][dice.roll(5)];
+                out[at] = words.join(" ");
+            }
+            7 if !out.is_empty() => {
+                out[at] = out[at].replace("[ ]", "[x]").replace("\n- ", "\n1. ")
+            }
+            8 if !out.is_empty() => {
+                let cut = out[at].len() / 2;
+                let cut = (0..=cut)
+                    .rev()
+                    .find(|&i| out[at].is_char_boundary(i))
+                    .unwrap_or(0);
+                out[at].insert_str(cut, "\n\n");
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn joined(dice: &mut Dice, blocks: &[String]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        out.push_str(block);
+        out.push_str(["\n\n", "\n\n", "\n\n", "\n", "\n\n\n"][dice.roll(5)]);
+    }
+    if dice.roll(4) == 0 {
+        out.truncate(out.trim_end().len());
+    }
+    if dice.roll(8) == 0 {
+        out = format!("---\ntags: [a]\n---\n{out}");
+    }
+    if dice.roll(6) == 0 {
+        out = out.replace('\n', "\r\n");
+    }
+    out
+}
+
+fn trials() -> u64 {
+    std::env::var("HIBI_FUZZ")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1500)
+}
+
+#[test]
+fn built_documents_read_both_ways_off_the_page() {
+    for seed in 1..=trials() {
+        let mut dice = Dice(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+        let blocks = {
+            let n = 1 + dice.roll(9);
+            document(&mut dice, n)
+        };
+        let new_blocks = reworked(&mut dice, &blocks);
+        let old = joined(&mut dice, &blocks);
+        let new = joined(&mut dice, &new_blocks);
+        let page = composed(&old, &new);
+        // Nothing the page marks as one side's is the other side's writing lost: each side's
+        // writing is on the page in full.
+        let (a, b) = (Read::new(&old), Read::new(&new));
+        let bag = |s: &str| {
+            let mut c: Vec<char> = s.chars().collect();
+            c.sort_unstable();
+            c
+        };
+        for (age, text) in [(Age::Old, &old), (Age::New, &new)] {
+            assert_eq!(
+                bag(&page.writing(age, a.side(), b.side())),
+                bag(&shown(text)),
+                "seed {seed}, {age:?}\n--- old\n{old:?}\n--- new\n{new:?}\n--- page\n{:?}",
+                page.text
+            );
+        }
+    }
+}
+
+/// Takes lines and characters out of both texts for as long as `fails` still says so.
+fn shrunk(old: &str, new: &str, fails: impl Fn(&str, &str) -> bool) -> (String, String) {
+    let mut pair = [old.to_owned(), new.to_owned()];
+    let mut size = 40;
+    while size > 0 {
+        let mut smaller = false;
+        for side in 0..2 {
+            let mut at = 0;
+            while at < pair[side].len() {
+                let chars: Vec<char> = pair[side].chars().collect();
+                if at >= chars.len() {
+                    break;
+                }
+                let end = (at + size).min(chars.len());
+                let cut: String = chars[..at].iter().chain(&chars[end..]).collect();
+                let mut next = pair.clone();
+                next[side] = cut;
+                if fails(&next[0], &next[1]) {
+                    pair = next;
+                    smaller = true;
+                } else {
+                    at += 1;
+                }
+            }
+        }
+        if !smaller {
+            size /= 2;
+        }
+    }
+    let [a, b] = pair;
+    (a, b)
+}
+
+fn outside(old: &str, new: &str) -> Option<String> {
+    let (a, b) = (Read::new(old), Read::new(new));
+    let page = compose(a.side(), b.side());
+    let lists: [(&str, Vec<Range<usize>>); 7] = [
+        ("added", page.added.clone()),
+        ("removed", page.removed.clone()),
+        ("new_blocks", page.new_blocks.clone()),
+        ("old_blocks", page.old_blocks.clone()),
+        ("moved", page.moved.clone()),
+        (
+            "formatted",
+            page.formatted.iter().map(|f| f.0.clone()).collect(),
+        ),
+        (
+            "regions",
+            page.regions.iter().map(|r| r.at.clone()).collect(),
+        ),
+    ];
+    for (name, ranges) in lists {
+        for range in ranges {
+            if page.text.get(range.clone()).is_none() {
+                return Some(format!("{name} {range:?} in {:?}", page.text));
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn every_mark_lies_on_the_page() {
+    for seed in 1..=trials() {
+        let mut dice = Dice(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+        let n = 1 + dice.roll(9);
+        let blocks = document(&mut dice, n);
+        let new_blocks = reworked(&mut dice, &blocks);
+        let old = joined(&mut dice, &blocks);
+        let new = joined(&mut dice, &new_blocks);
+        if outside(&old, &new).is_some() {
+            let (a, b) = shrunk(&old, &new, |a, b| outside(a, b).is_some());
+            panic!("seed {seed}: {a:?} -> {b:?}: {}", outside(&a, &b).unwrap());
+        }
+    }
+}
+
+/// What one step of putting back gets wrong, if anything: the page is made anew after each,
+/// as the panel does.
+fn put_back_wrong(old: &str, new: &str) -> Option<String> {
+    let parser = Parser::new().unwrap();
+    let theme = crate::prefs::Prefs::load(None).scheme(true).colors;
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    let mut current = new.to_owned();
+    for _ in 0..80 {
+        let version = crate::history_view::Version::new(
+            Some((old.to_owned(), 0)),
+            (current.clone(), 0),
+            &parser,
+            &theme,
+        );
+        let regions = &version.composite.regions;
+        let mut stepped = false;
+        for (block, region) in version.blocks().iter().zip(regions) {
+            let Some((range, with)) = crate::history_text::put_back_lines(
+                old,
+                &current,
+                block.old.clone(),
+                block.new.clone(),
+                &current,
+            ) else {
+                continue;
+            };
+            let mut one = current.clone();
+            one.replace_range(range, &with);
+            let expected = format!(
+                "{}{}{}",
+                &current[..region.new.start],
+                &old[region.old.clone()],
+                &current[region.new.end..]
+            );
+            if squeeze(&one) != squeeze(&expected) {
+                return Some(format!("put {current:?}\n got {one:?}\n want {expected:?}"));
+            }
+            current = one;
+            stepped = true;
+            break;
+        }
+        if !stepped {
+            let moved = !version.composite.moved.is_empty();
+            let whole = regions.is_empty() && !moved;
+            if whole && squeeze(&shown(&current)) != squeeze(&shown(old)) {
+                return Some(format!("nothing left to put back, yet {current:?}"));
+            }
+            return None;
+        }
+    }
+    // A paragraph put back without a blank line can join the next, and be offered again.
+    None
+}
+
+#[test]
+fn putting_back_from_the_page_loses_and_doubles_nothing() {
+    for seed in 1..=trials() {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let n = 1 + dice.roll(7);
+        let blocks = document(&mut dice, n);
+        let new_blocks = reworked(&mut dice, &blocks);
+        let old = joined(&mut dice, &blocks);
+        let new = joined(&mut dice, &new_blocks);
+        if outside(&old, &new).is_none() && put_back_wrong(&old, &new).is_some() {
+            let fails =
+                |a: &str, b: &str| outside(a, b).is_none() && put_back_wrong(a, b).is_some();
+            let (a, b) = shrunk(&old, &new, fails);
+            panic!(
+                "seed {seed}: {a:?} -> {b:?}: {}",
+                put_back_wrong(&a, &b).unwrap()
+            );
+        }
+    }
 }

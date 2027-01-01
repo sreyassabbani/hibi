@@ -1186,7 +1186,8 @@ impl Composer<'_> {
             && new.len() == 1
             && let Some(said) = reformed(old[0].form, new[0].form)
         {
-            let end = start + self.new[span.clone()].trim_end().len();
+            // What was taken out is on the page too, so the page says where the block ends.
+            let end = start + self.out.text[start..].trim_end().len();
             self.out.formatted.push((start..end, said));
         }
 
