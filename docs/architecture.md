@@ -25,8 +25,9 @@ decides which value wins (`over`, and [the plan](settings-plan.md)). It has no R
 The flake (`flake.nix`, `nix/`) builds the app and generates `programs.hibi` from
 `nix/options.json`. After moving Rune's revision, change `runeRev`, its hash and, if Rune asks for
 another Rust, the toolchain in `flake.nix`.
-A setting that does nothing while another is off is that one's child: `settings/nest` draws the
-pair as one group, closes the child up without unmounting it, and tells the search.
+A setting with options is one row whose sentence names them: `settings/sentence` draws the words
+as inline links that open a Rune Kit menu or do one thing. Search marks a word by its setting, and
+`from_config::beside_word` puts the way back to the config file beside the row's switch.
 
 ## The editor
 

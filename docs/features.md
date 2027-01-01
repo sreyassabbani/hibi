@@ -306,11 +306,11 @@ time.
 
 ### A remote
 
-Where the view says `Saved on this Mac only`, **Connect to a remote…** (also **Remote** on the
-workspace's page) takes `you/notes`, a link to a repository's page, or any HTTPS, SSH or folder
+Where the view says `Saved on this Mac only`, **Connect to a remote…** (also **Connect…** in the
+workspace's Backups sentence) takes `you/notes`, a link to a repository's page, or any HTTPS, SSH or folder
 address. Hibi finds by itself whether SSH or HTTPS works, without prompting you, checks that it
 could push without changing anything there, and then backs up. `via SSH` or `via HTTPS` beside the
-last push opens it again, with a way to switch. With the GitHub CLI installed and signed in, the
+last push, or the remote's name in Settings, opens it again, with a way to switch. With the GitHub CLI installed and signed in, the
 same dialog makes a new private repository for you.
 
 It asks before connecting to a repository anyone can read. It never pushes over what is already
@@ -320,12 +320,12 @@ left out and never saved. [The plan](settings-plan.md#connecting-to-a-remote) li
 
 ### While Hibi is closed
 
-Turn on **Keep backing up when Hibi is closed** on the workspace's page, and macOS runs the
+In the workspace's Backups sentence, choose **even when Hibi is closed**, and macOS runs the
 `hibi-backup` inside the app. It appears once in System Settings under Login Items, and logs to
 `~/Library/Logs/Hibi/backup.log`. Turning it off, turning backups off or removing the workspace
-from your list stops it. If another launchd job already backs the folder up, the row says which and
-Hibi adds nothing. One that reads your settings, such as the [Nix module](#nix)'s, does what the
-switch says. It needs the installed app.
+from your list stops it. If another launchd job already backs the folder up, the words' tooltip
+says which and Hibi adds nothing. One that reads your settings, such as the [Nix module](#nix)'s,
+does what the sentence says. It needs the installed app.
 
 ### Without Hibi open
 
@@ -490,9 +490,12 @@ window commands.
 
 ## Settings
 
-A setting that only matters while another is on, such as **Save after** under **Autosave** or
-**How often** under **Backups**, sits indented beneath it and closes up while it is off, keeping
-its value.
+A setting with options is one row: its name, a sentence, and its switch. The underlined words in
+the sentence are the options: *Saves 2 seconds after you stop typing*, or *Every 30 minutes to
+you/notes, even when Hibi is closed*. Press a word, by pointer or with Tab and Return, to choose
+from a menu, or to open a dialog for a name or address. With the switch off, the sentence says what
+happens instead, and the values are kept. Search finds an option by what it is and marks its word.
+Nix and the config file keep the same setting names.
 
 ## Config file
 
@@ -520,8 +523,8 @@ last good values. An unknown name or a wrong value is ignored and named in Setti
 **Settings → General → Config file** copies every setting that isn't a default, as Nix or as JSON,
 and the list of differences copies just those. Paste them into your file and they leave the list.
 
-**Settings → General → Backups → committer** (or `backups.committer`) is the name and email
-backups commit under. Empty uses each repository's own.
+**Settings → General → Backups** says who backups commit as (or `backups.committer`): each
+repository's own name unless you give one. A workspace's Backups row offers it from its menu.
 
 ## Nix
 

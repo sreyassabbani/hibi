@@ -109,7 +109,7 @@ was ever said about still runs, as before. A run by hand always runs.
 ## Connecting to a remote
 
 One dialog, opened from **Connect to a remote…** where the panel says `Saved on this Mac only`, or from
-**Remote** on the workspace's page. The person is never asked to choose HTTPS or SSH.
+the remote's name, or **Connect…**, in the workspace's Backups sentence. The person is never asked to choose HTTPS or SSH.
 
 - **An address**, in any form: `you/notes`, a page's link, HTTPS, `git@host:path`, `ssh://`, any host, or a
   folder. Anything that could be an option or run a program is refused. A password or token in a pasted
@@ -142,14 +142,14 @@ What is there decides what happens. Nothing is ever forced, and unrelated histor
 
 ## Backups while Hibi is closed
 
-`Keep backing up when Hibi is closed`, a workspace setting (`backupsWhenClosed`), off by default and kept
+`even when Hibi is closed` in the Backups sentence, a workspace setting (`backupsWhenClosed`), off by default and kept
 on this Mac. There is **one** launchd job for all workspaces, `is.sreyas.hibi-native.backup`, so Login Items
 has one entry. It runs `hibi-backup --closed` from inside the app every minute; that reads the settings each
 time, and backs up the folders that have backups on, ask for this and still exist. It logs to
 `~/Library/Logs/Hibi/backup.log`, which is kept to two files of 512 KiB.
 
 The app adds the job when a folder wants it and no other loaded job already backs that folder up, and
-removes its own when none does. So a job made by something else wins, and the switch says which. Two jobs
+removes its own when none does. So a job made by something else wins, and the words' tooltip says which. Two jobs
 could not collide anyway, as they share the lock and the schedule. An app update keeps the job; a moved app
 rewrites it at its next launch. A development build, a translocated app, or one started with its own data
 folder leaves launchd alone and says why.
