@@ -82,6 +82,8 @@ building buttons out of rows.
   `menus.rs`.
 - Settings show only what works natively. Add a setting with its behavior.
 - Controls in bars and headers are icon buttons with tooltips, not text.
+- A control that needs a tooltip to be understood is a sign it may not be needed. Prefer
+  selecting things over switching modes, and look for a gesture that already covers it.
 - The title bar keeps even spacing around the macOS traffic lights.
 - Nothing flashes the window background during motion. Keep panes mounted
   and animate their size or clip.
