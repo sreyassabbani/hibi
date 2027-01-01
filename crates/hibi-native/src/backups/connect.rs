@@ -939,10 +939,7 @@ pub fn overlay(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     if matches!(connect.stage, Stage::Form | Stage::Working(_)) {
         content = content.child(line(
             "remote-once",
-            &ui::case(
-                low,
-                "Hibi checks that it isn’t public now, not at later backups.",
-            ),
+            &ui::case(low, "Hibi warns you if the repository is public."),
             muted,
             theme,
         ));

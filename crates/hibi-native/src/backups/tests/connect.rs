@@ -129,7 +129,7 @@ fn a_repository_is_connected_from_the_panel_and_pushed_to() {
     // Without gh, only the address, and one way to make a repository in the browser.
     assert!(!there(&rt, "remote-create"));
     assert!(there(&rt, "remote-on-github"));
-    shows(&rt, "not at later backups");
+    shows(&rt, "warns you if the repository is public");
     connect_to(&mut rt, "you/notes");
     assert!(there(&rt, "remote-done"), "{:#?}", texts(&rt));
     assert_eq!(said(&rt, "remote-connected"), "Connected, via SSH.");
