@@ -50,7 +50,9 @@ open -a "Hibi Native"
 
 the first build takes a few minutes because it compiles [rune](https://github.com/anomalyco/rune), the ui framework. after that it takes seconds.
 
-the installer puts Hibi Native in your user Applications folder, with `hibi-backup` inside it for [backups while hibi is closed](docs/features.md#backups). launch it from Spotlight, Finder, or the Dock, and rerun the installer after pulling changes. if you use Nix, run the installer from your Rust development shell.
+the installer puts Hibi Native in your user Applications folder, with `hibi-backup` inside it for [backups while hibi is closed](docs/features.md#backups). launch it from Spotlight, Finder, or the Dock, and rerun the installer after pulling changes. if hibi is open, press **Restart to update** in it.
+
+without rustup, the installer looks for cargo in the project's devenv or the flake's development shell. for a shell of your own, set `HIBI_DEV_SHELL` to the command that runs something in it, such as `devenv --from path:/some/env shell --`.
 
 start typing, open a file, or open a folder as a workspace. **back up your notes first**, this is early software.
 

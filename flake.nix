@@ -41,6 +41,13 @@
         }
       );
 
+      # What `tools/install-native` enters when there is no Rust of your own.
+      devShells = each (pkgs: {
+        default = pkgs.mkShell {
+          packages = [ (rust-overlay.lib.mkRustBin { } pkgs).stable."1.99.1".minimal ];
+        };
+      });
+
       homeModules.default = import ./nix/module.nix self;
 
       # The module against a stand-in for Home Manager, so that checking builds no app.

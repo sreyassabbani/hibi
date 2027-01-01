@@ -979,3 +979,4 @@ impl Dir {
     }
 }
 
+mod install;

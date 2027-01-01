@@ -1,49 +1,107 @@
 #!/bin/sh
-# Run inside the Rust development shell.
+# Builds Hibi and puts it in your Applications folder, whether or not it is open.
+#
+# Finds Rust by itself: on PATH, where rustup puts it, or in a development shell (this
+# project's devenv, or the flake's). For a shell of your own, set HIBI_DEV_SHELL to the command
+# that runs something in it, such as "devenv --from path:/some/env shell --".
 set -eu
 
-cd "$(dirname "$0")/.."
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
 destination="$HOME/Applications/Hibi Native.app"
 bundle_id="is.sreyas.hibi-native"
 
-if [ -e "$destination" ] && [ "$(defaults read "$destination/Contents/Info" CFBundleIdentifier 2>/dev/null || true)" != "$bundle_id" ]; then
-    printf 'Another app already exists at %s\n' "$destination" >&2
+fail() {
+    printf '%s\n' "$1" >&2
     exit 1
+}
+
+if ! command -v cargo >/dev/null 2>&1; then
+    if [ -x "$HOME/.cargo/bin/cargo" ]; then
+        PATH="$HOME/.cargo/bin:$PATH"
+    elif [ -z "${HIBI_INSTALL_ENTERED:-}" ]; then
+        export HIBI_INSTALL_ENTERED=1
+        flakes="--extra-experimental-features 'nix-command flakes'"
+        for shell in \
+            "${HIBI_DEV_SHELL:-}" \
+            "devenv shell --" \
+            "nix $flakes develop . --command"; do
+            # Each is tried with cargo first, so that a shell without it is passed over.
+            if [ -n "$shell" ] && eval "$shell cargo --version" >/dev/null 2>&1; then
+                eval "exec $shell /bin/sh \"\$root/tools/install-native\""
+            fi
+        done
+        [ -z "${HIBI_DEV_SHELL:-}" ] || fail "HIBI_DEV_SHELL has no cargo: $HIBI_DEV_SHELL"
+    fi
+fi
+command -v cargo >/dev/null 2>&1 ||
+    fail "Rust is missing. Install it from https://rustup.rs, or set HIBI_DEV_SHELL to a shell that has cargo."
+
+if [ -L "$destination" ]; then
+    fail "$destination is a link that something else keeps, so it is left alone."
+fi
+if [ -e "$destination" ] && [ "$(/usr/bin/defaults read "$destination/Contents/Info" CFBundleIdentifier 2>/dev/null || true)" != "$bundle_id" ]; then
+    fail "Another app already exists at $destination"
 fi
 
 # hibi-backup is what keeps backups going while Hibi is closed.
 cargo build --release -p hibi-native -p hibi-workspace --bin hibi-native --bin hibi-backup
-target_dir=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+target_dir=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
 
 mkdir -p "$HOME/Applications"
 scratch=$(mktemp -d "$HOME/Applications/.hibi-native.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT
+cleanup() {
+    # Only where the filesystem can't swap in one step is the old app ever set aside.
+    if [ ! -e "$destination" ] && [ -e "$scratch/previous.app" ]; then
+        mv "$scratch/previous.app" "$destination"
+    fi
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 bundle="$scratch/Hibi Native.app"
 iconset="$scratch/HibiNative.iconset"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$iconset"
 cp "$target_dir/release/hibi-native" "$target_dir/release/hibi-backup" "$bundle/Contents/MacOS/"
 for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" assets/icon-native.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    /usr/bin/sips -z "$size" "$size" assets/icon-native.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
     double=$((size * 2))
-    sips -z "$double" "$double" assets/icon-native.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    /usr/bin/sips -z "$double" "$double" assets/icon-native.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
 done
-iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/HibiNative.icns"
+/usr/bin/iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/HibiNative.icns"
 
 # The same as the Nix package's.
 cp nix/Info.plist "$bundle/Contents/Info.plist"
 
-plutil -lint "$bundle/Contents/Info.plist"
+/usr/bin/plutil -lint "$bundle/Contents/Info.plist" >/dev/null
 # What is inside is signed before the app around it.
-codesign --force --sign - --identifier "$bundle_id.backup" "$bundle/Contents/MacOS/hibi-backup"
-codesign --force --sign - "$bundle"
-codesign --verify --strict "$bundle"
-if [ -e "$destination" ]; then
-    mv "$destination" "$scratch/previous.app"
-fi
-if ! mv "$bundle" "$destination"; then
-    if [ -e "$scratch/previous.app" ]; then
-        mv "$scratch/previous.app" "$destination"
-    fi
-    exit 1
-fi
+/usr/bin/codesign --force --sign - --identifier "$bundle_id.backup" "$bundle/Contents/MacOS/hibi-backup"
+/usr/bin/codesign --force --sign - "$bundle"
+/usr/bin/codesign --verify --strict "$bundle"
+
+# The build of an app or of a running process, by its signature.
+build_of() {
+    /usr/bin/codesign -d --verbose=3 "$1" 2>&1 | sed -n 's/^CDHash=//p'
+}
+# Whether the app being replaced can restart into this one.
+restarts=$(/usr/bin/plutil -extract HibiHandover raw -o - "$destination/Contents/Info.plist" 2>/dev/null || true)
+
+# Swaps the two in one step, so there is never no app and never half of one.
+"$target_dir/release/hibi-native" swap-bundles "$bundle" "$destination"
 printf 'Installed %s\n' "$destination"
+
+running=$(ps -axo pid=,comm= | while read -r pid program; do
+    if [ "$program" = "$destination/Contents/MacOS/hibi-native" ]; then
+        printf '%s\n' "$pid"
+    fi
+done)
+for pid in $running; do
+    if [ "$(build_of "+$pid")" != "$(build_of "$destination")" ]; then
+        if [ -n "$restarts" ]; then
+            printf 'Hibi is open: press Restart to update.\n'
+        else
+            printf 'Hibi is open: quit it and open it again.\n'
+        fi
+        break
+    fi
+done
