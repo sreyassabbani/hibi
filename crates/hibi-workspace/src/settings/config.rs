@@ -27,6 +27,8 @@ pub struct Config {
     pub problems: Vec<String>,
     /// Why the whole file couldn't be read. The values are then the last good ones.
     pub broken: Option<String>,
+    /// The file is there with nothing in it, as while something is writing it.
+    empty: bool,
 }
 
 impl Config {
@@ -73,7 +75,10 @@ impl Config {
         };
         let text = text.trim_start_matches('\u{feff}');
         if text.trim().is_empty() {
-            return Ok(Self::default());
+            return Ok(Self {
+                empty: true,
+                ..Self::default()
+            });
         }
         match serde_json::from_str(text) {
             Ok(Value::Object(object)) => Ok(Self::parse(&object)),
@@ -205,9 +210,10 @@ impl Config {
         self.general.contains_key(key)
     }
 
-    /// Something in the file wasn't understood, so a key that isn't here may still be meant.
+    /// Something in the file wasn't understood, or isn't written yet, so a key that isn't here
+    /// may still be meant.
     pub(super) fn doubtful(&self) -> bool {
-        self.broken.is_some() || !self.problems.is_empty()
+        self.empty || self.broken.is_some() || !self.problems.is_empty()
     }
 }
 

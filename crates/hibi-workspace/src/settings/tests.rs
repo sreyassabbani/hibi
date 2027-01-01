@@ -302,6 +302,23 @@ fn a_change_stays_when_the_file_stops_saying_anything() {
 }
 
 #[test]
+fn a_file_read_while_it_is_being_written_drops_no_change() {
+    let mac = Mac::new();
+    let mut settings = mac.load(mac.config(json!({"editor": {"padding": 12}})));
+    settings.editor.padding = 40;
+    settings.save().unwrap();
+
+    // `generate > config.json`: emptied first, written a moment later.
+    mac.dir.write("config.json", "");
+    let path = mac.dir.path().join("config.json");
+    settings.set_config(Config::load(Some(&path)));
+    assert_eq!(settings.editor.padding, 40);
+    settings.set_config(mac.config(json!({"editor": {"padding": 12}})));
+    assert_eq!(settings.editor.padding, 40);
+    assert_eq!(settings.differences().len(), 1);
+}
+
+#[test]
 fn setting_the_configs_value_by_hand_ends_the_change() {
     let mac = Mac::new();
     let config = mac.config(json!({
