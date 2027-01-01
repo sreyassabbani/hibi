@@ -106,6 +106,7 @@ pub(crate) struct Word {
     value: String,
     written: bool,
     help: Option<String>,
+    about: Option<&'static str>,
     press: Press,
 }
 
@@ -122,6 +123,7 @@ impl Word {
             value: value.into(),
             written: false,
             help: None,
+            about: None,
             press: Press::Choose(Vec::new()),
         }
     }
@@ -151,6 +153,12 @@ impl Word {
     /// A tooltip for what the sentence leaves out, already cased. An empty one is none.
     pub(crate) fn help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into()).filter(|help: &String| !help.is_empty());
+        self
+    }
+
+    /// A tooltip for when nothing else has one: what would surprise someone about the value.
+    pub(crate) fn about(mut self, about: &'static str) -> Self {
+        self.about = Some(about);
         self
     }
 }
@@ -263,7 +271,8 @@ impl Sentence {
                         .hover(LinkPaint::new().bg(ink.alpha(0.09)).underline(ink))
                         .pressed(LinkPaint::new().bg(ink.alpha(0.15)).underline(ink))
                         .focused(LinkPaint::new().ring(accent, 1.5).underline(ink.alpha(0.3)));
-                    if let Some(help) = word.help {
+                    let about = word.about.map(|about| ui::case_names(lower, about));
+                    if let Some(help) = word.help.or(about) {
                         link = link.help(help);
                     }
                     links.push(link);

@@ -69,20 +69,18 @@ pub(super) fn setting_row(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec
         .any(|id| points_at(s, id));
     let says = Sentence::new("recovery-says", low);
     let says = if settings.keep || pointed {
-        let days_word = word(days, DELETE_AFTER, kept_for(settings.days)).choices(DAYS.map(|n| {
-            Choice::new(
-                kept_for(n),
-                n == settings.days,
-                move |s: &mut State, tx: &mut Tx| choose(s, |next| next.days = n, tx),
-            )
-            .note(if n == DAYS[0] {
-                "Counted from when Hibi first offers a copy"
-            } else {
-                ""
-            })
-        }));
+        let days_word = word(days, DELETE_AFTER, kept_for(settings.days))
+            .about("Counted from when Hibi first offers a copy")
+            .choices(DAYS.map(|n| {
+                Choice::new(
+                    kept_for(n),
+                    n == settings.days,
+                    move |s: &mut State, tx: &mut Tx| choose(s, |next| next.days = n, tx),
+                )
+            }));
         let size_word = word(megabytes, SIZE_LIMIT, size(settings.megabytes))
             .as_written()
+            .about("Past it, the oldest unclaimed copies go first")
             .choices(MEGABYTES.map(|n| {
                 Choice::new(
                     size(n),
@@ -90,11 +88,6 @@ pub(super) fn setting_row(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec
                     move |s: &mut State, tx: &mut Tx| choose(s, |next| next.megabytes = n, tx),
                 )
                 .as_written()
-                .note(if n == MEGABYTES[0] {
-                    "Past it, the oldest unclaimed copies go first"
-                } else {
-                    ""
-                })
             }));
         let opens = |on: bool| {
             if on {

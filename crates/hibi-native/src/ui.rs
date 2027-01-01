@@ -305,9 +305,9 @@ pub fn case(lower: bool, text: impl Into<String>) -> String {
 
 /// Words that keep their capitals in the lowercase interface: names of things.
 pub const NAMES: &[&str] = &[
-    "Discord", "Finder", "GB", "Git", "GitHub", "HTML", "HTTPS", "Helix", "Hibi", "JSON", "LaTeX",
-    "MB", "Mac", "Markdown", "Nix", "PDF", "Pandoc", "Rune", "SSH", "TeX", "Tectonic", "Typst",
-    "URL", "Vim", "macOS",
+    "Discord", "Finder", "GB", "Git", "GitHub", "HTML", "HTTPS", "Helix", "JSON", "LaTeX", "MB",
+    "Markdown", "Nix", "PDF", "Pandoc", "Rune", "SSH", "TeX", "Tectonic", "Typst", "URL", "Vim",
+    "macOS",
 ];
 /// Names of more than one word.
 const PHRASES: &[&str] = &["Login Items", "System Settings"];
