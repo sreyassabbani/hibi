@@ -1042,26 +1042,29 @@ fn clear_history(s: &mut State, _: &mut Tx) {
     }
 }
 
-fn confirm_clear(k: &Kit, overlays: &mut Vec<El>) {
+fn confirm_clear(low: bool, k: &Kit, overlays: &mut Vec<El>) {
     let actions = row()
         .w_full()
         .padding(metrics::SPACE_4)
         .gap(metrics::SPACE_2)
         .justify_end()
         .child(
-            Button::new("Cancel")
+            Button::new(ui::case(low, "Cancel"))
                 .on_press(keep_history)
                 .build(k)
                 .key("cancel-clear-undo-history"),
         )
         .child(
-            crate::ui::danger_button(k, "Clear")
+            crate::ui::danger_button(k, &ui::case(low, "Clear"))
                 .on_press(clear_history)
                 .build(k)
                 .key("confirm-clear-undo-history"),
         );
-    Dialog::alert("clear-undo", "Clear undo history?")
-        .description("Open and closed notes lose their undo steps. You can’t undo this.")
+    Dialog::alert("clear-undo", ui::case(low, "Clear undo history?"))
+        .description(ui::case(
+            low,
+            "Open and closed notes lose their undo steps. You can’t undo this.",
+        ))
         .open(true)
         .width(400.0)
         .fit()
@@ -1395,7 +1398,7 @@ fn scope_chip(lower: bool, theme: &Colors, k: &Kit) -> El {
 
 pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mut Vec<El>) {
     if s.history.confirm_clear {
-        return confirm_clear(k, overlays);
+        return confirm_clear(s.ui.prefs.lowercase_ui, k, overlays);
     }
     let Some(panel) = &s.history.panel else {
         return;
