@@ -1,68 +1,105 @@
-//! The selected version as a tab draws it, with what its span changed marked on the text. Added
-//! words are tinted and removed ones leave a red mark. Nothing marked moves the text: tints and
-//! marks are paint, and what answers the pointer lies over the page.
+//! A version, or a comparison of two, as a tab draws it. A comparison is one page made by
+//! [`history_compose`]: what was taken out stays in its place, struck through, and what was put
+//! in is tinted. The page can't be edited; what answers the pointer lies over it.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hibi_lezer_md::{Parser, Span as Node};
 use hibi_theme::{Colors, metrics};
-use rune::{Color, El, ScrollSpec, TextEdit, TextHighlight, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, El, LineFill, ScrollSpec, Span, TextEdit, TextHighlight, Tx, col, el, row, text,
+    text_input,
+};
 use rune_kit::{Kit, ScrollBar};
 
+use crate::history_compose::{self as compose, Age, Composite, Side};
 use crate::history_diff::{self, Diff, MATCH, PointAt, PutBack};
-use crate::history_marks::Marks;
 use crate::preview::Preview;
 use crate::session::Origin;
 use crate::{BODY, State, UI, color, peek};
 
-/// How the preview shows the span.
+/// How the preview shows what is selected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Show {
-    /// The line diff.
+    /// Markdown, or the line diff.
     #[default]
     Source,
-    /// The shown text, formatted and marked.
+    /// Formatted.
     Rendered,
 }
 
 /// The element that scrolls the formatted page.
 pub const PAGE: &str = "history-rendered";
-const FIELD: &str = "history-version-text";
-/// Longer versions are only shown as source: the renderer draws all of its text at once.
+pub const FIELD: &str = "history-version-text";
+/// Longer pages are only shown as source: the renderer draws all of its text at once.
 const RENDER_LIMIT: usize = 256 * 1024;
 const BAR_W: f32 = 3.0;
-/// The width that answers the pointer over a removal's mark.
-const HIT_W: f32 = 11.0;
+/// The most of a change its description repeats, in characters.
+const SHORT: usize = 80;
+/// Below this contrast between the added tint and the page, added words are underlined too.
+const FAINT: f32 = 1.25;
 
-/// The newer text of the span, and what to mark on it.
-pub struct Version {
-    edit: TextEdit,
+struct Text {
+    text: String,
     nodes: Vec<Node>,
-    pub marks: Marks,
     /// How much of the text stands in front of the version, to make a passage render.
-    pub lead: usize,
-    /// The filter's phrase, in the shown text and in the older one.
+    lead: usize,
+}
+
+/// The formatted page of a version, or of two compared.
+pub struct Version {
+    old: Option<Text>,
+    new: Text,
+    pub composite: Composite,
+    edit: TextEdit,
+    /// The filter's phrase, in what is shown and in what it is compared with.
     pub found: [Vec<Range<usize>>; 2],
-    /// Where the removals, then the tops and then the ends of the changed blocks, then those
-    /// of the edge bars, were laid out, in the page's content.
+    /// Where the tops and then the ends of the changes, and then of the restyled runs, were
+    /// laid out, in the page's content.
     places: Vec<Option<[f32; 4]>>,
     /// Tells one page's layout from the next's.
     id: u64,
 }
 
 impl Version {
-    pub fn new(text: &str, parser: &Parser, marks: Marks) -> Self {
+    /// `old` and `new` are each a whole text and how much of it stands in front of the version.
+    pub fn new(
+        old: Option<(String, usize)>,
+        new: (String, usize),
+        parser: &Parser,
+        theme: &Colors,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        let read = |(text, lead): (String, usize)| Text {
+            nodes: parser.parse(&text).unwrap_or_default(),
+            text,
+            lead,
+        };
+        let (old, new) = (old.map(read), read(new));
+        let composite = match &old {
+            Some(old) => {
+                // What is concealed doesn't depend on the colors.
+                let hidden =
+                    |t: &Text| Preview::new(&t.text, &t.nodes, usize::MAX..usize::MAX, theme);
+                let (a, b) = (hidden(old), hidden(&new));
+                compose::compose(side(old, &a), side(&new, &b))
+            }
+            None => compose::alone(&new.text),
+        };
         Self {
-            nodes: parser.parse(text).unwrap_or_default(),
-            edit: TextEdit::new(text),
-            marks,
-            lead: 0,
+            edit: TextEdit::new(composite.text.clone()),
+            composite,
+            old,
+            new,
             found: Default::default(),
             places: Vec::new(),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    pub fn is(&self, id: u64) -> bool {
+        self.id == id
     }
 
     #[cfg(test)]
@@ -70,14 +107,91 @@ impl Version {
         &self.edit.text
     }
 
-    pub fn is(&self, id: u64) -> bool {
-        self.id == id
+    /// The lines of each version a change stands for, as [`history_diff::Block`] counts them,
+    /// without what frames a passage.
+    pub fn blocks(&self) -> Vec<history_diff::Block> {
+        let lines = |text: Option<&Text>, range: &Range<usize>| {
+            let Some(Text { text, lead, .. }) = text else {
+                return 1..1;
+            };
+            let front = text[..*lead].matches('\n').count() as u32;
+            let line = |at: usize| {
+                let past = at == text.len() && !text.is_empty() && !text.ends_with('\n');
+                text[..at].matches('\n').count() as u32 + 1 + u32::from(past)
+            };
+            let from = line(range.start);
+            let to = if range.is_empty() {
+                from
+            } else {
+                line(range.end)
+            };
+            from.saturating_sub(front).max(1)..to.saturating_sub(front).max(1)
+        };
+        self.composite
+            .regions
+            .iter()
+            .map(|region| {
+                let (mut old, mut new) = (region.old.clone(), region.new.clone());
+                // A block alone at the end takes the blank line before it along, or putting
+                // it back would run it into the block above.
+                if new.is_empty()
+                    && let Some(text) = &self.old
+                {
+                    old = with_blank(&text.text, old);
+                } else if old.is_empty() {
+                    new = with_blank(&self.new.text, new);
+                }
+                history_diff::Block {
+                    old: lines(self.old.as_ref(), &old),
+                    new: lines(Some(&self.new), &new),
+                }
+            })
+            .collect()
+    }
+
+    /// Where the found phrase is on the page.
+    fn found(&self) -> Vec<Range<usize>> {
+        let leads = [self.new.lead, self.old.as_ref().map_or(0, |t| t.lead)];
+        let mut all: Vec<Range<usize>> = [Age::New, Age::Old]
+            .into_iter()
+            .zip(&self.found)
+            .zip(leads)
+            .flat_map(|((age, ranges), lead)| {
+                ranges
+                    .iter()
+                    .flat_map(move |r| self.composite.places(age, &(r.start + lead..r.end + lead)))
+            })
+            .collect();
+        all.sort_by_key(|r| r.start);
+        all
+    }
+}
+
+/// `range`, with the blank lines before it when nothing is written after it.
+fn with_blank(text: &str, range: Range<usize>) -> Range<usize> {
+    let head = text[..range.start].trim_end();
+    if range.is_empty() || head.is_empty() || !text[range.end..].trim().is_empty() {
+        return range;
+    }
+    let start = text[head.len()..range.start]
+        .find('\n')
+        .map_or(range.start, |at| head.len() + at + 1);
+    start..range.end
+}
+
+fn side<'a>(text: &'a Text, preview: &'a Preview) -> Side<'a> {
+    Side {
+        text: &text.text,
+        nodes: &text.nodes,
+        concealed: &preview.concealed,
+        replacements: &preview.replacements,
     }
 }
 
 /// What the page is drawn with.
 pub struct Page<'a> {
-    pub diff: &'a Diff,
+    /// The changes that can be put back.
+    pub changes: &'a Diff,
     /// Said above a page with nothing to mark.
     pub same: Option<&'a str>,
     pub note: usize,
@@ -85,11 +199,22 @@ pub struct Page<'a> {
     pub point: PointAt,
 }
 
+/// What was taken out, as it reads on the page: soft, and struck through.
+fn gone_ink(theme: &Colors) -> Color {
+    history_diff::blend(color(theme.muted), color(theme.status_danger), 0.55)
+}
+
+fn underlined(theme: &Colors, tint: Color) -> bool {
+    let page = color(theme.background);
+    let over = history_diff::blend(page, Color { a: 1.0, ..tint }, tint.a);
+    let (a, b) = (page.luminance() + 0.05, over.luminance() + 0.05);
+    a.max(b) / a.min(b) < FAINT
+}
+
 /// The formatted page of `version`, marked.
 pub fn page(s: &State, version: &Version, page: Page, theme: &Colors, k: &Kit) -> El {
-    let source = &version.edit.text;
     let muted = color(theme.muted);
-    if source.len() > RENDER_LIMIT {
+    if version.edit.text.len() > RENDER_LIMIT {
         return col().w_full().padding(metrics::SPACE_4).child(
             text("This version is too long to render. Show its source instead.")
                 .key("history-preview")
@@ -99,100 +224,125 @@ pub fn page(s: &State, version: &Version, page: Page, theme: &Colors, k: &Kit) -
         );
     }
     let mut images = s.images.share();
-    let mut preview = Preview::excerpt(
-        s,
-        source,
-        &version.nodes,
-        match &s.notes[page.note].origin {
-            Origin::File(path) => Some(path.as_path()),
-            _ => None,
-        },
-        usize::MAX..usize::MAX,
-        &mut images,
-        theme,
-    );
-    let marks = &version.marks;
-    let added = color(theme.status_success);
-    let removed = color(theme.status_danger);
+    let file = match &s.notes[page.note].origin {
+        Origin::File(path) => Some(path.as_path()),
+        _ => None,
+    };
+    let mut drawn = |t: &Text| {
+        let chosen = usize::MAX..usize::MAX;
+        Preview::excerpt(s, &t.text, &t.nodes, file, chosen, &mut images, theme)
+    };
+    let composite = &version.composite;
+    let new = drawn(&version.new);
+    let mut preview = match &version.old {
+        Some(old) => {
+            let older = drawn(old);
+            Preview::splice(composite, (older, &old.text), (new, &version.new.text))
+        }
+        None => new,
+    };
 
-    // A widget that stands for changed source says so on its edge.
-    let covered = preview.edge_widgets(|range| {
-        let new = marks.added.iter().any(|r| overlaps(r, range));
-        let gone = marks.removed.iter().any(|r| within(r.at, range));
-        (new || gone).then(|| {
-            el().key(format!("history-edge-{}", range.start))
+    let danger = color(theme.status_danger);
+    let success = color(theme.status_success);
+    let gone = gone_ink(theme);
+    let tint = history_diff::added_tint(theme, k.dark);
+    for range in composite.removed.iter().chain(&composite.old_blocks) {
+        preview
+            .styles
+            .push(Span::new(range.start, range.end).color(gone));
+        preview.strikes.push((range.start, range.end, Some(gone)));
+    }
+    // Not by color alone: struck for what went, a line under what came where the tint is faint.
+    if underlined(theme, tint) {
+        for range in &composite.added {
+            let mut span = Span::new(range.start, range.end);
+            span.underline = Some(success);
+            preview.styles.push(span);
+        }
+    }
+    let wash = Color {
+        a: tint.a * 0.5,
+        ..tint
+    };
+    for range in &composite.new_blocks {
+        let mut fill = LineFill::new(range.start, range.end)
+            .bg(wash)
+            .left_bar(BAR_W, success)
+            .radius(3.0);
+        // The edge stands beside the words, not on them.
+        fill.outset_x = BAR_W * 3.0;
+        preview.fills.push(fill);
+    }
+    let overlaps = |all: &[Range<usize>], range: &Range<usize>| {
+        all.iter()
+            .any(|r| r.start < range.end && range.start < r.end)
+    };
+    // A widget that stands for what came or went says so on its edge.
+    preview.edge_widgets(|range| {
+        let new = overlaps(&composite.new_blocks, range) || overlaps(&composite.added, range);
+        let old = overlaps(&composite.old_blocks, range) || overlaps(&composite.removed, range);
+        (new || old).then(|| {
+            let bar = el()
+                .key(format!("history-edge-{}", range.start))
                 .w(BAR_W)
                 .radius(BAR_W / 2.0)
-                .fill(if new { added } else { removed })
-                .a11y_hidden()
+                .fill(if old { danger } else { success })
+                .a11y_hidden();
+            (bar, if old { 0.55 } else { 1.0 })
         })
     });
-    let hidden = hidden(&preview.concealed, &version.nodes);
-    let (tinted, edges) = tints(&marks.added, &hidden, &covered, &version.nodes, source);
-    let tint = history_diff::added_tint(theme, k.dark);
-    let mut highlights: Vec<TextHighlight> = tinted
-        .into_iter()
-        .map(|range| {
-            TextHighlight::new(range, tint)
+    for (i, moved) in composite.moved.iter().enumerate() {
+        let label = row().w_full().justify_end().child(
+            text("moved")
+                .key(format!("history-moved-{i}"))
+                .role("note")
+                .label("Moved here")
+                .font(peek::small())
+                .color(muted),
+        );
+        preview.below(moved.end, label, ("moved", i));
+    }
+
+    // Writing that only looks different is tinted more lightly than what is new.
+    let marked = composite.added.iter().map(|range| (range, tint));
+    let restyled = composite.formatted.iter().map(|(range, _)| (range, wash));
+    let mut highlights: Vec<TextHighlight> = marked
+        .chain(restyled)
+        .map(|(range, tint)| {
+            TextHighlight::new(range.clone(), tint)
                 .pad(0.0)
                 .vpad(0.0)
                 .radius(3.0)
         })
         .collect();
     let find = history_diff::find_colors(k);
-    let [found, gone] = &version.found;
-    for range in found {
+    let found = version.found();
+    for range in &found {
         highlights.push(find.highlight(range.clone(), true).pad(0.0));
     }
     if let Some(first) = found.first() {
         highlights.push(TextHighlight::caret(first.start, Color::TRANSPARENT).key(MATCH));
     }
-    // A phrase only the older text has is found on the mark of what was taken.
-    let lost = found
-        .is_empty()
-        .then(|| gone.first())
-        .flatten()
-        .and_then(|range| marks.removed.iter().position(|r| overlaps(&r.old, range)));
-    for (i, removal) in marks.removed.iter().enumerate() {
-        let widget = covered.iter().any(|range| within(removal.at, range));
-        if lost == Some(i) {
-            highlights.push(
-                TextHighlight::caret(removal.at, find.current_bg)
-                    .caret_width(BAR_W * 3.0)
-                    .radius(3.0)
-                    .key(MATCH),
-            );
-        }
-        let ink = if widget { Color::TRANSPARENT } else { removed };
-        highlights.push(
-            TextHighlight::caret(removal.at, ink)
-                .caret_width(BAR_W)
-                .caret_inset(2.0)
-                .radius(BAR_W / 2.0)
-                .key(format!("history-removed-{i}")),
-        );
-    }
-    for (i, block) in marks.blocks.iter().enumerate() {
-        let (start, end) = if block.is_empty() {
-            let at = marks.removed.iter().find(|r| r.block == i).map(|r| r.at);
-            let at = at.unwrap_or(block.start);
-            (at, at)
-        } else {
-            (block.start, block.end)
-        };
-        for (at, name) in [(start, "top"), (end, "end")] {
-            highlights.push(
-                TextHighlight::caret(at, Color::TRANSPARENT)
-                    .key(format!("history-block-{name}-{i}")),
-            );
-        }
-    }
 
-    for (i, edge) in edges.iter().enumerate() {
-        for (at, name) in [(edge.start, "top"), (edge.end, "end")] {
-            highlights.push(
-                TextHighlight::caret(at, Color::TRANSPARENT).key(format!("history-bar-{name}-{i}")),
-            );
+    // Where each change and each restyled run starts and ends, without the space around it.
+    let spots: Vec<Range<usize>> = composite
+        .regions
+        .iter()
+        .map(|r| r.at.clone())
+        .chain(composite.formatted.iter().map(|f| f.0.clone()))
+        .map(|range| {
+            let part = &composite.text[range.clone()];
+            let start = range.start + (part.len() - part.trim_start().len());
+            start.min(range.end)..(start + part.trim().len()).min(range.end)
+        })
+        .collect();
+    let mut keys = Vec::new();
+    for (name, end) in [("top", false), ("end", true)] {
+        for (i, spot) in spots.iter().enumerate() {
+            let key = format!("history-spot-{name}-{i}");
+            let at = if end { spot.end } else { spot.start };
+            highlights.push(TextHighlight::caret(at, Color::TRANSPARENT).key(key.clone()));
+            keys.push(key);
         }
     }
 
@@ -207,15 +357,6 @@ pub fn page(s: &State, version: &Version, page: Page, theme: &Colors, k: &Kit) -
         .text_highlights(highlights)
         .inert();
 
-    let count = marks.removed.len();
-    let blocks = marks.blocks.len();
-    let keys: Vec<String> = (0..count)
-        .map(|i| format!("history-removed-{i}"))
-        .chain((0..blocks).map(|i| format!("history-block-top-{i}")))
-        .chain((0..blocks).map(|i| format!("history-block-end-{i}")))
-        .chain((0..edges.len()).map(|i| format!("history-bar-top-{i}")))
-        .chain((0..edges.len()).map(|i| format!("history-bar-end-{i}")))
-        .collect();
     let id = version.id;
     // Fills the page, so that a new page or another size reads the places again.
     let watch = (!keys.is_empty()).then(|| {
@@ -275,259 +416,84 @@ pub fn page(s: &State, version: &Version, page: Page, theme: &Colors, k: &Kit) -
                                 .child(field),
                         )
                         .children(watch)
-                        .children(over(version, &covered, edges.len(), &page, theme, k)),
+                        .children(over(version, &page, k)),
                 )
                 .scroll_bar(k),
         )
 }
 
-/// What lies over the page: for each changed block, a band that shows its put-back button,
-/// holding the hit areas of its removal marks.
-fn over(
-    version: &Version,
-    covered: &[Range<usize>],
-    edges: usize,
-    page: &Page,
-    theme: &Colors,
-    k: &Kit,
-) -> Vec<El> {
-    let marks = &version.marks;
-    let (count, blocks) = (marks.removed.len(), marks.blocks.len());
-    if version.places.len() != count + 2 * (blocks + edges) {
+fn short(writing: &str) -> String {
+    let words = writing.split_whitespace().collect::<Vec<_>>().join(" ");
+    match words.char_indices().nth(SHORT) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words,
+    }
+}
+
+/// What a change is read out as.
+fn described(region: &compose::Region) -> String {
+    let (removed, added) = (short(&region.removed), short(&region.added));
+    match (removed.is_empty(), added.is_empty()) {
+        (false, false) => format!("Removed: {removed}. Added: {added}"),
+        (false, true) => format!("Removed: {removed}"),
+        (true, false) => format!("Added: {added}"),
+        (true, true) => "Formatting changed".to_owned(),
+    }
+}
+
+/// What lies over the page: for each change, a band that names it and shows its put-back
+/// button, and for each restyled run, what changed about it.
+fn over(version: &Version, page: &Page, k: &Kit) -> Vec<El> {
+    let composite = &version.composite;
+    let (regions, restyled) = (composite.regions.len(), composite.formatted.len());
+    let spots = regions + restyled;
+    if version.places.len() != 2 * spots {
         return Vec::new();
     }
-    let removed = color(theme.status_danger);
-    let place = |at: usize| version.places[at];
+    let span = |i: usize| Some((version.places[i]?, version.places[spots + i]?));
     let mut out = Vec::new();
-    // Beside what nothing shows of: a rule or a fence. The field would clip a bar of its own.
-    let bars = count + 2 * blocks;
-    for i in 0..edges {
-        let (Some(top), Some(end)) = (place(bars + i), place(bars + edges + i)) else {
+    for (i, region) in composite.regions.iter().enumerate() {
+        let Some((top, end)) = span(i) else {
             continue;
         };
+        let height = (end[1] + end[3] - top[1]).max(top[3]);
+        let point = page.point;
         out.push(
-            el().key(format!("history-bar-{i}"))
-                .pin(Some(metrics::SPACE_4 - 10.0), Some(top[1]), None, None)
-                .size(BAR_W, (end[1] + end[3] - top[1]).max(top[3]))
-                .radius(BAR_W / 2.0)
-                .fill(color(theme.status_success))
-                .a11y_hidden(),
+            col()
+                .key(format!("history-change-{i}"))
+                .role("note")
+                .label(described(region))
+                .pin(Some(0.0), Some(top[1]), Some(0.0), None)
+                .h(height)
+                .hover_group()
+                .on_hover_change(move |s: &mut State, inside, _| {
+                    if inside {
+                        point(s, i);
+                    }
+                })
+                .children(page.changes.button(i, page.put, page.point, k)),
         );
     }
-    for i in 0..blocks {
-        let (Some(top), Some(end)) = (place(count + i), place(count + blocks + i)) else {
+    for (i, (_, said)) in composite.formatted.iter().enumerate() {
+        let Some((top, end)) = span(regions + i) else {
             continue;
         };
-        let block = &marks.blocks[i];
-        // A block that ends its line ends where the next one starts.
-        let whole = !block.is_empty() && version.edit.text[..block.end].ends_with('\n');
-        let bottom = if whole { end[1] } else { end[1] + end[3] };
-        let height = (bottom - top[1]).max(top[3]);
-        let point = page.point;
-        let mut band = col()
-            .key(format!("history-region-{i}"))
-            .pin(Some(0.0), Some(top[1]), Some(0.0), None)
-            .h(height)
-            .hover_group()
-            .on_hover_change(move |s: &mut State, inside, _| {
-                if inside {
-                    point(s, i);
-                }
-            })
-            .children(page.diff.button(i, page.put, page.point, k));
-        for (n, removal) in marks.removed.iter().enumerate() {
-            let Some([x, y, w, h]) = place(n) else {
-                continue;
-            };
-            if removal.block != i {
-                continue;
-            }
-            let tip = removal.tip();
-            // A mark under a widget is drawn in the margin beside it instead: on the widget's
-            // edge bar where that is red, else clear of the green one.
-            let under = covered.iter().find(|range| within(removal.at, range));
-            let widget = under.is_some();
-            let added = under.is_some_and(|c| marks.added.iter().any(|r| overlaps(r, c)));
-            let left = if widget {
-                let beside = if added { BAR_W * 2.0 } else { 0.0 };
-                metrics::SPACE_4 - 10.0 + BAR_W / 2.0 - beside
-            } else {
-                x + w / 2.0
-            };
-            let mark = widget.then(|| {
-                el().w(BAR_W)
-                    .h(h - 4.0)
-                    .radius(BAR_W / 2.0)
-                    .fill(removed)
-                    .a11y_hidden()
-            });
-            band = band.child(
-                row()
-                    .key(format!("history-removal-{n}"))
-                    .role("note")
-                    .label(tip.clone())
-                    .help(tip)
-                    .pin(Some(left - HIT_W / 2.0), Some(y - top[1]), None, None)
-                    .size(HIT_W, h)
-                    .center()
-                    .children(mark),
-            );
+        // On one line, over the run; over several, across them.
+        let one = (end[1] - top[1]).abs() < 1.0;
+        let width = one.then(|| (end[0] - top[0]).max(BAR_W));
+        let left = if one { top[0] } else { metrics::SPACE_4 };
+        let right = (!one).then_some(metrics::SPACE_4 + 28.0);
+        let mut note = el()
+            .key(format!("history-formatted-{i}"))
+            .role("note")
+            .label(said.clone())
+            .help(said.clone())
+            .pin(Some(left), Some(top[1]), right, None)
+            .h((end[1] + end[3] - top[1]).max(top[3]));
+        if let Some(width) = width {
+            note = note.w(width);
         }
-        out.push(band);
+        out.push(note);
     }
     out
-}
-
-fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
-    a.start < b.end && b.start < a.end
-}
-
-/// Whether a removal at `at` was inside the source `range`, or just before it.
-fn within(at: usize, range: &Range<usize>) -> bool {
-    range.start <= at && at < range.end
-}
-
-/// What of the source never shows: what is concealed, and the marks of code fences, which can be
-/// drawn clear to keep their line.
-fn hidden(concealed: &[Range<usize>], nodes: &[Node]) -> Vec<Range<usize>> {
-    let mut all: Vec<Range<usize>> = concealed.to_vec();
-    all.extend(
-        nodes
-            .iter()
-            .filter(|n| n.kind == "CodeMark")
-            .map(|n| n.from..n.to),
-    );
-    all.sort_by_key(|r| r.start);
-    let mut out: Vec<Range<usize>> = Vec::with_capacity(all.len());
-    for range in all {
-        match out.last_mut() {
-            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-            _ => out.push(range),
-        }
-    }
-    out
-}
-
-/// Whether any writing in `range` shows. `hidden` is in order and apart.
-fn shows(source: &str, range: Range<usize>, hidden: &[Range<usize>]) -> bool {
-    let mut at = range.start;
-    let first = hidden.partition_point(|h| h.end <= at);
-    for h in &hidden[first..] {
-        if h.start >= range.end {
-            break;
-        }
-        if h.start > at && !source[at..h.start].trim().is_empty() {
-            return true;
-        }
-        at = at.max(h.end);
-    }
-    at < range.end && !source[at..range.end].trim().is_empty()
-}
-
-/// Turns the added ranges into what to tint and what to mark at its edge. Syntax that never
-/// shows tints what it formats, on the same lines; where that shows nothing either, as with a
-/// rule or a fence, the block is marked at its edge. What a widget stands for is the widget's.
-fn tints(
-    added: &[Range<usize>],
-    hidden: &[Range<usize>],
-    covered: &[Range<usize>],
-    nodes: &[Node],
-    source: &str,
-) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-    let (mut tint, mut edges) = (Vec::new(), Vec::new());
-    for range in added {
-        if covered.iter().any(|c| overlaps(range, c)) {
-            continue;
-        }
-        if shows(source, range.clone(), hidden) {
-            tint.push(range.clone());
-            continue;
-        }
-        if source[range.clone()].trim().is_empty() {
-            continue;
-        }
-        let line = source[..range.start].rfind('\n').map_or(0, |i| i + 1)
-            ..source[range.end..]
-                .find('\n')
-                .map_or(source.len(), |i| range.end + i);
-        // The nodes holding the syntax, innermost first.
-        let mut holding: Vec<&Node> = nodes
-            .iter()
-            .filter(|n| n.from <= range.start && n.to >= range.end)
-            .filter(|n| !matches!(n.kind, "Document" | "BulletList" | "OrderedList"))
-            .collect();
-        holding.reverse();
-        holding.sort_by_key(|n| n.to - n.from);
-        let formatted = holding.iter().find_map(|node| {
-            let part = node.from.max(line.start)..node.to.min(line.end);
-            shows(source, part.clone(), hidden).then_some(part)
-        });
-        match formatted {
-            Some(part) => tint.push(part),
-            None => {
-                let block = holding.iter().find(|n| {
-                    matches!(
-                        n.kind,
-                        "FencedCode" | "CodeBlock" | "BlockMath" | "Table" | "HorizontalRule"
-                    )
-                });
-                edges.push(block.map_or(line, |n| n.from..n.to));
-            }
-        }
-    }
-    tint.dedup();
-    edges.dedup();
-    (tint, edges)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What is tinted and what is edged when everything `marked` names is added.
-    fn tinted(source: &str, added: &[&str]) -> (Vec<String>, Vec<String>) {
-        let nodes = Parser::new().unwrap().parse(source).unwrap();
-        let concealed: Vec<Range<usize>> = nodes
-            .iter()
-            .filter(|n| n.kind.ends_with("Mark"))
-            .map(|n| n.from..n.to)
-            .chain(
-                nodes
-                    .iter()
-                    .filter(|n| n.kind == "HorizontalRule")
-                    .map(|n| n.from..n.to),
-            )
-            .collect();
-        let mut at = 0;
-        let added: Vec<_> = added
-            .iter()
-            .map(|part| {
-                let from = at + source[at..].find(part).unwrap();
-                at = from + part.len();
-                from..at
-            })
-            .collect();
-        let hidden = hidden(&concealed, &nodes);
-        let (tint, edges) = tints(&added, &hidden, &[], &nodes, source);
-        let said = |all: Vec<Range<usize>>| all.iter().map(|r| source[r.clone()].into()).collect();
-        (said(tint), said(edges))
-    }
-
-    #[test]
-    fn syntax_that_never_shows_tints_what_it_formats() {
-        let (tint, edges) = tinted("Say *a joy* now\n", &["*", "*"]);
-        assert_eq!((tint, edges), (vec!["*a joy*".to_owned()], vec![]));
-        let (tint, _) = tinted("## Title\n", &["#"]);
-        assert_eq!(tint, ["## Title"]);
-        let (tint, edges) = tinted("plain words\n", &["words"]);
-        assert_eq!((tint, edges), (vec!["words".to_owned()], vec![]));
-    }
-
-    #[test]
-    fn a_rule_or_a_fence_with_nothing_to_tint_is_edged() {
-        let (tint, edges) = tinted("a\n\n---\n", &["---"]);
-        assert_eq!((tint, edges), (vec![], vec!["---".to_owned()]));
-        let (_, edges) = tinted("```\ncode\n```\n", &["```"]);
-        assert_eq!(edges, ["```\ncode\n```"]);
-    }
 }

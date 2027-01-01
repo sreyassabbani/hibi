@@ -407,11 +407,15 @@ A pair of icon buttons in the footer chooses how to show it, and the choice is
 kept. **Source** (the default) shows one version as Markdown, colored as in the
 editor, with line numbers; two are shown as a line-by-line diff, green for the
 newer text and red for the older, with a button that keeps unmodified lines
-showing. **Rendered** shows one version as a formatted page; for two it shows
-the newer text formatted, with the changes marked: new words are tinted green,
-and a small red mark stands where text was taken out, saying what it was when
-you point at it. A change only in Markdown syntax tints what it formats. A
-changed table, image or formula is marked beside it. Plain-text notes have no
+showing. **Rendered** shows one version as a formatted page. For two it shows both in
+one page: removed words stay where they were, struck through in soft red, and
+added words are tinted green. Small edits are marked word by word. A paragraph
+with little in common with what it replaced is shown whole, the old one struck
+and then the new one on a light green background, as are new and removed blocks.
+A paragraph that only moved is shown once, marked `moved`. Writing that only
+looks different is lightly tinted and says what changed when you point at it.
+Tables, math, images and front matter show the old block, then the new one; code
+blocks are compared line by line. Plain-text notes have no
 Rendered view, and very long versions are shown only as source.
 
 **Restore** puts back the version on screen (for a day, its last). It is off

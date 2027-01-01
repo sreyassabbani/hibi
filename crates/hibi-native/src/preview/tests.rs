@@ -92,11 +92,7 @@ fn headings_use_electrons_sizes_weights_and_tracking() {
         );
         assert_eq!(style.color, Some(rgb(light().syntax_heading)));
     }
-    assert!(
-        p.spacing
-            .iter()
-            .any(|s| s.span_letter_spacing() == Some(-0.02 * 30.0))
-    );
+    assert!(p.spacing.iter().any(|s| s.1 == -0.02 * 30.0));
     assert_eq!(
         hidden(source, &p)
             .iter()

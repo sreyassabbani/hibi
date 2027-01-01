@@ -9,7 +9,6 @@ use rune_kit::diff::FileDiff;
 use super::{Hit, Panel, STALE, Shows, Target, read_more};
 use crate::State;
 use crate::history_diff;
-use crate::history_marks;
 use crate::history_points as points;
 use crate::history_source::{self, Plain};
 use crate::history_timeline::{self as timeline, At, system_zone};
@@ -39,25 +38,31 @@ struct Sides<'a> {
 fn show_text(panel: &mut Panel, parser: &Parser, path: &str, sides: Sides) {
     let Sides { older, shown, ends } = sides;
     let file = older.map(|base| FileDiff::from_texts_with_context(path, base, shown, 2));
-    let mut marks = match (&file, older) {
-        (Some(file), Some(base)) => history_marks::marks(file, base, shown),
-        _ => Default::default(),
-    };
     // A passage is numbered from where it stands in its note, and rendered as it is there.
     let scope = panel.scope.as_ref().zip(ends);
     let above = scope.map_or([0; 2], |(scope, (base, shown))| {
         let base = base.map_or(0, |at| scope.lines_above(at));
         [base, scope.lines_above(shown)]
     });
-    let frame = scope.map_or_else(Default::default, |(scope, (_, at))| scope.frame(at, parser));
-    let whole = format!("{}{shown}{}", frame.0, frame.1);
-    marks.shift(frame.0.len());
-    let mut version = history_view::Version::new(&whole, parser, marks);
-    version.lead = frame.0.len();
-    panel.version = Some(version);
+    let framed = |at: Option<At<Target>>, text: &str| {
+        let frame = scope
+            .zip(at)
+            .map_or_else(Default::default, |((scope, _), at)| scope.frame(at, parser));
+        (format!("{}{text}{}", frame.0, frame.1), frame.0.len())
+    };
+    let whole = framed(ends.map(|e| e.1), shown);
+    if panel.rendered {
+        let old = older.map(|base| framed(ends.and_then(|e| e.0).or(ends.map(|e| e.1)), base));
+        panel.version = Some(history_view::Version::new(
+            old,
+            whole.clone(),
+            parser,
+            &panel.colors,
+        ));
+    }
     let Some((file, base)) = file.zip(older) else {
         panel.shows = Shows::Plain;
-        let from = frame.0.len();
+        let (whole, from) = whole;
         let range = from..from + shown.len();
         panel.plain = Some(Plain::new(&whole, range, above[1], parser, panel.typst));
         return;
@@ -72,6 +77,11 @@ fn show_text(panel: &mut Panel, parser: &Parser, path: &str, sides: Sides) {
         Some(text) => text.clone(),
         None => panel.now.clone(),
     };
+    if let Some(version) = &panel.version {
+        panel
+            .page
+            .compare_blocks(version.blocks(), base, shown, current.clone());
+    }
     panel.diff.compare(base, shown, current);
 }
 
@@ -116,6 +126,8 @@ pub(super) fn refresh(s: &mut State, tx: Option<&mut Tx>) {
         return;
     };
     clear_preview(panel);
+    panel.rendered = show == Show::Rendered && s.notes[panel.note].is_formatted();
+    panel.colors = s.ui.scheme(false).colors;
     panel.found_row = None;
     let note = &s.notes[panel.note];
     // Rows name steps by place, which an edit or a reload since may have moved.
@@ -242,23 +254,20 @@ fn mark(
     let Some(hit) = at.and_then(|at| panel.find.found.hits.get(&at).copied()) else {
         return;
     };
-    let lead = panel.version.as_ref().map_or(0, |v| v.lead);
-    let moved =
-        |all: Vec<std::ops::Range<usize>>| all.into_iter().map(|r| r.start + lead..r.end + lead);
     match base.1.zip(panel.diff.file()) {
         Some((older, file)) => {
             let [in_old, in_new] = panel.find.places(file, (base.0, older), shown, hit);
             let marks = history_diff::Marks::new(older, &in_old, shown.1, &in_new);
             panel.found_row = panel.diff.mark(marks);
             if let Some(version) = &mut panel.version {
-                version.found = [moved(in_new).collect(), in_old];
+                version.found = [in_new, in_old];
             }
         }
         None => {
             let found = panel.find.ranges(shown.0, shown.1);
             panel.found_row = panel.plain.as_mut().and_then(|plain| plain.mark(&found));
             if let Some(version) = &mut panel.version {
-                version.found = [moved(found).collect(), Vec::new()];
+                version.found = [found, Vec::new()];
             }
         }
     }
@@ -326,9 +335,8 @@ fn preview_step(
 
 #[cfg(test)]
 impl super::History {
-    /// The formatted page's text and what is marked on it.
-    pub(crate) fn page_marks(&self) -> Option<(&str, &crate::history_marks::Marks)> {
-        let version = self.panel.as_ref()?.version.as_ref()?;
-        Some((version.text(), &version.marks))
+    /// The formatted page, while one is shown.
+    pub(crate) fn page_shown(&self) -> Option<&history_view::Version> {
+        self.panel.as_ref()?.version.as_ref()
     }
 }

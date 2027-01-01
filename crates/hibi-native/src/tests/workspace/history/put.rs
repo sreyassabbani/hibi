@@ -460,3 +460,47 @@ fn showing_the_button_moves_nothing_and_it_covers_no_text() {
     let diff = element(&rt, "history-diff").rect;
     assert!(at[0] + at[2] <= diff[0] + diff[2]);
 }
+
+/// Puts every change back from the formatted page, one at a time, until the text is `old`.
+fn page_round_trip(old: &str, now: &str) {
+    let (_repo, mut rt) = opened(old, now);
+    click(&mut rt, "history-show-rendered");
+    settle(&mut rt);
+    assert!(!buttons(&rt).is_empty(), "{old:?} -> {now:?}");
+    for _ in 0..10 {
+        if buttons(&rt).is_empty() {
+            break;
+        }
+        put(&mut rt, 0);
+        settle(&mut rt);
+    }
+    assert_eq!(text(&rt), old, "from {now:?}");
+}
+
+#[test]
+fn whole_blocks_come_back_from_the_page_with_their_blank_lines() {
+    for (old, now) in [
+        ("one\n\ntwo two two\n\nthree\n", "one\n\nthree\n"),
+        ("one\n\nthree\n", "one\n\ntwo two two\n\nthree\n"),
+        ("one\n\nthree\n\ntwo two two\n", "one\n\nthree\n"),
+        ("one\n\nthree\n", "one\n\nthree\n\ntwo two two\n"),
+        ("two two two\n\none\n\nthree\n", "one\n\nthree\n"),
+        ("- a\n- bee\n- c\n", "- a\n- c\n"),
+        ("```\na\nb\n```\n", "```\na\nc\n```\n"),
+        ("say it twice\n", "say *it* twice\n"),
+    ] {
+        page_round_trip(old, now);
+    }
+}
+
+#[test]
+fn the_keyboard_reaches_and_presses_a_button_on_the_page() {
+    let (_repo, mut rt) = opened("one\n\nkeep\n", "ONE\n\nkeep\n");
+    click(&mut rt, "history-show-rendered");
+    settle(&mut rt);
+    let key = tab_to_button(&mut rt);
+    assert_eq!(key, buttons(&rt)[0].0);
+    press(&mut rt, Key::Enter);
+    assert_eq!(text(&rt), "one\n\nkeep\n");
+    assert!(rt.state.history.open());
+}

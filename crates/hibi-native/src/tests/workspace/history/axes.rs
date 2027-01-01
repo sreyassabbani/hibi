@@ -32,13 +32,29 @@ fn rendered(texts: &[&str]) -> (Repo, Runtime<State>) {
     (repo, rt)
 }
 
-/// The added text and the removed text, as the page marks them.
+/// The added text and the removed text, as the page marks them: words, then whole blocks.
 fn marks(rt: &Runtime<State>) -> (Vec<String>, Vec<String>) {
-    let (text, marks) = rt.state.history.page_marks().expect("a marked page");
+    let page = rt.state.history.page_shown().expect("a page");
+    let composite = &page.composite;
+    let said = |words: &[std::ops::Range<usize>], blocks: &[std::ops::Range<usize>]| {
+        words
+            .iter()
+            .chain(blocks)
+            .map(|r| page.text()[r.clone()].to_owned())
+            .collect()
+    };
     (
-        marks.added.iter().map(|r| text[r.clone()].into()).collect(),
-        marks.removed.iter().map(|r| r.text.clone()).collect(),
+        said(&composite.added, &composite.new_blocks),
+        said(&composite.removed, &composite.old_blocks),
     )
+}
+
+/// What each change of the page is read out as.
+fn read_out(rt: &Runtime<State>) -> Vec<String> {
+    keys(rt, "history-change-")
+        .iter()
+        .map(|k| element(rt, k).label.unwrap())
+        .collect()
 }
 
 /// The keys starting with `prefix`, top to bottom.
@@ -55,7 +71,7 @@ fn keys(rt: &Runtime<State>, prefix: &str) -> Vec<String> {
 
 /// Where `part` of the page's text is drawn, from the top left of the field.
 fn placed(rt: &Runtime<State>, part: &str) -> [f32; 2] {
-    let (text, _) = rt.state.history.page_marks().unwrap();
+    let text = rt.state.history.page_shown().expect("a page").text();
     let from = text.find(part).unwrap();
     let rect = rt.text_range_rects(FIELD, from..from + part.len())[0];
     let field = element(rt, FIELD).rect;
@@ -135,74 +151,95 @@ fn the_controls_stay_put_when_the_unmodified_button_comes_and_goes() {
 }
 
 #[test]
-fn the_page_marks_what_the_diff_holds() {
+fn removed_writing_stays_on_the_page_and_is_read_out() {
     let (_repo, rt) = rendered(&[OLD, NEW]);
     let (added, removed) = marks(&rt);
     let has = |all: &[String], part: &str| all.iter().any(|t| t.contains(part));
-    assert!(has(&added, "and "), "{added:?}");
-    assert!(has(&added, "**"), "{added:?}");
-    assert!(has(&added, "9"), "{added:?}");
-    assert!(has(&added, "z"), "{added:?}");
     assert!(
         has(&removed, "A paragraph that will be dropped."),
         "{removed:?}"
     );
-    assert!(has(&removed, "- old entry"), "{removed:?}");
-    // One mark for each place, each named for what it holds.
-    let notes = keys(&rt, "history-removal-");
-    assert_eq!(notes.len(), removed.len(), "{removed:?}");
-    let labels: Vec<String> = notes
-        .iter()
-        .map(|k| element(&rt, k).label.unwrap())
-        .collect();
-    assert_eq!(labels[0], "Removed: A paragraph that will be dropped.");
-    assert_eq!(
-        element(&rt, &notes[0]).help.as_deref(),
-        Some(labels[0].as_str())
+    assert!(has(&removed, "old entry"), "{removed:?}");
+    assert!(added.contains(&"and".to_owned()), "{added:?}");
+    // Both tables and both formulas, the old before the new.
+    let page = rt.state.history.page_shown().unwrap().text();
+    let (four, nine) = (page.find("| north | 4 |"), page.find("| north | 9 |"));
+    assert!(four.is_some() && four < nine, "{page}");
+    assert!(page.find("x + y").unwrap() < page.find("x + z").unwrap());
+    assert_eq!(keys(&rt, "history-edge-").len(), 4);
+    let said = read_out(&rt);
+    assert!(
+        said.iter()
+            .any(|s| s == "Removed: A paragraph that will be dropped."),
+        "{said:?}"
     );
-    // The dropped paragraph's mark is below the heading, where the next paragraph starts.
-    let mark = element(&rt, &notes[0]).rect;
+    // A word that only became bold is named, over the word.
+    let made = element(&rt, "history-formatted-0");
+    assert_eq!(made.help.as_deref(), Some("Made bold"));
+    assert_eq!(made.label.as_deref(), Some("Made bold"));
+    let lamp = placed(&rt, "lamp");
     let field = element(&rt, FIELD).rect;
-    let middle = mark[1] + mark[3] / 2.0 - field[1];
-    assert!(middle > placed(&rt, "Field")[1], "{middle}");
-    assert!(middle < placed(&rt, "Read")[1] + mark[3], "{middle}");
-    // Widgets (the table and the math) carry a bar on their edge.
-    assert_eq!(keys(&rt, "history-edge-").len(), 2);
+    assert!((made.rect[0] - field[0] - lamp[0]).abs() <= 8.0, "{made:?}");
+    assert!((made.rect[1] - field[1] - lamp[1]).abs() <= 8.0, "{made:?}");
 }
 
 #[test]
-fn a_removal_mark_stands_where_the_words_were() {
+fn a_word_taken_out_stands_where_it_was() {
     let (_repo, rt) = rendered(&[
         "Zürich **and** 東京 keep the old bridge.\n",
         "Zürich **and** 東京 keep the bridge.\n",
     ]);
-    assert_eq!(marks(&rt), (vec![], vec!["old ".to_owned()]));
-    let note = element(&rt, &keys(&rt, "history-removal-")[0]).rect;
-    let field = element(&rt, FIELD).rect;
-    let middle = note[0] + note[2] / 2.0 - field[0];
-    assert!((middle - placed(&rt, "bridge")[0]).abs() <= 3.0, "{middle}");
+    assert_eq!(marks(&rt), (vec![], vec!["old".to_owned()]));
+    assert!(placed(&rt, "keep")[0] < placed(&rt, "old")[0]);
+    assert!(placed(&rt, "old")[0] < placed(&rt, "bridge")[0]);
+    assert_eq!(read_out(&rt), ["Removed: old"]);
 }
 
 #[test]
-fn front_matter_and_code_are_marked_in_place() {
+fn front_matter_and_code_are_compared_in_place() {
     let old = "---\ntags: [a]\n---\ntext\n\n```rust\nlet depth = 4;\n```\n";
     let new = "---\ntags: [a, b]\n---\ntext\n\n```rust\nlet depth = 9;\n```\n\n---\n";
     let (_repo, rt) = rendered(&[old, new]);
     let (added, removed) = marks(&rt);
-    assert!(added.iter().any(|t| t.contains('b')), "{added:?}");
-    assert!(added.iter().any(|t| t.contains('9')), "{added:?}");
-    assert!(removed.contains(&"4".to_owned()), "{removed:?}");
-    // A new rule has nothing to tint, so its edge says so.
-    assert!(rt.find("history-bar-0").is_some());
-    assert!(rt.find("history-bar-1").is_none());
+    assert!(added.iter().any(|t| t.contains("[a, b]")), "{added:?}");
+    assert!(removed.iter().any(|t| t.contains("[a]")), "{removed:?}");
+    assert!(added.contains(&"let depth = 9;".to_owned()), "{added:?}");
+    assert!(
+        removed.contains(&"let depth = 4;".to_owned()),
+        "{removed:?}"
+    );
+    assert!(added.contains(&"---".to_owned()), "a new rule: {added:?}");
 }
 
 #[test]
-fn marks_never_move_the_text() {
+fn a_moved_paragraph_is_shown_once_and_says_so() {
+    let kept = "This paragraph is long enough to be recognized when it moves.";
+    let old = format!("{kept}\n\nOne.\n\nTwo.\n\nThree.\n");
+    let new = format!("One.\n\nTwo.\n\nThree.\n\n{kept}\n");
+    let (_repo, rt) = rendered(&[&old, &new]);
+    assert_eq!(marks(&rt), (vec![], vec![]));
+    let page = rt.state.history.page_shown().unwrap().text();
+    assert_eq!(page.matches(kept).count(), 1);
+    assert_eq!(
+        element(&rt, "history-moved-0").label.as_deref(),
+        Some("Moved here")
+    );
+}
+
+#[test]
+fn one_version_alone_has_no_marks() {
     let (_repo, mut rt) = rendered(&[OLD, NEW]);
-    let parts = ["Read", "lamp", "The last line stays."];
-    let marked = parts.map(|part| placed(&rt, part));
-    // Against the note now, the same text has nothing to mark.
+    click(&mut rt, "history-git-0");
+    assert_eq!(marks(&rt), (vec![], vec![]));
+    assert_eq!(rt.state.history.page_shown().unwrap().text(), NEW);
+    assert!(keys(&rt, "history-change-").is_empty());
+    assert!(keys(&rt, "history-put-back-").is_empty());
+    assert!(keys(&rt, "history-edge-").is_empty());
+}
+
+#[test]
+fn comparing_with_the_same_text_marks_nothing() {
+    let (_repo, mut rt) = rendered(&[OLD, NEW]);
     click(&mut rt, "history-git-0");
     against_now(&mut rt);
     assert_eq!(marks(&rt), (vec![], vec![]));
@@ -210,7 +247,6 @@ fn marks_never_move_the_text() {
         element(&rt, "history-same").text.as_deref(),
         Some("Both have the same text.")
     );
-    assert_eq!(parts.map(|part| placed(&rt, part)), marked);
 }
 
 #[test]
@@ -238,11 +274,11 @@ fn two_rows_and_the_undo_tree_mark_the_newer_text() {
     click(&mut rt, "history-step-1");
     shift_click(&mut rt, "history-step-0");
     let (added, _) = marks(&rt);
-    assert_eq!(added, ["second. "]);
+    assert_eq!(added, ["second."]);
 }
 
 #[test]
-fn a_phrase_only_the_older_text_had_is_found_on_its_mark() {
+fn a_phrase_only_the_older_text_had_is_found_where_it_was() {
     let filler: String = (0..60).map(|i| format!("line {i}\n\n")).collect();
     let old = format!("{filler}the heron left\n");
     let new = format!("{filler}left\n");
@@ -253,11 +289,13 @@ fn a_phrase_only_the_older_text_had_is_found_on_its_mark() {
     click(&mut rt, "history-git-0");
     // A second frame draws what the first laid out.
     settle(&mut rt);
-    let note = element(&rt, &keys(&rt, "history-removal-")[0]).rect;
+    let text = rt.state.history.page_shown().unwrap().text();
+    let from = text.find("heron").unwrap();
+    let word = rt.text_range_rects(FIELD, from..from + 5)[0];
     let page = element(&rt, "history-rendered").rect;
     assert!(
-        note[1] >= page[1] && note[1] + note[3] <= page[1] + page[3],
-        "scrolled to: {note:?} in {page:?}"
+        word[1] >= page[1] && word[1] + word[3] <= page[1] + page[3],
+        "scrolled to: {word:?} in {page:?}"
     );
 }
 

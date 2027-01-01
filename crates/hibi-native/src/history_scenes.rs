@@ -238,19 +238,67 @@ pub fn compare_rendered_scene(s: &mut State) {
     choose(s, Choice::Rendered, None);
 }
 
-const MARKS_OLD: &str = "---\ntags: [field]\n---\n# Field notes\n\nA paragraph that will be dropped entirely.\n\nRead [the guide](https://example.com/old) before Zürich 東京 trips.\n\n- pack the lamp\n- charge the radio\n- old entry\n\n| Site | Depth |\n| --- | --- |\n| north | 4 |\n\n```rust\nlet depth = 4;\n```\n\n$$\nx^2 + y^2\n$$\n\nThe last line stays.\n";
-const MARKS_NEW: &str = "---\ntags: [field, cave]\n---\n## Field notes\n\nRead [the guide](https://example.com/new) before Zürich and 東京 trips.\n\n- pack the **lamp**\n- charge the radio\n\n| Site | Depth |\n| --- | --- |\n| north | 9 |\n\n```rust\nlet depth = 9;\n```\n\n$$\nx^2 + z^2\n$$\n\n---\n\nThe last line stays, mostly.\n";
+const WORDS_OLD: &str = "# Field notes\n\nThe tide came in a week later than the tables promised, and we waited for it on the wall.\n\nThey made and lost maps, as seasons came and went.\n\nGeometry proofs, waves and celestial mechanics filled every evening that spring.\n\nHave you ever seen a harbor empty out so quickly?\n\n## What was counted\n\nShe walked the flats at dawn.\n";
+const WORDS_NEW: &str = "# Field notes\n\nThe tide came in a month later than the tables promised, and we watched for it on the wall.\n\nThey made and lost friends, as they split the survey and the coast.\n\nMost nights went to arguing over which of the old soundings could still be trusted at all.\n\n*Have you ever seen a harbor empty out so quickly?*\n\n### What was counted\n\nShe walks the flats at dawn.\n";
 
-/// A capture of every kind of mark on the formatted page.
-pub fn marks_scene(s: &mut State) {
+const BLOCKS_OLD: &str = "# Field notes\n\nThe lamp lasts about four hours, so the north side is surveyed first and quickly.\n\nStart at the harbor steps.\n\nA second boat was booked and then cancelled when the weather turned.\n\nBring the long tape.\n";
+const BLOCKS_NEW: &str = "# Field notes\n\nStart at the harbor steps.\n\n## Before leaving\n\nCheck the tide table twice and write the turning time on the back of your hand.\n\nBring the long tape.\n\nThe lamp lasts about four hours, so the north side is surveyed first and quickly.\n";
+
+const KINDS_OLD: &str = "---\ntags: [field]\n---\n\n- pack the lamp\n- charge the radio\n- [ ] borrow waders\n- old entry\n\n| Site | Depth |\n| --- | --- |\n| north | 4 |\n";
+const CODE_OLD: &str = "```rust\nfn depth() -> u8 {\n    let tide = 4;\n    tide * 2\n}\n```\n\n$$\nx^2 + y^2\n$$\n\nRead [the guide](https://example.com/old) in Zürich.\n";
+const KINDS_NEW: &str = "---\ntags: [field, cave]\n---\n\n- pack the **lamp**\n- charge both radios\n- [x] borrow waders\n- a spare battery\n\n| Site | Depth |\n| --- | --- |\n| north | 9 |\n";
+const CODE_NEW: &str = "```rust\nfn depth() -> u8 {\n    let tide = 9;\n    tide * 2\n}\n```\n\n$$\nx^2 + z^2\n$$\n\nRead [the guide](https://example.com/new) in Zürich.\n";
+
+/// Two versions compared, formatted.
+fn pair_scene(s: &mut State, old: &str, new: &str) {
     let commits = [
-        ("2026-10-12T15:32:16-04:00", MARKS_OLD, "vault backup: 1"),
-        ("2026-10-13T22:59:34-04:00", MARKS_NEW, "vault backup: 2"),
+        (
+            "2026-10-12T15:32:16-04:00",
+            old,
+            "vault backup: 2026-10-12 15:32:16",
+        ),
+        (
+            "2026-10-13T22:59:34-04:00",
+            new,
+            "vault backup: 2026-10-13 22:59:34",
+        ),
     ];
     repository_scene(s, &commits, &[], None);
     select(s, 1, None);
     pick_second(s, timeline::Key::Moment(Target::Git(1)), None);
     choose(s, Choice::Rendered, None);
+}
+
+/// Edits of words, a rewritten paragraph and changes of formatting alone.
+pub fn words_scene(s: &mut State) {
+    pair_scene(s, WORDS_OLD, WORDS_NEW);
+}
+
+/// Blocks added, removed and moved.
+pub fn blocks_scene(s: &mut State) {
+    pair_scene(s, BLOCKS_OLD, BLOCKS_NEW);
+}
+
+/// Front matter, a list and a table.
+pub fn kinds_scene(s: &mut State) {
+    pair_scene(s, KINDS_OLD, KINDS_NEW);
+}
+
+/// Code, math and a link.
+pub fn code_scene(s: &mut State) {
+    pair_scene(s, CODE_OLD, CODE_NEW);
+}
+
+/// [`words_scene`] as source.
+pub fn words_source_scene(s: &mut State) {
+    words_scene(s);
+    choose(s, Choice::Source, None);
+}
+
+/// [`code_scene`] as source.
+pub fn code_source_scene(s: &mut State) {
+    code_scene(s);
+    choose(s, Choice::Source, None);
 }
 
 /// [`day_scene`] filtered to a phrase one version lost and the next got back.

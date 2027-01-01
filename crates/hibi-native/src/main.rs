@@ -19,9 +19,9 @@ mod frontmatter;
 mod frontmatter_panel;
 mod helix;
 mod history;
+mod history_compose;
 mod history_diff;
 mod history_list;
-mod history_marks;
 mod history_points;
 mod history_source;
 mod history_text;
@@ -486,7 +486,12 @@ fn app(mut state: State) -> App<State> {
             ("history-unfolded", history::unfolded_scene),
             ("history-rendered", history::rendered_scene),
             ("history-compare-rendered", history::compare_rendered_scene),
-            ("history-marks", history::marks_scene),
+            ("history-words", history::words_scene),
+            ("history-words-source", history::words_source_scene),
+            ("history-blocks", history::blocks_scene),
+            ("history-kinds", history::kinds_scene),
+            ("history-code", history::code_scene),
+            ("history-code-source", history::code_source_scene),
             ("history-passage", history::passage_scene),
             ("history-passage-light", |s| {
                 s.ui.forced = Some(DEFAULT_LIGHT);

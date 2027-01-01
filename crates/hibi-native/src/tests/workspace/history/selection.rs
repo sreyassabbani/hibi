@@ -121,9 +121,9 @@ fn only_the_moments_that_changed_the_passage_are_listed_and_it_shows_alone() {
     assert_eq!(
         rt.state
             .history
-            .page_marks()
-            .map(|(text, _)| text.to_owned()),
-        Some(PASSAGE.to_owned())
+            .page_shown()
+            .map(|page| page.text().to_owned()),
+        Some("The cat dog sat on the mat rug.".to_owned())
     );
 }
 
@@ -330,8 +330,8 @@ fn a_part_of_code_math_or_a_table_is_rendered_as_it_is_there() {
         let page = rt
             .state
             .history
-            .page_marks()
-            .map(|(text, _)| text.to_owned());
+            .page_shown()
+            .map(|page| page.text().to_owned());
         assert_eq!(page.as_deref(), Some(rendered));
         show_as(&mut rt, "source");
         press(&mut rt, Key::Escape);

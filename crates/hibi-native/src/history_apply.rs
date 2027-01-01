@@ -19,14 +19,28 @@ fn named(panel: &Panel, key: Key<Target>) -> Option<(u64, Arc<str>)> {
     Some((moment.time, moment.text.clone()?))
 }
 
-/// Puts back change `at` of the shown diff.
+/// Puts back change `at` of the line diff.
 pub(super) fn apply(s: &mut State, at: usize, tx: &mut Tx) {
+    put_back(s, at, false, tx);
+}
+
+/// Puts back change `at` of the formatted page.
+pub(super) fn apply_page(s: &mut State, at: usize, tx: &mut Tx) {
+    put_back(s, at, true, tx);
+}
+
+fn put_back(s: &mut State, at: usize, page: bool, tx: &mut Tx) {
     let now = s.history.now();
     let Some(panel) = &mut s.history.panel else {
         return;
     };
     // A button that can't be used has been asked about, so it shows as off.
-    let Some((block, (range, with))) = panel.diff.point_at(at) else {
+    let changes = if page {
+        &mut panel.page
+    } else {
+        &mut panel.diff
+    };
+    let Some((block, (range, with))) = changes.point_at(at) else {
         return;
     };
     let index = panel.note;

@@ -1,6 +1,6 @@
 //! Headings and inline syntax: emphasis, code, links, wikilinks and escapes.
 
-use rune::{Span, SpanStyle};
+use rune::Span;
 
 use super::{Action, Ctx, EM, Hit, heading_level, heading_size, mark_bg, mark_ink};
 use crate::color;
@@ -24,9 +24,7 @@ impl Ctx<'_> {
         let window = &self.out.window;
         if window.touches(range.clone()) || !top || !window.one_line(&self.src[range.clone()], size)
         {
-            self.out
-                .spacing
-                .push(SpanStyle::new(range.start, range.end).letter_spacing(-0.02 * size));
+            self.out.spacing.push((range.clone(), -0.02 * size));
         }
     }
 

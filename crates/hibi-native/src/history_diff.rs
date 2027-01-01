@@ -239,6 +239,20 @@ impl Diff {
         }
     }
 
+    /// Takes changes found some other way than by the diff's lines, between the same texts
+    /// as [`Self::compare`].
+    pub fn compare_blocks(&mut self, blocks: Vec<Block>, base: &str, shown: &str, now: Arc<str>) {
+        self.changes = blocks
+            .into_iter()
+            .map(|block| Change { block, edit: None })
+            .collect();
+        self.sides = [base.into(), shown.into(), now];
+        let under = self.pointed.as_ref();
+        if let Some(at) = self.changes.iter().position(|c| under == Some(&c.block)) {
+            self.point_at(at);
+        }
+    }
+
     /// Works out the edit of change `at`, for the pointer or the keyboard on it. Returns it
     /// with its block, if there is one.
     pub fn point_at(&mut self, at: usize) -> Option<(Block, Edit)> {
@@ -682,7 +696,7 @@ fn mix_srgb(under: Rgba8, top: Rgba8, amount: f32) -> Rgba8 {
     }
 }
 
-fn blend(under: Color, top: Color, amount: f32) -> Color {
+pub(crate) fn blend(under: Color, top: Color, amount: f32) -> Color {
     let a = top.a * amount;
     let mix = |under: f32, top: f32| under + (top - under) * a;
     Color {

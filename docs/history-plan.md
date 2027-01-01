@@ -41,14 +41,35 @@ The page / source control is the only switch, and it is remembered.
 
 - **One version**: a plain page. As source it is Markdown colored as the editor colors source,
   with line numbers.
-- **Two**: as source, the line diff; formatted, the newer text marked from that diff. Green is
-  the newer text and red the older, everywhere. Unmodified lines fold, with a button that keeps
-  them showing (source only).
+- **Two**: as source, the line diff, where unmodified lines fold, with a button that keeps them
+  showing; formatted, one page of both versions (below). Green is the newer text and red the
+  older, everywhere.
 - The footer's caption is the version's date and word count, or `older → newer`, beside the
   counts of added and removed lines. Until two rows have been compared once (kept as state, not a
   setting), one version's caption is followed by `⇧ click another to compare`.
 - **Restore** brings back what is on screen, so it is off while two are compared. It names its
   version: `Restore Oct 13`.
+
+## The formatted comparison
+
+The page is built from both versions' parsed blocks, aligned, never by splicing Markdown.
+
+- Removed words stay in place, struck through in soft red; added words are tinted green, and
+  underlined too where the tint is too faint on the colorscheme.
+- Word by word, cleaned up: changes kept apart by at most two short words (8 characters) or by
+  punctuation join into one old phrase then one new one. A word is cut only where just its
+  ending changed, and a hyphenated word is replaced whole.
+- A paragraph, heading, item or row is **rewritten**, old whole then new whole, when it has six
+  words or more and under 40% of them were kept, or under 55% with changes in more than one
+  place per four words.
+- New and removed blocks get the light green background with an edge, or are struck and soft.
+- A paragraph of eight words or more that only moved is shown once, marked `moved`. It has no put-back button
+  here; the source view has them.
+- Writing that only looks different is tinted lightly and names what changed in a tooltip.
+- Math, tables, images, embeds, HTML and front matter show the old block, then the new one. Code
+  blocks are compared by line. Text that can't be shown in halves falls back to the same.
+- **Invariant:** the page without what is shown as added reads as the older version, and without
+  what is shown as removed as the newer one. Random edits test it.
 
 ## Filtering and lost text
 

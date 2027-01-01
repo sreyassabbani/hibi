@@ -14,6 +14,7 @@ mod inline;
 #[cfg(test)]
 mod runtime_tests;
 mod source;
+mod splice;
 mod tables;
 pub mod task;
 #[cfg(test)]
@@ -88,7 +89,8 @@ pub struct Preview {
     pub concealed: Vec<Range<usize>>,
     pub replacements: Vec<(Range<usize>, String)>,
     pub styles: Vec<Span>,
-    pub spacing: Vec<SpanStyle>,
+    /// Letter spacing, by range.
+    pub spacing: Vec<(Range<usize>, f32)>,
     pub strikes: Vec<(usize, usize, Option<Color>)>,
     pub fills: Vec<LineFill>,
     pub gaps: Vec<Gap>,
@@ -469,11 +471,18 @@ impl Preview {
             .retain(|fill| window.touches(fill.start as usize..fill.end as usize));
     }
 
+    /// Draws `child` in a space of its own below the line that holds byte `at`.
+    pub fn below(&mut self, at: usize, child: El, name: impl Hash) {
+        self.widgets.push(Widget::below(at, child, name));
+        // Widgets are added top to bottom.
+        self.widgets.sort_by_key(|widget| widget.at);
+    }
+
     /// Offers every widget's edge to `edge`, with the source the widget stands for, and draws what
     /// it gives back over the widget's left side, moving nothing. Returns those sources.
     pub fn edge_widgets(
         &mut self,
-        mut edge: impl FnMut(&Range<usize>) -> Option<El>,
+        mut edge: impl FnMut(&Range<usize>) -> Option<(El, f32)>,
     ) -> Vec<Range<usize>> {
         let mut covered = Vec::new();
         for widget in &mut self.widgets {
@@ -483,9 +492,10 @@ impl Preview {
                 continue;
             };
             let range = from..widget.at;
-            if let Some(bar) = edge(&range) {
+            if let Some((bar, opacity)) = edge(&range) {
                 let top = if widget.over { -LINE } else { 0.0 };
                 let child = std::mem::replace(&mut widget.child, el());
+                let child = col().w_full().opacity(opacity).child(child);
                 widget.child = col().w_full().child(child).child(bar.pin(
                     Some(-10.0),
                     Some(top),
@@ -542,7 +552,9 @@ impl Preview {
             .line_layouts(layouts)
             .line_fills(self.fills)
             .strikes(self.strikes)
-            .span_styles(self.spacing)
+            .span_styles(self.spacing.into_iter().map(|(range, points)| {
+                SpanStyle::new(range.start, range.end).letter_spacing(points)
+            }))
             .conceal(self.concealed)
             .replace_ranges(self.replacements)
             .spans(self.styles)

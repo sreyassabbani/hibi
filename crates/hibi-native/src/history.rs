@@ -45,9 +45,10 @@ pub(crate) use compare::pick_second;
 pub(crate) use find::Hit;
 use preview::refresh;
 pub use scenes::{
-    compare_rendered_scene, compare_scene, day_scene, git_scene, marks_scene,
-    passage_rendered_scene, passage_scene, points_scene, put_back_scene, rendered_scene,
-    search_scene, source_scene, steps_scene, timeline_scene, unfolded_scene,
+    blocks_scene, code_scene, code_source_scene, compare_rendered_scene, compare_scene, day_scene,
+    git_scene, kinds_scene, passage_rendered_scene, passage_scene, points_scene, put_back_scene,
+    rendered_scene, search_scene, source_scene, steps_scene, timeline_scene, unfolded_scene,
+    words_scene, words_source_scene,
 };
 pub(crate) use selection::{menu as selection_menu, selected};
 pub(crate) use tips::scrolled as tip_scrolled;
@@ -175,6 +176,11 @@ struct Panel {
     /// Set until Git's commits come, when History is to open on the note against its last backup.
     against_backup: bool,
     diff: history_diff::Diff,
+    /// The changes of the formatted page.
+    page: history_diff::Diff,
+    /// Whether the formatted page is wanted, and the colors it is read with.
+    rendered: bool,
+    colors: Colors,
     /// The version's source, when it is shown alone.
     plain: Option<history_source::Plain>,
     /// What the filter found in the versions' texts.
@@ -648,6 +654,9 @@ fn new_panel(s: &State, index: usize) -> Panel {
         compared: false,
         against_backup: false,
         diff: history_diff::Diff::default(),
+        page: history_diff::Diff::default(),
+        rendered: false,
+        colors: s.ui.scheme(false).colors,
         plain: None,
         find: find::Find::default(),
         found_row: None,
@@ -1215,6 +1224,12 @@ fn point_at(s: &mut State, change: usize) {
     }
 }
 
+fn point_at_page(s: &mut State, change: usize) {
+    if let Some(panel) = &mut s.history.panel {
+        panel.page.point_at(change);
+    }
+}
+
 fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
     let muted = color(theme.muted);
     let message = |copy: &str| {
@@ -1235,11 +1250,11 @@ fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
     let rendered = controls::shown(s, panel) == Show::Rendered;
     let page = |version, same| {
         let page = history_view::Page {
-            diff: &panel.diff,
+            changes: &panel.page,
             same,
             note: panel.note,
-            put: apply::apply,
-            point: point_at,
+            put: apply::apply_page,
+            point: point_at_page,
         };
         history_view::page(s, version, page, theme, k)
     };

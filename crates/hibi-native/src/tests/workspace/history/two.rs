@@ -111,7 +111,7 @@ fn shift_click_compares_two_rows_older_to_newer_in_either_order() {
 }
 
 #[test]
-fn rendered_and_source_show_the_newer_of_two_and_keep_comparing() {
+fn rendered_and_source_both_show_what_changed_and_keep_comparing() {
     let (_repo, mut rt) = opened();
     click(&mut rt, "history-git-3");
     shift_click(&mut rt, "history-git-1");
@@ -119,11 +119,10 @@ fn rendered_and_source_show_the_newer_of_two_and_keep_comparing() {
         show_as(&mut rt, name);
         assert_eq!(pressed(&rt), [name]);
         assert_eq!(chosen(&rt), ["history-git-1", "history-git-3"]);
-        assert!(preview_text(&rt).contains("count four"), "{name}");
-        // The page holds the newer text; the diff, the older one beside it.
-        assert_eq!(
-            preview_text(&rt).contains("count two"),
-            name == "source",
+        // Both versions' words are there, the old one struck or on its own line.
+        let preview = preview_text(&rt);
+        assert!(
+            preview.contains("two") && preview.contains("four"),
             "{name}"
         );
         assert_rail(&rt, "history-git-1", "history-git-3");
