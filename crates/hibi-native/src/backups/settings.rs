@@ -8,6 +8,7 @@ use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{Button, Kit, SegmentedControl, Switch, TextInput};
 
 use super::words;
+use crate::prefs::workspace_key;
 use crate::session::State;
 use crate::settings::nest::{child, child_with_detail, nested};
 use crate::settings::{change, detail_text, setting};
@@ -157,7 +158,11 @@ fn interval(s: &State, path: &Path, theme: &Colors, k: &Kit) -> El {
     .label(ui::case(low, "How often"))
     .fit()
     .on_pick(move |s: &mut State, i: usize, _: &mut Tx| {
-        let minutes = INTERVALS.get(i).copied().filter(|&m| m != 30);
+        // The default is left unsaid, unless the config file says a value to set again.
+        let key = workspace_key(&target);
+        let workspaces = &s.ui.prefs.workspaces;
+        let stated = workspaces.config_value(&key, "backupMinutes").is_some();
+        let minutes = INTERVALS.get(i).copied().filter(|&m| m != 30 || stated);
         if change(s, |prefs| {
             prefs.edit_workspace(&target, |w| w.backup_minutes = minutes);
         }) {

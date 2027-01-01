@@ -1394,3 +1394,43 @@ fn a_backup_comes_due_and_runs_in_a_window_left_alone() {
     assert_ne!(world.head(), head, "nothing ran");
     assert_eq!(world.remote_head(), world.head());
 }
+
+#[test]
+fn picking_the_config_files_interval_again_ends_the_change() {
+    for stated in [30, 15] {
+        let world = World::new();
+        world.not_due();
+        let root = world.vault.canonicalize().unwrap();
+        let config = world.home.join("config.json");
+        let said = serde_json::json!({ "workspaces": { root.to_str().unwrap(): {
+            "backups": true, "backupMinutes": stated,
+        } } });
+        write(&config, &said.to_string());
+        let mut state = State::load(None).unwrap();
+        state.use_prefs(crate::prefs::Prefs::load_with(
+            Some(world.home.join("app/preferences.json")),
+            crate::prefs::read_config(Some(&config), None),
+        ));
+        for (key, value) in environment(&world.home) {
+            state.backups.env.push((key.into(), value.into()));
+        }
+        state.open_workspace(&world.vault).unwrap();
+        let mut rt = runtime(state);
+        crate::backups::settings::open(&mut rt.state, root.clone(), &mut Default::default());
+        settle(&mut rt);
+        let (first, back) = if stated == 30 {
+            ("15 min", "30 min")
+        } else {
+            ("30 min", "15 min")
+        };
+        click_label(&mut rt, first);
+        settle(&mut rt);
+        assert_eq!(rt.state.ui.prefs.differences().len(), 1, "{stated}");
+        let minutes = if stated == 30 { 15 } else { 30 };
+        assert_eq!(world.status().unwrap().interval, minutes * 60, "{stated}");
+        click_label(&mut rt, back);
+        settle(&mut rt);
+        assert!(rt.state.ui.prefs.differences().is_empty(), "{stated}");
+        assert_eq!(world.status().unwrap().interval, stated * 60, "{stated}");
+    }
+}
