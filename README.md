@@ -54,6 +54,25 @@ the installer puts Hibi Native in your user Applications folder, with `hibi-back
 
 start typing, open a file, or open a folder as a workspace. **back up your notes first**, this is early software.
 
+### with nix
+
+the flake has the app and a home manager module, with every setting as a typed option:
+
+```nix
+inputs.hibi.url = "github:sreyassabbani/hibi/native-port";
+```
+
+```nix
+imports = [ inputs.hibi.homeModules.default ];
+programs.hibi = {
+  enable = true;
+  settings.colorscheme.dark = "catppuccin-frappe";
+  workspaces."~/notes" = { backups = true; backupsWhenClosed = true; };
+};
+```
+
+[hibi with nix](docs/nix.md) has the rest.
+
 hibi uses these when they're installed, and finds them by itself:
 
 - [typst](https://typst.app) for `.typ` documents and `typst` blocks

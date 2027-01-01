@@ -29,21 +29,8 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/HibiNative.icns"
 
-cat > "$bundle/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleIdentifier</key><string>$bundle_id</string>
-    <key>CFBundleName</key><string>Hibi Native</string>
-    <key>CFBundleDisplayName</key><string>Hibi Native</string>
-    <key>CFBundleExecutable</key><string>hibi-native</string>
-    <key>CFBundleIconFile</key><string>HibiNative.icns</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>
-PLIST
+# The same as the Nix package's.
+cp nix/Info.plist "$bundle/Contents/Info.plist"
 
 plutil -lint "$bundle/Contents/Info.plist"
 # What is inside is signed before the app around it.

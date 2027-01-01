@@ -75,7 +75,9 @@ range, a one-line description, what it applies to, where it travels and whether 
 Reading, writing, the config file's checks and the published schema come from that table. A test fails
 when the committed schema (`nix/options.json`) no longer matches it. After changing a setting:
 
-    HIBI_WRITE_SCHEMA=1 cargo test --release -p hibi-native schema
+    HIBI_WRITE_SCHEMA=1 cargo test --release --workspace
+
+That also writes the reference in `docs/nix.md` and the copied examples in `nix/`.
 
 The justfile recipes stay settings a folder may set: a recipe runs only when the person runs it.
 
@@ -152,15 +154,27 @@ folder leaves launchd alone and says why.
 
 ## Nix
 
-A flake at the repository's root:
+A flake at the repository's root, described for its users in [Hibi with Nix](nix.md).
 
-- `packages`: `hibi` (the app, if it builds under Nix) and `hibi-backup`.
-- `homeModules.default`: `programs.hibi` with `enable`, `package`, `settings`, and `workspaces.<path>` holding
-  that workspace's settings. Options are generated from `nix/options.json`, so a wrong key or value fails the build
-  with the setting's description. It writes `~/.config/hibi/config.json`, and a workspace that states `backupsWhenClosed` adds the launchd job. The module's job should run `hibi-backup --closed`: the app sees it covers everything and adds none.
-- **Copy as Nix** in Settings copies what differs from the defaults as a `programs.hibi` block (and
-  **Copy as JSON** for a config file without Nix). The list of differences from the config file has both,
-  for exactly those.
+- `packages`: `hibi`, the app with `hibi-backup` inside, and `hibi-backup` alone. Both build in
+  Nix: the bundle is signed ad hoc by `rcodesign`, and the icon made by `libicns`. The toolchain is
+  Rune's, from rust-overlay, since no nixpkgs release for Intel has it.
+- `homeModules.default` (and `homeManagerModules`): `programs.hibi` with `package`, `settings` and
+  `workspaces.<folder>`, generated from `nix/options.json` at evaluation, so the module needs no
+  edit for a new setting. Unset options are `null` and are not written; `null` in `config.json`
+  states nothing either, so that a copied `null` means the same in both. An unknown name is caught
+  by a `freeformType` that suggests the right one. With nothing stated there is no `config.json`.
+- A workspace that states `backupsWhenClosed` adds the job, which runs `hibi-backup --closed` from
+  the store. It covers every folder whose settings ask, so the app adds none, and its switch and
+  Settings' Backups switch still decide. `backup.pullAtLogin` adds a second job with `--pull`,
+  which runs whether or not a backup is due and counts as keeping nothing backed up.
+- **Copy as Nix** and **Copy as JSON** (`hibi_workspace::settings::export`): the differences from
+  the config file, or everything that isn't a default, except state and what a folder keeps. Folders
+  are spelled as the config file spells them, else from `~/`.
+- `nix flake check` evaluates the module against a stand-in for Home Manager, without building the
+  app, and compares what it writes from `nix/copied.nix` with `nix/copied.json`, both written by the
+  app's tests. It also fails when Cargo.toml's Rune revision isn't the one `nix/shared.nix` holds
+  the hash of.
 
 A workspace has no flake or devenv of its own: those set up a shell, which an app opened from the Dock never
 sees, and a folder must not choose what runs. Pinning a compiler for one folder may come later, with the

@@ -323,8 +323,9 @@ left out and never saved. [The plan](settings-plan.md#connecting-to-a-remote) li
 Turn on **Keep backing up when Hibi is closed** on the workspace's page, and macOS runs the
 `hibi-backup` inside the app. It appears once in System Settings under Login Items, and logs to
 `~/Library/Logs/Hibi/backup.log`. Turning it off, turning backups off or removing the workspace
-from your list stops it. If another launchd job already backs the folder up, such as one from Nix,
-the row says which and Hibi adds nothing. It needs the installed app.
+from your list stops it. If another launchd job already backs the folder up, the row says which and
+Hibi adds nothing. One that reads your settings, such as the [Nix module](#nix)'s, does what the
+switch says. It needs the installed app.
 
 ### Without Hibi open
 
@@ -358,7 +359,8 @@ with your own paths, and `launchctl load` it:
     </dict></plist>
 
 A second job with `RunAtLoad` and `--pull` brings the other computer's work in
-at login. It reads your config file and Hibi's preferences, so the interval and
+at login (`hibi-backup --closed --pull` does it for every folder that is backed up while Hibi is
+closed). It reads your config file and Hibi's preferences, so the interval and
 committer match the app, and `--committer "Name <email>"` overrides the latter. With `--due` it
 does nothing for a folder whose backups you turned off; one you never set up runs every 30 minutes. It backs up what is saved to disk, not what
 is only typed. `hibi-backup --help` lists the exit codes, and
@@ -515,8 +517,18 @@ value for it changes. Such a row has an icon that goes back to the file, and Set
 many differ, with a list. If the file can't be read, a notice names the line and Hibi keeps the
 last good values. An unknown name or a wrong value is ignored and named in Settings.
 
+**Settings → General → Config file** copies every setting that isn't a default, as Nix or as JSON,
+and the list of differences copies just those. Paste them into your file and they leave the list.
+
 **Settings → General → Backups → committer** (or `backups.committer`) is the name and email
 backups commit under. Empty uses each repository's own.
+
+## Nix
+
+The repository is a flake with the app, `hibi-backup` and a Home Manager module, `programs.hibi`.
+It writes only the settings you state into `config.json`, fails the build on a wrong name or value,
+and declares the backup job for folders that state `backupsWhenClosed`. [Hibi with Nix](nix.md)
+has the whole of it.
 
 ## Workspace tools
 
