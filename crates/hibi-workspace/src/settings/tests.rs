@@ -800,3 +800,148 @@ fn what_is_copied_as_nix_says_what_is_copied_as_json() {
         assert_eq!(kept, now, "nix/{name} is out of date");
     }
 }
+
+/// One setting as the plan has it: what was chosen, and a change made over the file.
+#[derive(Clone, Default)]
+struct Model {
+    chosen: Option<u64>,
+    over: Option<(u64, u64)>,
+}
+
+impl Model {
+    fn effective(&self, file: Option<u64>, default: u64) -> u64 {
+        self.over
+            .map(|(_, yours)| yours)
+            .or(file)
+            .or(self.chosen)
+            .unwrap_or(default)
+    }
+
+    fn choose(&mut self, value: u64, file: Option<u64>, default: u64) {
+        if value == self.effective(file, default) {
+            return;
+        }
+        match file {
+            Some(stated) => self.over = (value != stated).then_some((stated, value)),
+            None => {
+                self.over = None;
+                self.chosen = (value != default).then_some(value);
+            }
+        }
+    }
+
+    fn file_says(&mut self, file: Option<u64>, default: u64) {
+        match (self.over, file) {
+            (Some((over, _)), Some(new)) if over != new => self.over = None,
+            (Some((_, yours)), None) => {
+                self.over = None;
+                self.chosen = (yours != default).then_some(yours);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Choices in Settings, edits of the config file and relaunches, in random order.
+#[test]
+fn whatever_happens_in_whatever_order_the_last_word_wins() {
+    let mut state = 0x1234_5678_9abc_def1u64;
+    let mut roll = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    // 0 padding, 1 lowercase, and of the workspace 2 backups, 3 minutes, 4 daily notes.
+    let defaults = [Editor::DEFAULT_PADDING, 0, 0, 30, 0];
+    let pick = |i: usize, n: u64| match i {
+        0 => [8, 12, Editor::DEFAULT_PADDING][n as usize % 3],
+        3 => [15, 30, 60][n as usize % 3],
+        _ => n % 2,
+    };
+    for run in 0..80 {
+        let mac = Mac::new();
+        let mut file: [Option<u64>; 5] = [None; 5];
+        let mut model: [Model; 5] = Default::default();
+        let mut log = Vec::new();
+        let config = |mac: &Mac, file: &[Option<u64>; 5]| {
+            let mut root = serde_json::Map::new();
+            if let Some(v) = file[0] {
+                root.insert("editor".into(), json!({ "padding": v }));
+            }
+            if let Some(v) = file[1] {
+                root.insert("window".into(), json!({ "lowercaseUi": v == 1 }));
+            }
+            let mut here = serde_json::Map::new();
+            if let Some(v) = file[2] {
+                here.insert("backups".into(), (v == 1).into());
+            }
+            if let Some(v) = file[3] {
+                here.insert("backupMinutes".into(), v.into());
+            }
+            if let Some(v) = file[4] {
+                here.insert("dailyNotes".into(), (v == 1).into());
+            }
+            if !here.is_empty() {
+                let folders = json!({ mac.notes().to_str().unwrap(): here });
+                root.insert("workspaces".into(), folders);
+            }
+            mac.config(Value::Object(root))
+        };
+        let mut settings = mac.load(config(&mac, &file));
+        for step in 0..30 {
+            match roll(6) {
+                0 => {
+                    let i = roll(5) as usize;
+                    // `backupMinutes` unset and 30 are told apart only by the file.
+                    file[i] = (roll(3) != 0).then(|| pick(i, roll(6)));
+                    model[i].file_says(file[i], defaults[i]);
+                    log.push(format!("file[{i}] = {:?}", file[i]));
+                    settings.set_config(config(&mac, &file));
+                }
+                1 => {
+                    log.push("relaunch".into());
+                    settings = mac.load(config(&mac, &file));
+                }
+                _ => {
+                    let i = roll(5) as usize;
+                    let value = pick(i, roll(6));
+                    log.push(format!("choose[{i}] = {value}"));
+                    model[i].choose(value, file[i], defaults[i]);
+                    match i {
+                        0 => settings.editor.padding = value,
+                        1 => settings.lowercase_ui = value == 1,
+                        _ => settings.edit_workspace(&mac.notes(), |w| match i {
+                            2 => w.backups = value == 1,
+                            // As the picker writes it: 30 is left out only where no file
+                            // states another.
+                            3 => {
+                                let said = value != 30 || file[3].is_some();
+                                w.backup_minutes = said.then_some(value as u32);
+                            }
+                            _ => w.daily_notes = value == 1,
+                        }),
+                    }
+                    settings.save().unwrap();
+                }
+            }
+            let here = settings.workspace_prefs(&mac.notes());
+            let got = [
+                settings.editor.padding,
+                settings.lowercase_ui.into(),
+                here.backups.into(),
+                here.backup_minutes.map_or(30, u64::from),
+                here.daily_notes.into(),
+            ];
+            for i in 0..5 {
+                let want = model[i].effective(file[i], defaults[i]);
+                assert_eq!(
+                    got[i],
+                    want,
+                    "run {run} step {step}, setting {i}:\n{}",
+                    log.join("\n")
+                );
+            }
+        }
+    }
+}
