@@ -1,13 +1,12 @@
-//! The footer's two choices, each a segmented control of icons: what the preview compares, and
-//! how it shows that. Neither changes the other. Drawn as Rune Kit's segmented control, at the
-//! footer's size and with Hibi's tooltips, on its headless primitive.
+//! The footer's choice of how to show a version, formatted or as source: a segmented control of
+//! icons. Drawn as Rune Kit's segmented control, at the footer's size and with Hibi's tooltips,
+//! on its headless primitive.
 
 use rune::{El, Icon, Shadow, Tx, el, icon, row};
 use rune_headless::{Segmented, SegmentedItem};
 use rune_kit::Kit;
 
 use super::{Panel, preview::refresh, tips};
-use crate::history_timeline::Mode as Compare;
 use crate::history_view::Show;
 use crate::{State, icons, ui};
 
@@ -21,8 +20,6 @@ const INNER: f32 = HEIGHT - 2.0 * INSET;
 /// One segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
-    Consecutive,
-    Net,
     Rendered,
     Source,
 }
@@ -31,18 +28,6 @@ impl Choice {
     /// The segment's key, name, icon and the icon's size. The sizes even out what each draws.
     pub(super) fn button(self) -> (&'static str, &'static str, &'static Icon, f32) {
         match self {
-            Self::Consecutive => (
-                "history-show-this-edit",
-                "Consecutive diff",
-                &icons::SMALL_DELTA,
-                16.0,
-            ),
-            Self::Net => (
-                "history-show-since-then",
-                "Net diff",
-                &icons::TRIANGLE,
-                13.0,
-            ),
             Self::Rendered => ("history-show-rendered", "Rendered", &icons::FILE_TEXT, 14.0),
             Self::Source => ("history-show-source", "Source", &icons::CODE, 15.0),
         }
@@ -59,77 +44,34 @@ pub(super) fn shown(s: &State, panel: &Panel) -> Show {
 }
 
 pub(super) fn choose(s: &mut State, choice: Choice, tx: Option<&mut Tx>) {
-    let Some(panel) = &mut s.history.panel else {
+    if s.history.panel.is_none() {
         return;
-    };
-    match choice {
-        Choice::Consecutive | Choice::Net => {
-            // Asking what changed in one row ends a comparison of two.
-            panel.second = None;
-            s.history.compare = if choice == Choice::Net {
-                Compare::SinceThen
-            } else {
-                Compare::ThisEdit
-            };
-        }
-        Choice::Rendered => s.history.show = Show::Rendered,
-        Choice::Source => s.history.show = Show::Source,
     }
+    s.history.show = match choice {
+        Choice::Rendered => Show::Rendered,
+        Choice::Source => Show::Source,
+    };
     refresh(s, tx);
 }
 
 /// Whether `tx`'s keyboard is on one of the footer's or header's segmented controls, whose
 /// arrows are theirs.
 pub(super) fn focused(tx: &Tx) -> bool {
-    ["history-compare", "history-show", "history-mode"]
+    ["history-show", "history-mode"]
         .iter()
         .any(|key| tx.focus_within(*key))
 }
 
-/// The two controls, side by side.
-pub(super) fn view(s: &State, panel: &Panel, k: &Kit) -> El {
+/// The control, for a note that can be rendered.
+pub(super) fn view(s: &State, panel: &Panel, k: &Kit) -> Option<El> {
     let lower = s.ui.prefs.lowercase_ui;
-    // Two rows compared are neither one's edit nor what came since.
-    let comparing = panel.second.is_some();
-    let compare = panel.second.is_none().then(|| match s.history.compare {
-        Compare::ThisEdit => Choice::Consecutive,
-        Compare::SinceThen => Choice::Net,
-    });
-    let group = |key, label, choices: [Choice; 2], chosen| {
-        control(
-            key,
-            ui::case(lower, label),
-            choices,
-            chosen,
-            comparing,
-            lower,
-            k,
-        )
-    };
-    let show = s.notes[panel.note].is_formatted().then(|| {
+    s.notes[panel.note].is_formatted().then(|| {
         let chosen = match shown(s, panel) {
             Show::Rendered => Choice::Rendered,
             Show::Source => Choice::Source,
         };
-        group(
-            "history-show",
-            "Show as",
-            [Choice::Rendered, Choice::Source],
-            Some(chosen),
-        )
-    });
-    // Keyed: what stands before it in the footer comes and goes, and focus must stay.
-    row()
-        .key("history-controls")
-        .gap(6.0)
-        .center_y()
-        .child(group(
-            "history-compare",
-            "Compare with",
-            [Choice::Consecutive, Choice::Net],
-            compare,
-        ))
-        .children(show)
+        control(chosen, lower, k)
+    })
 }
 
 fn ring(color: rune::Color) -> Shadow {
@@ -140,15 +82,9 @@ fn ring(color: rune::Color) -> Shadow {
     }
 }
 
-fn control(
-    key: &'static str,
-    label: String,
-    choices: [Choice; 2],
-    chosen: Option<Choice>,
-    comparing: bool,
-    lower: bool,
-    k: &Kit,
-) -> El {
+fn control(chosen: Choice, lower: bool, k: &Kit) -> El {
+    let key = "history-show";
+    let choices = [Choice::Rendered, Choice::Source];
     let radius = k.radius.md;
     // The thumb stands above its track: the page's colour where that is the lighter of the two,
     // as in a light theme, and the selection's fill where it isn't.
@@ -157,7 +93,7 @@ fn control(
     } else {
         k.c.pressed
     };
-    let at = choices.iter().position(|&choice| chosen == Some(choice));
+    let at = choices.iter().position(|&choice| chosen == choice);
     let mut track = row()
         .key(key)
         .h(HEIGHT)
@@ -181,7 +117,7 @@ fn control(
     }
     let items = choices.map(|choice| {
         let (id, name, glyph, size) = choice.button();
-        let on = chosen == Some(choice);
+        let on = chosen == choice;
         let mut segment = row()
             .key(id)
             .size(SEGMENT, INNER)
@@ -198,12 +134,12 @@ fn control(
         }
         let segment = k.focus_ring(segment, 2.0, -2.0);
         SegmentedItem::new(id, ui::case(lower, name))
-            .description(tips::description(choice, comparing, lower))
+            .description(tips::description(choice, lower))
             .visual(tips::explain(segment, choice))
             .on_select_tx(move |s: &mut State, tx: &mut Tx| choose(s, choice, Some(tx)))
     });
     Segmented::new(key)
-        .label(label)
+        .label(ui::case(lower, "Show as"))
         .selected_opt(at)
         .container(track)
         .items(items)

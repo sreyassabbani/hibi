@@ -26,16 +26,15 @@ fn put(rt: &mut Runtime<State>, at: usize) {
     click(rt, &key);
 }
 
-/// History open on the first commit of `old`, with the note now `now`, in `mode` (1 or 2).
-fn opened(old: &str, now: &str, mode: char) -> (Repo, Runtime<State>) {
+/// History comparing the one commit, of `old`, with the note now, `now`.
+fn opened(old: &str, now: &str) -> (Repo, Runtime<State>) {
     let repo = Repo::new();
     repo.backup("2025-03-01T10:00:00", old);
     repo.write(now);
     let mut rt = repo.open();
     show(&mut rt);
     click(&mut rt, "history-git-0");
-    self::mode(&mut rt, mode);
-    settle(&mut rt);
+    against_now(&mut rt);
     (repo, rt)
 }
 
@@ -54,7 +53,7 @@ const NOW: &str = "ONE\n\nkeep a\nkeep b\nkeep c\nkeep d\nkeep e\nkeep f\nTWO\n"
 
 #[test]
 fn a_button_puts_one_change_back_and_the_panel_stays() {
-    let (_repo, mut rt) = opened(OLD, NOW, '2');
+    let (_repo, mut rt) = opened(OLD, NOW);
     let labels: Vec<_> = buttons(&rt)
         .iter()
         .map(|(key, on)| (element(&rt, key).label.unwrap(), *on))
@@ -74,14 +73,13 @@ fn a_button_puts_one_change_back_and_the_panel_stays() {
     assert_eq!(text(&rt), NOW.replace("ONE", "one"));
     assert!(rt.state.history.open());
     assert!(rt.find("history-error").is_none());
-    assert_eq!(chosen(&rt), ["history-git-0"]);
+    assert_eq!(chosen(&rt), ["history-now", "history-git-0"]);
     assert_eq!(buttons(&rt).len(), 1);
-    assert!(!element(&rt, "history-restore").disabled);
+    assert!(element(&rt, "history-restore").disabled);
     // A second one, without opening History again.
     put(&mut rt, 0);
     assert_eq!(text(&rt), OLD);
-    assert!(element(&rt, "history-restore").disabled);
-    assert_eq!(preview_text(&rt), "The text is the same as now.");
+    assert_eq!(preview_text(&rt), "Both have the same text.");
     // Each is one step, and closing keeps the way back.
     close(&mut rt);
     undo(&mut rt);
@@ -94,8 +92,10 @@ fn a_button_puts_one_change_back_and_the_panel_stays() {
 
 #[test]
 fn restore_still_works_after_a_change_is_put_back() {
-    let (_repo, mut rt) = opened(OLD, NOW, '2');
+    let (_repo, mut rt) = opened(OLD, NOW);
     put(&mut rt, 1);
+    // Restore brings back the version on screen, so the version is shown alone first.
+    click(&mut rt, "history-git-0");
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), OLD);
     assert!(!rt.state.history.open());
@@ -112,6 +112,7 @@ fn a_part_changed_again_since_cannot_be_put_back() {
     let mut rt = repo.open();
     show(&mut rt);
     click(&mut rt, "history-git-0");
+    shift_click(&mut rt, "history-git-1");
     // It is asked about only once the pointer or the keyboard is on it.
     let at = element(&rt, &buttons(&rt)[0].0).rect;
     rt.pointer_move(at[0] + 10.0, at[1] + 9.0);
@@ -137,10 +138,11 @@ fn an_earlier_edit_is_put_back_where_it_is_now_and_only_once() {
     let mut rt = repo.open();
     show(&mut rt);
     click(&mut rt, "history-git-0");
+    shift_click(&mut rt, "history-git-1");
     put(&mut rt, 0);
     assert_eq!(text(&rt), "new line\ntop\nfirst\nend\nmore\n");
     // The diff is still that edit's, and there is nothing left to do with it.
-    assert_eq!(chosen(&rt), ["history-git-0"]);
+    assert_eq!(chosen(&rt), ["history-git-0", "history-git-1"]);
     assert_eq!(
         buttons(&rt).iter().map(|b| b.1).collect::<Vec<_>>(),
         [false]
@@ -151,7 +153,7 @@ fn an_earlier_edit_is_put_back_where_it_is_now_and_only_once() {
 fn of_repeated_paragraphs_only_the_changed_one_changes() {
     let old = "Same.\n\nSame.\n\nSame.\n";
     let now = "Same.\n\nDifferent.\n\nSame.\n";
-    let (_repo, mut rt) = opened(old, now, '2');
+    let (_repo, mut rt) = opened(old, now);
     put(&mut rt, 0);
     assert_eq!(text(&rt), old);
 }
@@ -159,7 +161,7 @@ fn of_repeated_paragraphs_only_the_changed_one_changes() {
 /// Takes every change back one by one, then undoes each.
 #[track_caller]
 fn round_trip(old: &str, now: &str) {
-    let (_repo, mut rt) = opened(old, now, '2');
+    let (_repo, mut rt) = opened(old, now);
     assert_eq!(text(&rt), now);
     let mut states = vec![now.to_owned()];
     while !buttons(&rt).is_empty() {
@@ -214,8 +216,7 @@ fn a_note_keeps_its_own_line_endings_whatever_git_stored() {
         let mut rt = repo.open();
         show(&mut rt);
         click(&mut rt, "history-git-0");
-        mode(&mut rt, '2');
-        settle(&mut rt);
+        against_now(&mut rt);
         put(&mut rt, 0);
         assert_eq!(text(&rt), back);
     }
@@ -234,8 +235,7 @@ fn an_unsaved_edit_elsewhere_stays() {
     });
     show(&mut rt);
     click(&mut rt, "history-git-0");
-    mode(&mut rt, '2');
-    settle(&mut rt);
+    against_now(&mut rt);
     // The first change now holds the unsaved words too.
     put(&mut rt, 1);
     assert_eq!(text(&rt), format!("Unsaved. {}", NOW.replace("TWO", "two")));
@@ -258,8 +258,7 @@ fn autosave_writes_a_put_back_and_the_next_one_still_works() {
     click(&mut rt, "Alpha.md");
     show(&mut rt);
     click(&mut rt, "history-git-0");
-    mode(&mut rt, '2');
-    settle(&mut rt);
+    against_now(&mut rt);
     put(&mut rt, 0);
     let delay = rt.state.ui.prefs.autosave.delay as f64;
     for _ in 0..((delay + 0.5) / DT) as usize {
@@ -277,7 +276,7 @@ fn autosave_writes_a_put_back_and_the_next_one_still_works() {
 
 #[test]
 fn an_edit_from_outside_the_panel_is_never_written_over() {
-    let (_repo, mut rt) = opened(OLD, NOW, '2');
+    let (_repo, mut rt) = opened(OLD, NOW);
     rt.update(|s, tx| {
         s.notes[0].edit.set_selection(0, 0);
         s.notes[0].edit.insert("From elsewhere. ");
@@ -303,8 +302,7 @@ fn both_panes_of_a_split_show_what_was_put_back() {
     settle(&mut rt);
     show(&mut rt);
     click(&mut rt, "history-git-0");
-    mode(&mut rt, '2');
-    settle(&mut rt);
+    against_now(&mut rt);
     put(&mut rt, 0);
     close(&mut rt);
     let shown = rt
@@ -345,8 +343,7 @@ fn the_filter_the_open_days_and_the_place_in_the_list_and_diff_stay() {
     open_days(&mut rt);
     let rows = entries(&rt);
     click(&mut rt, "history-git-0");
-    mode(&mut rt, '2');
-    settle(&mut rt);
+    against_now(&mut rt);
     // Scroll to the second change.
     let diff = element(&rt, "history-diff").rect;
     rt.wheel(diff[0] + 50.0, diff[1] + 50.0, -600.0);
@@ -357,7 +354,7 @@ fn the_filter_the_open_days_and_the_place_in_the_list_and_diff_stay() {
     click(&mut rt, &second);
     assert_eq!(text(&rt), text_of("APPLE", "pear"));
     assert_eq!(entries(&rt), rows);
-    assert_eq!(chosen(&rt), ["history-git-0"]);
+    assert_eq!(chosen(&rt), ["history-now", "history-git-0"]);
     // The line that was put back is still in sight, where it was.
     let after = element(&rt, "history-diff-line-context-162").rect[1];
     assert!((after - before).abs() <= 36.0, "{before} {after}");
@@ -370,7 +367,7 @@ fn the_undo_tree_puts_a_change_back_too() {
     let (_, current) = branch(&mut rt);
     history(&mut rt);
     click(&mut rt, "history-undo-tree");
-    mode(&mut rt, '2');
+    let latest = find_entry(&rt, "Current");
     let abandoned = entries(&rt)
         .into_iter()
         .find(|key| {
@@ -378,11 +375,12 @@ fn the_undo_tree_puts_a_change_back_too() {
             preview_text(&rt).contains("second thought")
         })
         .expect("the abandoned step is listed");
+    shift_click(&mut rt, &latest);
     put(&mut rt, 0);
     assert_ne!(text(&rt), current);
     assert!(text(&rt).contains("second thought"));
     assert!(rt.state.history.open());
-    assert_eq!(chosen(&rt), [abandoned]);
+    assert!(chosen(&rt).contains(&abandoned) && chosen(&rt).len() == 2);
     close(&mut rt);
     undo(&mut rt);
     assert_eq!(text(&rt), current);
@@ -408,7 +406,7 @@ fn tab_to_button(rt: &mut Runtime<State>) -> String {
 #[test]
 fn return_presses_the_button_the_keyboard_is_on_and_never_restores() {
     // Against now, the button goes with its change.
-    let (_repo, mut rt) = opened(OLD, NOW, '2');
+    let (_repo, mut rt) = opened(OLD, NOW);
     tab_to_button(&mut rt);
     press(&mut rt, Key::Enter);
     let once = NOW.replace("ONE", "one");
@@ -426,6 +424,7 @@ fn return_presses_the_button_the_keyboard_is_on_and_never_restores() {
     let mut rt = repo.open();
     show(&mut rt);
     click(&mut rt, "history-git-0");
+    shift_click(&mut rt, "history-git-1");
     let key = tab_to_button(&mut rt);
     press(&mut rt, Key::Enter);
     assert_eq!(text(&rt), "a\nfirst\nz\nmore\n");
@@ -438,7 +437,7 @@ fn return_presses_the_button_the_keyboard_is_on_and_never_restores() {
 #[test]
 fn showing_the_button_moves_nothing_and_it_covers_no_text() {
     let long = "word ".repeat(80);
-    let (_repo, mut rt) = opened(&format!("{long}\n"), &format!("{long}end\n"), '2');
+    let (_repo, mut rt) = opened(&format!("{long}\n"), &format!("{long}end\n"));
     let texts = |rt: &Runtime<State>| -> Vec<[f32; 4]> {
         rt.elements()
             .into_iter()

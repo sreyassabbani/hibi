@@ -88,38 +88,36 @@ fn only_the_moments_that_changed_the_passage_are_listed_and_it_shows_alone() {
         ["history-git-0", "history-git-1", "history-git-3"]
     );
     assert_eq!(element(&rt, "history-count").text.unwrap(), "3");
-    // The newest version against the one before it that changed the passage.
-    let preview = preview_text(&rt);
-    assert!(preview.contains("The dog sat on the "), "{preview}");
-    assert!(!preview.contains("Outro"), "{preview}");
-    assert!(!preview.contains("Intro"), "{preview}");
-    // Real line numbers.
-    assert_eq!(numbers(&rt), [pair("5", ""), pair("", "5")]);
+    // The newest version of the passage alone, numbered where it stands.
+    assert_eq!(super::compare::source_lines(&rt), [PASSAGE]);
+    assert_eq!(label(&rt, "history-source-number-1"), "5");
     assert!(
         element(&rt, "history-caption")
             .text
             .unwrap()
             .ends_with("6 words")
     );
+    // Against the one before it that changed the passage.
+    against_before(&mut rt);
+    let preview = preview_text(&rt);
+    assert!(preview.contains("The dog sat on the "), "{preview}");
+    assert!(!preview.contains("Outro"), "{preview}");
+    assert!(!preview.contains("Intro"), "{preview}");
+    // Real line numbers.
+    assert_eq!(numbers(&rt), [pair("5", ""), pair("", "5")]);
 
-    // Where it first appeared there's nothing older, and nothing to put back.
+    // A version shown alone has nothing to put back.
     click(&mut rt, "history-git-3");
-    assert_eq!(numbers(&rt), [pair("", "5")]);
-    assert!(
-        element(&rt, "history-caption")
-            .text
-            .unwrap()
-            .starts_with("Nothing →")
-    );
+    assert_eq!(label(&rt, "history-source-number-1"), "5");
     assert!(rt.elements().iter().all(|e| {
         !e.key
             .as_deref()
             .is_some_and(|k| k.starts_with("history-put-back"))
     }));
-    // Net diff, formatted, is of the passage too.
-    mode(&mut rt, '2');
+    // A comparison, formatted, is of the passage too.
+    against_now(&mut rt);
     assert!(!preview_text(&rt).contains("Intro"));
-    mode(&mut rt, '3');
+    show_as(&mut rt, "rendered");
     assert_eq!(
         rt.state
             .history
@@ -164,10 +162,10 @@ fn the_restore_button_keeps_its_place_as_the_selection_moves() {
     let repo = story();
     let mut rt = repo.open();
     of(&mut rt, PASSAGE);
-    let at = element(&rt, "history-compare").rect;
+    let at = element(&rt, "history-show").rect;
     for row in ["history-git-1", "history-git-3", "history-git-0"] {
         click(&mut rt, row);
-        assert_eq!(element(&rt, "history-compare").rect, at, "{row}");
+        assert_eq!(element(&rt, "history-show").rect, at, "{row}");
     }
 }
 
@@ -254,8 +252,8 @@ fn a_change_put_back_stays_in_the_passage_and_the_list_still_follows_it() {
     repo.backup("2025-03-02T10:00:00", new);
     let mut rt = repo.open();
     of(&mut rt, "alpha 1\nbeta two\ngamma 3");
-    mode(&mut rt, '2');
     click(&mut rt, "history-git-1");
+    against_now(&mut rt);
     let puts = |rt: &Runtime<State>| {
         let mut found: Vec<(f32, String, String)> = rt
             .elements()
@@ -328,14 +326,14 @@ fn a_part_of_code_math_or_a_table_is_rendered_as_it_is_there() {
             ["history-git-0", "history-git-1"],
             "{selected}"
         );
-        mode(&mut rt, '3');
+        show_as(&mut rt, "rendered");
         let page = rt
             .state
             .history
             .page_marks()
             .map(|(text, _)| text.to_owned());
         assert_eq!(page.as_deref(), Some(rendered));
-        mode(&mut rt, '4');
+        show_as(&mut rt, "source");
         press(&mut rt, Key::Escape);
     }
 }
@@ -483,7 +481,7 @@ fn a_passage_is_followed_to_where_it_was_moved_from() {
     of(&mut rt, kept);
     // Moving it didn't change it, so it only appeared once.
     assert_eq!(entries(&rt), ["history-git-1"]);
-    assert_eq!(numbers(&rt), [pair("", "3")]);
+    assert_eq!(label(&rt, "history-source-number-1"), "3");
 }
 
 #[test]

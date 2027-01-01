@@ -1,5 +1,5 @@
 //! The tooltips of the footer's preview controls: the name and what it shows.
-//! Hibi draws these four, so their segments have no system tooltip.
+//! Hibi draws these two, so their segments have no system tooltip.
 
 use hibi_theme::{Colors, metrics, type_scale};
 use rune::{El, ScrollPos, TextStyle, Tx, WakeKey, col, text};
@@ -128,16 +128,11 @@ pub(super) fn poll(s: &mut State, now: f64) -> bool {
     })
 }
 
-/// The name and description of `choice`'s button. With two rows compared, a diff button goes
-/// back to the first of them.
-fn words(choice: Choice, comparing: bool) -> (&'static str, &'static str) {
-    let description = match (choice, comparing) {
-        (Choice::Consecutive, false) => "This version against the one before it",
-        (Choice::Consecutive, true) => "The first selected version against the one before it",
-        (Choice::Net, false) => "This version against the note now",
-        (Choice::Net, true) => "The first selected version against the note now",
-        (Choice::Rendered, _) => "Formatted, with the changes marked",
-        (Choice::Source, _) => "Line by line, as plain Markdown",
+/// The name and description of `choice`'s button.
+fn words(choice: Choice) -> (&'static str, &'static str) {
+    let description = match choice {
+        Choice::Rendered => "Formatted, as a page",
+        Choice::Source => "Line by line, as plain Markdown",
     };
     (choice.button().1, description)
 }
@@ -155,8 +150,8 @@ pub(super) fn explain(button: El, choice: Choice) -> El {
 }
 
 /// What `choice`'s button is for, said to assistive technology as its tooltip says it.
-pub(super) fn description(choice: Choice, comparing: bool, lower: bool) -> String {
-    ui::case(lower, words(choice, comparing).1)
+pub(super) fn description(choice: Choice, lower: bool) -> String {
+    ui::case(lower, words(choice).1)
 }
 
 /// Pushes the open tooltip over the dialog, above its button.
@@ -169,7 +164,7 @@ pub(super) fn overlay(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>
     };
     let lower = s.ui.prefs.lowercase_ui;
     let key = choice.button().0;
-    let (name, description) = words(choice, panel.second.is_some());
+    let (name, description) = words(choice);
     let title = TextStyle {
         weight: 500.0,
         ..UI

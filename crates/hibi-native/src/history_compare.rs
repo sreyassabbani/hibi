@@ -43,12 +43,12 @@ pub(super) fn close_day(panel: &mut Panel, day: Key<Target>) {
     }
 }
 
-/// Makes `key` the far end of a comparison, as Shift-click does. The undo tree has none.
+/// Makes `key` the far end of a comparison, as Shift-click does.
 pub(crate) fn pick_second(s: &mut State, key: Key<Target>, tx: Option<&mut Tx>) {
     let Some(panel) = &mut s.history.panel else {
         return;
     };
-    if panel.all_steps || panel.selected.is_none() {
+    if panel.selected.is_none() {
         return pick(s, key, tx);
     }
     if !panel.items.iter().any(|item| item.key == key) {
@@ -56,7 +56,15 @@ pub(crate) fn pick_second(s: &mut State, key: Key<Target>, tx: Option<&mut Tx>) 
     }
     panel.second = Some(key).filter(|&key| panel.selected != Some(key));
     panel.pinned = panel.selected;
+    panel.against_backup = false;
+    let compared = panel.second.is_some();
     refresh(s, tx);
+    if compared && !s.ui.prefs.history_compared {
+        s.ui.prefs.history_compared = true;
+        if let Err(err) = s.ui.prefs.save() {
+            s.ui.error = Some(format!("Couldn’t save that. {err}"));
+        }
+    }
 }
 
 /// Moves the far end to row `at`, as Shift with an arrow does.

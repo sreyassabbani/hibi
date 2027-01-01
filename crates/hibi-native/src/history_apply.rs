@@ -39,10 +39,11 @@ pub(super) fn apply(s: &mut State, at: usize, tx: &mut Tx) {
         panel.error = Some(STALE.into());
         return;
     }
-    let step = match panel.selected {
+    // The steps chosen, by their texts: their places may not survive the edit.
+    let steps = [panel.selected, panel.second].map(|key| match key {
         Some(Key::Moment(Target::Step(step))) => note.tree.text_of(step).map(|t| t.to_string()),
         _ => None,
-    };
+    });
     note.edit
         .undo_group(|edit| editing::replace(edit, range.start + from..range.end + from, &with));
     if let Some(scope) = panel.scope.as_mut().filter(|_| !panel.all_steps) {
@@ -84,15 +85,20 @@ pub(super) fn apply(s: &mut State, at: usize, tx: &mut Tx) {
             *key = Some(Key::Moment(moment.id));
         }
     }
-    if let Some(step) = step
-        && let Some(Key::Moment(Target::Step(at))) = panel.selected
-        && note.tree.text_of(at).is_none_or(|t| *t != *step)
+    for (key, step) in [&mut panel.selected, &mut panel.second]
+        .into_iter()
+        .zip(steps)
     {
-        let found = (0..note.tree.steps.len())
-            .find(|&i| note.tree.text_of(Some(i)).is_some_and(|t| *t == *step));
-        panel.selected = found.map(|i| Key::Moment(Target::Step(Some(i))));
-        panel.pinned = panel.selected;
+        if let Some(step) = step
+            && let Some(Key::Moment(Target::Step(at))) = *key
+            && note.tree.text_of(at).is_none_or(|t| *t != *step)
+        {
+            let found = (0..note.tree.steps.len())
+                .find(|&i| note.tree.text_of(Some(i)).is_some_and(|t| *t == *step));
+            *key = found.map(|i| Key::Moment(Target::Step(Some(i))));
+        }
     }
+    panel.pinned = panel.selected;
     relist(s);
     refresh(s, Some(tx));
     if let Some(panel) = &mut s.history.panel {

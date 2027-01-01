@@ -1,12 +1,9 @@
-//! The preview's two choices, what to compare and how to show it, and the marks the formatted
-//! page carries.
+//! How the preview shows what is selected, and the marks the formatted comparison carries.
 
 use super::compare::{Repo, show};
 use super::two::shift_click;
 use super::*;
 
-const DELTA: &str = "history-show-this-edit";
-const NET: &str = "history-show-since-then";
 const PAGE: &str = "history-show-rendered";
 const SOURCE: &str = "history-show-source";
 const FIELD: &str = "history-version-text";
@@ -14,8 +11,8 @@ const FIELD: &str = "history-version-text";
 const OLD: &str = "# Field\n\nA paragraph that will be dropped.\n\nRead [the guide](https://a.example) in Zürich 東京.\n\n- lamp\n- old entry\n\n| Site | Depth |\n| --- | --- |\n| north | 4 |\n\n$$\nx + y\n$$\n\nThe last line stays.\n";
 const NEW: &str = "# Field\n\nRead [the guide](https://a.example) in Zürich and 東京.\n\n- **lamp**\n\n| Site | Depth |\n| --- | --- |\n| north | 9 |\n\n$$\nx + z\n$$\n\nThe last line stays.\n";
 
-/// History open over commits of `texts`, oldest first, with the last one the note now, on the
-/// newest commit.
+/// History open over commits of `texts`, oldest first, with the last one the note now,
+/// comparing the newest commit with the one before.
 fn opened(texts: &[&str]) -> (Repo, Runtime<State>) {
     let repo = Repo::new();
     for (day, text) in texts.iter().enumerate() {
@@ -24,6 +21,7 @@ fn opened(texts: &[&str]) -> (Repo, Runtime<State>) {
     let mut rt = repo.open();
     show(&mut rt);
     click(&mut rt, "history-git-0");
+    against_before(&mut rt);
     (repo, rt)
 }
 
@@ -75,66 +73,48 @@ fn view(rt: &Runtime<State>) -> (bool, bool) {
 }
 
 #[test]
-fn the_two_choices_are_independent_and_kept() {
+fn how_it_is_shown_is_chosen_and_kept() {
     let (_repo, mut rt) = opened(&["one\n", "two\n", "three\n"]);
     click(&mut rt, "history-git-1");
-    // As History looks before anything is chosen.
-    assert!(checked(&rt, DELTA) && checked(&rt, SOURCE));
-    for (choice, net, page) in [
-        (NET, true, false),
-        (PAGE, true, true),
-        (DELTA, false, true),
-        (SOURCE, false, false),
-    ] {
-        click(&mut rt, choice);
-        assert_eq!(
-            (checked(&rt, NET), checked(&rt, DELTA)),
-            (net, !net),
-            "{choice}"
-        );
-        assert_eq!(
-            (checked(&rt, PAGE), checked(&rt, SOURCE)),
-            (page, !page),
-            "{choice}"
-        );
-        assert_eq!(view(&rt), (page, !page), "{choice}");
-        let caption = element(&rt, "history-caption").text.unwrap();
-        assert_eq!(caption.contains("→ Now"), net, "{choice}: {caption}");
-    }
-    click(&mut rt, NET);
+    assert!(checked(&rt, SOURCE));
     click(&mut rt, PAGE);
-    // Across versions.
+    assert!(checked(&rt, PAGE) && !checked(&rt, SOURCE));
+    assert!(rt.find("history-rendered").is_some());
+    // Across versions, comparisons and reopening.
     click(&mut rt, "history-git-2");
-    assert!(checked(&rt, NET) && checked(&rt, PAGE));
-    // Across reopening.
+    assert!(checked(&rt, PAGE));
+    against_now(&mut rt);
+    assert_eq!(view(&rt), (true, false));
+    click(&mut rt, SOURCE);
+    assert_eq!(view(&rt), (false, true));
+    click(&mut rt, PAGE);
     press(&mut rt, Key::Escape);
     show(&mut rt);
-    click(&mut rt, "history-git-0");
-    assert!(checked(&rt, NET) && checked(&rt, PAGE));
+    assert!(checked(&rt, PAGE));
 }
 
 #[test]
-fn each_group_is_a_named_radio_group_that_arrows_move_within() {
+fn how_it_is_shown_is_a_named_radio_group_that_arrows_move_within() {
     let (_repo, mut rt) = opened(&["one\n", "two\n"]);
     let tree = rt.accessibility_tree();
-    for name in ["Compare with", "Show as"] {
-        let found = tree.nodes.iter().find(|(_, n)| n.label() == Some(name));
-        let role = found.map(|(_, n)| format!("{:?}", n.role()));
-        assert_eq!(role.as_deref(), Some("RadioGroup"), "{name}");
-    }
+    let found = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Show as"));
+    let role = found.map(|(_, n)| format!("{:?}", n.role()));
+    assert_eq!(role.as_deref(), Some("RadioGroup"));
     let row = entries(&rt);
-    let selected = |rt: &Runtime<State>| super::two::chosen(rt);
-    let before = selected(&rt);
-    click(&mut rt, DELTA);
+    let before = super::two::chosen(&rt);
+    click(&mut rt, SOURCE);
     // The arrows are the group's while it has the keyboard, not the list's.
-    rt.update(|_, tx| tx.focus(DELTA, true));
+    rt.update(|_, tx| tx.focus(SOURCE, true));
     settle(&mut rt);
-    press(&mut rt, Key::Right);
-    assert!(checked(&rt, NET));
-    assert!(element(&rt, NET).focused);
     press(&mut rt, Key::Left);
-    assert!(checked(&rt, DELTA));
-    assert_eq!(selected(&rt), before);
+    assert!(checked(&rt, PAGE));
+    assert!(element(&rt, PAGE).focused);
+    press(&mut rt, Key::Right);
+    assert!(checked(&rt, SOURCE));
+    assert_eq!(super::two::chosen(&rt), before);
     assert_eq!(entries(&rt), row);
 }
 
@@ -143,13 +123,12 @@ fn the_controls_stay_put_when_the_unmodified_button_comes_and_goes() {
     let filler: String = (0..30).map(|i| format!("line {i}\n")).collect();
     let (old, new) = (format!("{filler}a\n"), format!("{filler}b\n"));
     let (_repo, mut rt) = opened(&[&old, &new]);
-    let at = |rt: &Runtime<State>| {
-        [DELTA, NET, PAGE, SOURCE, "history-restore"].map(|key| element(rt, key).target)
-    };
+    let at =
+        |rt: &Runtime<State>| [PAGE, SOURCE, "history-restore"].map(|key| element(rt, key).target);
     assert!(rt.find("history-unmodified").is_some());
     let before = at(&rt);
-    assert_eq!(element(&rt, "history-compare").target[3], 24.0);
-    assert_eq!(before[4][3], 24.0, "as tall as Restore");
+    assert_eq!(element(&rt, "history-show").target[3], 24.0);
+    assert_eq!(before[2][3], 24.0, "as tall as Restore");
     click(&mut rt, PAGE);
     assert!(rt.find("history-unmodified").is_none());
     assert_eq!(at(&rt), before);
@@ -224,11 +203,12 @@ fn marks_never_move_the_text() {
     let parts = ["Read", "lamp", "The last line stays."];
     let marked = parts.map(|part| placed(&rt, part));
     // Against the note now, the same text has nothing to mark.
-    click(&mut rt, NET);
+    click(&mut rt, "history-git-0");
+    against_now(&mut rt);
     assert_eq!(marks(&rt), (vec![], vec![]));
     assert_eq!(
         element(&rt, "history-same").text.as_deref(),
-        Some("The text is the same as now.")
+        Some("Both have the same text.")
     );
     assert_eq!(parts.map(|part| placed(&rt, part)), marked);
 }
@@ -243,9 +223,7 @@ fn two_rows_and_the_undo_tree_mark_the_newer_text() {
         (added, removed),
         (vec!["three".to_owned()], vec!["two".to_owned()])
     );
-    assert!(!checked(&rt, DELTA) && !checked(&rt, NET));
     assert!(checked(&rt, PAGE));
-    assert!(rt.find("history-compare-thumb").is_none());
     click(&mut rt, SOURCE);
     assert_eq!(view(&rt), (false, true));
 
@@ -258,6 +236,7 @@ fn two_rows_and_the_undo_tree_mark_the_newer_text() {
     click(&mut rt, "history-undo-tree");
     click(&mut rt, PAGE);
     click(&mut rt, "history-step-1");
+    shift_click(&mut rt, "history-step-0");
     let (added, _) = marks(&rt);
     assert_eq!(added, ["second. "]);
 }

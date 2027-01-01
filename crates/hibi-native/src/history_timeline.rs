@@ -1,5 +1,5 @@
 //! Version History as one timeline: Now, Git commits, saved versions and undo points merged
-//! into rows, with the span each selection compares. No UI and no `State`; see
+//! into rows, with what each selection shows. No UI and no `State`; see
 //! `docs/history-plan.md`.
 //!
 //! Build a [`Timeline`] whenever the moments or their texts change. Everything that survives a
@@ -156,13 +156,6 @@ pub struct Row<Id> {
 /// Runs that show their children, by any moment in them.
 pub type Expanded<Id> = HashSet<Id>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    #[default]
-    ThisEdit,
-    SinceThen,
-}
-
 /// One end of a span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum At<Id> {
@@ -170,11 +163,11 @@ pub enum At<Id> {
     Moment(Id),
 }
 
-/// What the preview compares: `(base, shown]`, `base` being the older text.
+/// What the preview shows: the text `shown`, or what changed from the older text to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span<Id> {
-    /// `None` when there is nothing readable before `shown`: compare with an empty text.
-    pub base: Option<At<Id>>,
+    /// The older side of a comparison. `None` shows `shown` alone.
+    pub older: Option<At<Id>>,
     /// Check [`Timeline::text`]: it is `None` when this row can only show its message.
     pub shown: At<Id>,
 }
@@ -444,90 +437,51 @@ impl<Id: Copy + Eq + Hash> Timeline<Id> {
         })
     }
 
-    /// What the preview compares. With a `second` row, those two texts whatever the mode;
-    /// otherwise `selected` under `mode`. `None` is no span: Now under Since then.
-    pub fn span(&self, mode: Mode, selected: Key<Id>, second: Option<Key<Id>>) -> Option<Span<Id>> {
+    /// What the preview shows: `selected` alone, or with a `second` row the two texts, older
+    /// to newer. A day row stands for its last moment.
+    pub fn span(&self, selected: Key<Id>, second: Option<Key<Id>>) -> Option<Span<Id>> {
         let first = self.stand(selected)?;
-        if let Some(other) = second.and_then(|key| self.stand(key))
-            && other != first
-        {
-            // By position, Now being newest: a day row stands for its last moment.
-            let position = |stand| self.ends(stand).map_or(0, |(newest, _)| newest + 1);
-            let (a, b) = (position(first), position(other));
-            let (newer, older) = (a.min(b), a.max(b));
-            return Some(Span {
-                base: self.readable_from(older).map(|at| self.at(at)),
-                shown: self.at(newer),
-            });
-        }
-        match (mode, self.ends(first)) {
-            // The newest readable moment below Now.
-            (Mode::ThisEdit, None) => Some(Span {
-                base: self.readable_from(1).map(|at| self.at(at)),
-                shown: At::Now,
-            }),
-            (Mode::SinceThen, None) => None,
-            (Mode::ThisEdit, Some((newest, oldest))) => Some(Span {
-                base: self.readable_from(oldest + 2).map(|at| self.at(at)),
-                shown: self.at(newest + 1),
-            }),
-            (Mode::SinceThen, Some((newest, _))) => Some(Span {
-                base: self.readable_from(newest + 1).map(|at| self.at(at)),
-                shown: At::Now,
-            }),
-        }
+        // By position, Now being newest.
+        let position = |stand| self.ends(stand).map_or(0, |(newest, _)| newest + 1);
+        let other = second
+            .and_then(|key| self.stand(key))
+            .filter(|&other| other != first)
+            .map(position);
+        let first = position(first);
+        let (shown, older) = match other {
+            Some(other) => (first.min(other), Some(first.max(other))),
+            None => (first, None),
+        };
+        Some(Span {
+            older: older.map(|at| self.at(at)),
+            shown: self.at(shown),
+        })
     }
 
-    /// The visible rows the rail runs beside. Comparing two, it joins them. Otherwise it
-    /// covers the rows whose edits the span holds, with any day row between them.
+    /// The newest readable version below Now.
+    pub fn newest(&self) -> Option<At<Id>> {
+        self.readable_from(1).map(|at| self.at(at))
+    }
+
+    /// The visible rows the rail runs beside: the two compared, and those between them.
     pub fn rail(
         &self,
         rows: &[Row<Id>],
-        mode: Mode,
         selected: Key<Id>,
         second: Option<Key<Id>>,
     ) -> Option<Range<usize>> {
-        if let Some(second) = second
-            && self.stand(second).is_some()
-            && self.stand(second) != self.stand(selected)
-        {
-            let (a, b) = (self.find(rows, selected)?, self.find(rows, second)?);
-            return Some(a.min(b)..a.max(b) + 1);
-        }
-        let span = self.span(mode, selected, None)?;
-        // Positions, newest first: from the shown text down to just above the base.
-        let from = self.position(span.shown)?;
-        let to = span
-            .base
-            .and_then(|at| self.position(at))
-            .unwrap_or(usize::MAX);
-        let held = |i: usize| (from..to).contains(&(i + 1));
-        let covered = |row: &Row<Id>| match self.stand(row.key) {
-            Some(Stand::Now) => from == 0 && to > 0,
-            Some(Stand::One(i)) => held(i),
-            Some(Stand::Run(g)) => {
-                let mut members = self.groups[g].members.iter();
-                if matches!(row.kind, RowKind::Day { expanded: true, .. }) {
-                    members.all(|&i| held(i))
-                } else {
-                    members.any(|&i| held(i))
-                }
-            }
-            None => false,
-        };
-        let first = rows.iter().position(covered)?;
-        let last = rows.iter().rposition(covered)?;
-        Some(first..last + 1)
+        let second = second
+            .filter(|&key| self.stand(key).is_some() && self.stand(key) != self.stand(selected))?;
+        let (a, b) = (self.find(rows, selected)?, self.find(rows, second)?);
+        Some(a.min(b)..a.max(b) + 1)
     }
 
-    /// `Oct 12, 3:32 PM → Oct 13, 11:29 PM · 601 words`, the words being the shown text's.
+    /// Two versions' dates, `Oct 12, 3:32 PM → Oct 13, 11:29 PM`, or one's with its words.
     pub fn caption(&self, span: Span<Id>) -> String {
-        let base = span.base.map(|at| self.stamp(at));
-        caption(
-            base.as_deref(),
-            &self.stamp(span.shown),
-            self.words(span.shown),
-        )
+        match span.older {
+            Some(older) => between(&self.stamp(older), &self.stamp(span.shown)),
+            None => describe(&self.stamp(span.shown), self.words(span.shown)),
+        }
     }
 
     /// A moment's date and time, as the caption and the filtered list name it.
@@ -540,7 +494,6 @@ impl<Id: Copy + Eq + Hash> Timeline<Id> {
         };
         date_and_time(self.entries[i].civil, self.today.1)
     }
-
     /// `Sun, Mar 2, 2025, 10:00 AM`: a moment's date in full, as tooltips give it.
     pub fn full_date(&self, id: Id) -> String {
         self.index(id).map_or_else(String::new, |i| {
@@ -605,13 +558,6 @@ impl<Id: Copy + Eq + Hash> Timeline<Id> {
 
     fn index(&self, id: Id) -> Option<usize> {
         self.ids.get(&id).copied()
-    }
-
-    fn position(&self, at: At<Id>) -> Option<usize> {
-        match at {
-            At::Now => Some(0),
-            At::Moment(id) => self.index(id).map(|i| i + 1),
-        }
     }
 
     fn at(&self, position: usize) -> At<Id> {
@@ -711,10 +657,9 @@ pub fn stamp_of(time: u64, clock: u64, zone: Zone) -> String {
     date_and_time(zone(time), zone(clock).year)
 }
 
-/// `base → shown · N words`, `base` being `None` where there is nothing older.
-pub fn caption(base: Option<&str>, shown: &str, words: Option<usize>) -> String {
-    let span = format!("{} → {shown}", base.unwrap_or("Nothing"));
-    describe(&span, words)
+/// `older → newer`.
+pub fn between(older: &str, newer: &str) -> String {
+    format!("{older} → {newer}")
 }
 
 /// `what · N words`.

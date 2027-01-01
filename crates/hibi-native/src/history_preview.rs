@@ -6,16 +6,19 @@ use hibi_lezer_md::Parser;
 use rune::Tx;
 use rune_kit::diff::FileDiff;
 
-use super::{Panel, STALE, Shows, Target, read_more};
+use super::{Hit, Panel, STALE, Shows, Target, read_more};
 use crate::State;
 use crate::history_diff;
 use crate::history_marks;
 use crate::history_points as points;
+use crate::history_source::{self, Plain};
 use crate::history_timeline::{self as timeline, At, system_zone};
 use crate::history_view::{self, Show};
 
 fn clear_preview(panel: &mut Panel) {
     panel.version = None;
+    panel.plain = None;
+    panel.compared = false;
     panel.stats = None;
     panel.shows = Shows::Nothing;
     panel.caption.clear();
@@ -24,19 +27,22 @@ fn clear_preview(panel: &mut Panel) {
 /// The ends of what the preview shows, when they are versions of the timeline.
 type Ends = (Option<At<Target>>, At<Target>);
 
-/// Puts `shown` in the preview, as its changes from `base`. `older` says there was a text to
-/// change from.
-fn show_text(
-    panel: &mut Panel,
-    parser: &Parser,
-    path: &str,
-    base: &str,
-    shown: &str,
-    older: bool,
+/// The text of a version, or of the two compared, as the preview takes it.
+struct Sides<'a> {
+    /// `None` shows `shown` alone.
+    older: Option<&'a str>,
+    shown: &'a str,
     ends: Option<Ends>,
-) {
-    let file = FileDiff::from_texts_with_context(path, base, shown, 2);
-    let mut marks = history_marks::marks(&file, base, shown);
+}
+
+/// Puts a version in the preview, or what changed between two.
+fn show_text(panel: &mut Panel, parser: &Parser, path: &str, sides: Sides) {
+    let Sides { older, shown, ends } = sides;
+    let file = older.map(|base| FileDiff::from_texts_with_context(path, base, shown, 2));
+    let mut marks = match (&file, older) {
+        (Some(file), Some(base)) => history_marks::marks(file, base, shown),
+        _ => Default::default(),
+    };
     // A passage is numbered from where it stands in its note, and rendered as it is there.
     let scope = panel.scope.as_ref().zip(ends);
     let above = scope.map_or([0; 2], |(scope, (base, shown))| {
@@ -49,7 +55,15 @@ fn show_text(
     let mut version = history_view::Version::new(&whole, parser, marks);
     version.lead = frame.0.len();
     panel.version = Some(version);
+    let Some((file, base)) = file.zip(older) else {
+        panel.shows = Shows::Plain;
+        let from = frame.0.len();
+        let range = from..from + shown.len();
+        panel.plain = Some(Plain::new(&whole, range, above[1], parser, panel.typst));
+        return;
+    };
     panel.shows = Shows::Text;
+    panel.compared = true;
     panel.stats = Some((file.additions(), file.deletions()));
     panel.diff.set(file);
     panel.diff.number_from(above);
@@ -58,50 +72,36 @@ fn show_text(
         Some(text) => text.clone(),
         None => panel.now.clone(),
     };
-    panel.diff.compare(base, shown, current, older);
+    panel.diff.compare(base, shown, current);
 }
 
-/// Puts a text that differs from nothing in the preview, with the words that say so.
-fn show_same(
-    panel: &mut Panel,
-    parser: &Parser,
-    path: &str,
-    shown: &str,
-    why: &str,
-    at: Option<At<Target>>,
-) {
-    let ends = at.map(|at| (Some(at), at));
-    show_text(panel, parser, path, shown, shown, false, ends);
-    panel.shows = Shows::Same(why.to_owned());
-}
-
-fn same_text(shown_is_now: bool) -> &'static str {
-    if shown_is_now {
-        "The text is the same as now."
-    } else {
-        "This edit didn’t change the text."
-    }
+/// Puts two texts that don't differ in the preview, with the words that say so.
+fn show_same(panel: &mut Panel, parser: &Parser, path: &str, shown: &str, ends: Option<Ends>) {
+    let ends = ends.map(|(_, at)| (Some(at), at));
+    let sides = Sides {
+        older: None,
+        shown,
+        ends,
+    };
+    show_text(panel, parser, path, sides);
+    panel.shows = Shows::Same("Both have the same text.".into());
+    panel.compared = true;
 }
 
 /// Scrolls to the marked phrase, once for each row, choice and query it is shown for.
-fn jump(panel: &mut Panel, compare: timeline::Mode, show: Show, tx: Option<&mut Tx>) {
+fn jump(panel: &mut Panel, show: Show, tx: Option<&mut Tx>) {
     let Some(row) = panel.found_row.clone() else {
         panel.jumped = None;
         return;
     };
-    let at = (
-        panel.selected,
-        panel.second,
-        compare,
-        show,
-        panel.query.text.clone(),
-    );
+    let at = (panel.selected, panel.second, show, panel.query.text.clone());
     if let Some(tx) = tx
         && panel.jumped.as_ref() != Some(&at)
     {
         panel.jumped = Some(at);
         let (scroll, row) = match show {
-            Show::Source => (history_diff::DIFF, row),
+            Show::Source if panel.compared => (history_diff::DIFF, row),
+            Show::Source => (history_source::SOURCE, row),
             Show::Rendered => (history_view::PAGE, "history-version-text".to_owned()),
         };
         tx.scroll_center_highlight_unless_visible_in_instant(scroll, row, history_diff::MATCH);
@@ -111,7 +111,7 @@ fn jump(panel: &mut Panel, compare: timeline::Mode, show: Show, tx: Option<&mut 
 /// Draws the preview for the selected row, reading what it still needs.
 pub(super) fn refresh(s: &mut State, tx: Option<&mut Tx>) {
     let now = s.history.now();
-    let (compare, show) = (s.history.compare, s.history.show);
+    let show = s.history.show;
     let Some(panel) = &mut s.history.panel else {
         return;
     };
@@ -125,18 +125,39 @@ pub(super) fn refresh(s: &mut State, tx: Option<&mut Tx>) {
         return;
     }
     panel.error = None;
+    if panel.against_backup {
+        panel.shows = Shows::Loading;
+        return;
+    }
     let Some(key) = panel.selected else {
         return;
     };
     if panel.all_steps {
-        if let timeline::Key::Moment(Target::Step(step)) = key {
-            preview_step(panel, &s.parser, note, step, compare, now);
-        }
-    } else if let Some(missing) = preview_row(panel, &s.parser, &note.title, key, compare) {
+        preview_step(panel, &s.parser, note, key, now);
+    } else if let Some(missing) = preview_row(panel, &s.parser, &note.title, key) {
         panel.shows = Shows::Loading;
         read_more(s, missing, tx);
     } else {
-        jump(panel, compare, show, tx);
+        jump(panel, show, tx);
+    }
+}
+
+/// The older side of the comparison a filtered row opens: what the phrase was taken out of.
+fn taken_from(panel: &Panel, key: timeline::Key<Target>) -> Option<At<Target>> {
+    if panel.query.text.trim().is_empty() {
+        return None;
+    }
+    let at = match key {
+        timeline::Key::Now => At::Now,
+        timeline::Key::Moment(id) => At::Moment(id),
+        timeline::Key::Run(_) => return None,
+    };
+    if panel.find.found.hits.get(&at) != Some(&Hit::Removed) {
+        return None;
+    }
+    match at {
+        At::Now => panel.timeline.newest(),
+        At::Moment(id) => panel.timeline.before(id).map(|m| At::Moment(m.id)),
     }
 }
 
@@ -147,21 +168,19 @@ fn preview_row(
     parser: &Parser,
     path: &str,
     key: timeline::Key<Target>,
-    compare: timeline::Mode,
 ) -> Option<Vec<usize>> {
     let second = panel.second;
     let restore = panel.timeline.restore(key);
     let other = second.and_then(|key| panel.timeline.restore(key));
-    // Two rows compare their own texts, older to newer, whatever was chosen.
-    let span = match second {
-        Some(_) => panel.timeline.span(timeline::Mode::ThisEdit, key, second),
-        None => panel.timeline.span(compare, key, None),
-    };
-    let ends = span.map(|span| [span.base, Some(span.shown)]);
+    let mut span = panel.timeline.span(key, second)?;
+    if second.is_none() {
+        span.older = taken_from(panel, key);
+    }
+    let ends = [span.older, Some(span.shown)];
     let mut missing: Vec<usize> = [restore, other]
         .into_iter()
         .map(|id| id.map(At::Moment))
-        .chain(ends.into_iter().flatten())
+        .chain(ends)
         .filter_map(|at| match at {
             Some(At::Moment(id)) if panel.timeline.moment(id).is_some_and(|m| m.pending) => {
                 match id {
@@ -185,40 +204,27 @@ fn preview_row(
             return None;
         }
     }
-    let text = |at| panel.timeline.text(at).cloned().unwrap_or_default();
-    let Some(span) = span else {
-        let shown: Arc<str> = text(At::Now);
-        let why = if panel.scope.is_some() {
-            "This is the passage now."
-        } else {
-            "This is the note now."
-        };
-        show_same(panel, parser, path, &shown, why, Some(At::Now));
-        return None;
-    };
     panel.caption = panel.timeline.caption(span);
-    let base = span.base.map(text).unwrap_or_default();
+    let text = |at| panel.timeline.text(at).cloned().unwrap_or_default();
+    let older: Option<Arc<str>> = span.older.map(text);
     let shown = text(span.shown);
-    if base != shown {
-        let ends = Some((span.base, span.shown));
-        show_text(
-            panel,
-            parser,
-            path,
-            &base,
-            &shown,
-            span.base.is_some(),
-            ends,
-        );
-        mark(panel, key, (span.base, &base), (span.shown, &shown));
-    } else {
-        let why = if second.is_some() {
-            "Both have the same text."
-        } else {
-            same_text(span.shown == At::Now)
-        };
-        show_same(panel, parser, path, &shown, why, Some(span.shown));
+    let ends = Some((span.older, span.shown));
+    if older.as_ref() == Some(&shown) {
+        show_same(panel, parser, path, &shown, ends);
+        return None;
     }
+    let sides = Sides {
+        older: older.as_deref(),
+        shown: &shown,
+        ends,
+    };
+    show_text(panel, parser, path, sides);
+    mark(
+        panel,
+        key,
+        (span.older, older.as_ref()),
+        (span.shown, &shown),
+    );
     None
 }
 
@@ -226,73 +232,95 @@ fn preview_row(
 fn mark(
     panel: &mut Panel,
     key: timeline::Key<Target>,
-    base: (Option<At<Target>>, &Arc<str>),
+    base: (Option<At<Target>>, Option<&Arc<str>>),
     shown: (At<Target>, &Arc<str>),
 ) {
     let at = match key {
         timeline::Key::Now => Some(At::Now),
         _ => panel.timeline.restore(key).map(At::Moment),
     };
-    let hit = at.and_then(|at| panel.find.found.hits.get(&at).copied());
-    if let (Some(hit), Some(file)) = (hit, panel.diff.file()) {
-        let [in_old, in_new] = panel.find.places(file, base, shown, hit);
-        let marks = history_diff::Marks::new(base.1, &in_old, shown.1, &in_new);
-        panel.found_row = panel.diff.mark(marks);
-        if let Some(version) = &mut panel.version {
-            let lead = version.lead;
-            let in_new = in_new.into_iter().map(|r| r.start + lead..r.end + lead);
-            version.found = [in_new.collect(), in_old];
+    let Some(hit) = at.and_then(|at| panel.find.found.hits.get(&at).copied()) else {
+        return;
+    };
+    let lead = panel.version.as_ref().map_or(0, |v| v.lead);
+    let moved =
+        |all: Vec<std::ops::Range<usize>>| all.into_iter().map(|r| r.start + lead..r.end + lead);
+    match base.1.zip(panel.diff.file()) {
+        Some((older, file)) => {
+            let [in_old, in_new] = panel.find.places(file, (base.0, older), shown, hit);
+            let marks = history_diff::Marks::new(older, &in_old, shown.1, &in_new);
+            panel.found_row = panel.diff.mark(marks);
+            if let Some(version) = &mut panel.version {
+                version.found = [moved(in_new).collect(), in_old];
+            }
+        }
+        None => {
+            let found = panel.find.ranges(shown.0, shown.1);
+            panel.found_row = panel.plain.as_mut().and_then(|plain| plain.mark(&found));
+            if let Some(version) = &mut panel.version {
+                version.found = [moved(found).collect(), Vec::new()];
+            }
         }
     }
 }
 
-/// The preview of an undo step: what it changed, or what changed since.
+/// The preview of an undo step, or of it and the step compared with it, older to newer.
 fn preview_step(
     panel: &mut Panel,
     parser: &Parser,
     note: &crate::session::Note,
-    step: Option<usize>,
-    compare: timeline::Mode,
+    key: timeline::Key<Target>,
     now: u64,
 ) {
     let tree = &note.tree;
-    let Some(text) = tree.text_of(step) else {
-        panel.error = Some(STALE.into());
+    let step = |key| match key {
+        timeline::Key::Moment(Target::Step(step)) => Some(step),
+        _ => None,
+    };
+    let Some(first) = step(key) else {
         return;
     };
     let children = points::children(tree);
-    let stamp = |step| timeline::stamp_of(points::time_of(tree, &children, step), now, system_zone);
-    let words = |text: &str| Some(hibi_semantics::count_text(text).words);
-    let (base, shown, base_stamp, shown_stamp) = match compare {
-        timeline::Mode::ThisEdit => {
-            let parent = step.map(|i| tree.steps[i].parent);
-            let base = match parent {
-                Some(parent) => match tree.text_of(parent) {
-                    Some(base) => Some(base.to_string()),
-                    None => {
-                        panel.error = Some(STALE.into());
-                        return;
-                    }
-                },
-                None => None,
-            };
-            (base, text.to_string(), parent.map(stamp), stamp(step))
-        }
-        timeline::Mode::SinceThen => (
-            Some(text.to_string()),
-            note.edit.text.clone(),
-            Some(stamp(step)),
-            "Now".to_owned(),
+    let when = |step| points::time_of(tree, &children, step);
+    let mut ends = [None, Some(first)];
+    if let Some(other) = panel.second.and_then(step).filter(|&other| other != first) {
+        let older_is_other = (when(other), other) < (when(first), first);
+        ends = if older_is_other {
+            [Some(other), Some(first)]
+        } else {
+            [Some(first), Some(other)]
+        };
+    }
+    let text = |at| tree.text_of(at).map(|t| t.to_string());
+    let [older, Some(shown)] = ends else {
+        return;
+    };
+    let (Some(shown_text), older_text) = (text(shown), older.map(text)) else {
+        panel.error = Some(STALE.into());
+        return;
+    };
+    if older_text == Some(None) {
+        panel.error = Some(STALE.into());
+        return;
+    }
+    let older_text = older_text.flatten();
+    let stamp = |step| timeline::stamp_of(when(step), now, system_zone);
+    panel.caption = match older {
+        Some(older) => timeline::between(&stamp(older), &stamp(shown)),
+        None => timeline::describe(
+            &stamp(shown),
+            Some(hibi_semantics::count_text(&shown_text).words),
         ),
     };
-    panel.caption = timeline::caption(base_stamp.as_deref(), &shown_stamp, words(&shown));
-    let older = base.is_some();
-    let base = base.unwrap_or_default();
-    if base == shown {
-        let why = same_text(shown == note.edit.text);
-        show_same(panel, parser, &note.title, &shown, why, None);
+    if older_text.as_ref() == Some(&shown_text) {
+        show_same(panel, parser, &note.title, &shown_text, None);
     } else {
-        show_text(panel, parser, &note.title, &base, &shown, older, None);
+        let sides = Sides {
+            older: older_text.as_deref(),
+            shown: &shown_text,
+            ends: None,
+        };
+        show_text(panel, parser, &note.title, sides);
     }
 }
 

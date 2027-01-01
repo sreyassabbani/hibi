@@ -162,7 +162,6 @@ fn closing_a_day_moves_a_selection_inside_it_to_the_day() {
     show(&mut rt);
     toggle(&mut rt);
     click(&mut rt, "history-git-2");
-    mode(&mut rt, '1');
     assert_eq!(
         preview_text(&rt).contains("count three"),
         true,
@@ -194,32 +193,24 @@ fn assert_rail(rt: &Runtime<State>, first: &str, last: &str) {
 }
 
 #[test]
-fn the_rail_runs_beside_the_rows_whose_edits_the_diff_holds() {
+fn the_rail_joins_the_two_rows_compared() {
     let repo = week();
     let mut rt = repo.open();
     show(&mut rt);
-    // This edit of the named commit is its own row.
-    assert_rail(&rt, "history-git-0", "history-git-0");
-    mode(&mut rt, '2');
-    // Since then it is the unsaved edit, on Now.
-    assert_rail(&rt, "history-now", "history-now");
+    // One row alone has nothing to join.
+    assert!(rt.find("history-rail").is_none());
     let key = day(&rt).key.unwrap();
     click(&mut rt, &key);
-    assert_rail(&rt, "history-now", "history-git-0");
-    mode(&mut rt, '1');
-    assert_rail(&rt, &key, &key);
-    toggle(&mut rt);
-    assert_rail(&rt, &key, "history-git-3");
-    click(&mut rt, "history-git-2");
-    assert_rail(&rt, "history-git-2", "history-git-2");
-    mode(&mut rt, '2');
-    assert_rail(&rt, "history-now", "history-git-1");
-    // Formatted or as source, the same edits are compared.
-    for digit in ['3', '4'] {
-        mode(&mut rt, digit);
-        assert_rail(&rt, "history-now", "history-git-1");
+    assert!(rt.find("history-rail").is_none());
+    super::two::shift_click(&mut rt, "history-git-4");
+    assert_rail(&rt, &key, "history-git-4");
+    super::two::shift_click(&mut rt, "history-now");
+    assert_rail(&rt, "history-now", &key);
+    // Formatted or as source, the same two are compared.
+    for name in ["rendered", "source"] {
+        show_as(&mut rt, name);
+        assert_rail(&rt, "history-now", &key);
     }
-    mode(&mut rt, '1');
     click(&mut rt, "history-query");
     type_text(&mut rt, "count");
     assert!(rt.find("history-rail").is_none());

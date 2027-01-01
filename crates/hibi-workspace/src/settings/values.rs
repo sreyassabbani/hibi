@@ -262,6 +262,8 @@ pub struct Values {
     pub right_sidebar_width: Option<u32>,
     /// Electron Hibi's shortcuts have been looked for.
     pub imported_electron_hotkeys: bool,
+    /// Two versions have been compared in History, so it needn't say how.
+    pub history_compared: bool,
 }
 
 impl Default for Values {
@@ -288,6 +290,7 @@ impl Default for Values {
             sidebar_width: None,
             right_sidebar_width: None,
             imported_electron_hotkeys: false,
+            history_compared: false,
         }
     }
 }

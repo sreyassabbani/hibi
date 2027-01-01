@@ -5,12 +5,7 @@ use super::*;
 use crate::tests::open_days;
 
 const RESTORE: &str = "history-restore";
-const CONTROLS: [&str; 4] = [
-    "history-show-this-edit",
-    "history-show-since-then",
-    "history-show-rendered",
-    "history-show-source",
-];
+const CONTROLS: [&str; 2] = ["history-show-rendered", "history-show-source"];
 
 /// What the button shows, and its name.
 fn restore(rt: &Runtime<State>) -> (String, String) {
@@ -28,7 +23,7 @@ fn restore(rt: &Runtime<State>) -> (String, String) {
     (shown, button.label.expect("a name"))
 }
 
-fn controls(rt: &Runtime<State>) -> [[f32; 4]; 4] {
+fn controls(rt: &Runtime<State>) -> [[f32; 4]; 2] {
     CONTROLS.map(|key| element(rt, key).target)
 }
 
@@ -48,7 +43,7 @@ fn restore_names_its_version_and_the_controls_stay_put() {
         assert_eq!(restore(rt), (shown.to_owned(), name.to_owned()), "{row}");
         assert_eq!(controls(rt), at, "{row}");
         let button = element(rt, RESTORE).target;
-        assert!(button[0] >= at[3][0] + at[3][2], "{row}: {button:?}");
+        assert!(button[0] >= at[1][0] + at[1][2], "{row}: {button:?}");
     };
     says(
         &mut rt,

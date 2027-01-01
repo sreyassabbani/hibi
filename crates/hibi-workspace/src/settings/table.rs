@@ -305,6 +305,8 @@ pub static GENERAL: &[General] = general! {
         "The width of the right sidebar.";
     "importedElectronHotkeys" => imported_electron_hotkeys: Kind::Bool, Mac, state,
         "Electron Hibi's shortcuts have been looked for.";
+    "history.hasCompared" => history_compared: Kind::Bool, Mac, state,
+        "Two versions have been compared in History.";
 };
 
 /// The shortcuts, one entry per command.

@@ -47,7 +47,7 @@ use preview::refresh;
 pub use scenes::{
     compare_rendered_scene, compare_scene, day_scene, git_scene, marks_scene,
     passage_rendered_scene, passage_scene, points_scene, put_back_scene, rendered_scene,
-    search_scene, since_rendered_scene, since_scene, steps_scene, timeline_scene, unfolded_scene,
+    search_scene, source_scene, steps_scene, timeline_scene, unfolded_scene,
 };
 pub(crate) use selection::{menu as selection_menu, selected};
 pub(crate) use tips::scrolled as tip_scrolled;
@@ -59,6 +59,7 @@ use load::{
 
 use crate::history_diff;
 use crate::history_list::{self as list, Item, LIST};
+use crate::history_source;
 use crate::history_timeline::{
     self as timeline, Expanded, Input, Moment, Row, Timeline, system_zone,
 };
@@ -107,8 +108,7 @@ const STALE: &str = "The note changed while History was open. Open it again.";
 pub struct History {
     pub folder: Option<PathBuf>,
     panel: Option<Panel>,
-    /// What the preview compares and how it shows that, for this and every later version.
-    compare: timeline::Mode,
+    /// How the preview shows a version, for this and every later one.
     show: Show,
     /// Previews show the unchanged lines too, for this and every later version.
     show_unmodified: bool,
@@ -133,6 +133,8 @@ pub struct History {
 
 struct Panel {
     note: usize,
+    /// Whether the note's display math is Typst's.
+    typst: bool,
     /// The note as the panel read it: its revision, its text, and the saved versions and
     /// undo points listed.
     revision: u64,
@@ -168,7 +170,13 @@ struct Panel {
     /// be seen again. Until they choose one, `selected` follows what Git brings.
     pinned: Option<timeline::Key<Target>>,
     shows: Shows,
+    /// Whether the preview shows what changed between two texts, rather than one.
+    compared: bool,
+    /// Set until Git's commits come, when History is to open on the note against its last backup.
+    against_backup: bool,
     diff: history_diff::Diff,
+    /// The version's source, when it is shown alone.
+    plain: Option<history_source::Plain>,
     /// What the filter found in the versions' texts.
     find: find::Find,
     /// The diff row holding the first marked phrase, and the last one scrolled to.
@@ -176,7 +184,6 @@ struct Panel {
     jumped: Option<(
         Option<timeline::Key<Target>>,
         Option<timeline::Key<Target>>,
-        timeline::Mode,
         Show,
         String,
     )>,
@@ -200,10 +207,12 @@ enum Shows {
     Nothing,
     Loading,
     Message(String),
-    /// The text differs from nothing: said alone over the lines, and above the formatted text.
+    /// The two compared don't differ: said alone over the lines, and above the formatted text.
     Same(String),
-    /// The diff, or the formatted text.
+    /// What changed between two.
     Text,
+    /// One version.
+    Plain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -391,12 +400,15 @@ impl History {
         scope.map(selection::Scope::range)
     }
 
-    /// The phrases marked in the diff: in its removed lines, then in the rest.
+    /// The phrases marked in the preview: in a diff's removed lines, then in the rest.
     #[cfg(test)]
     pub fn marked(&self) -> (Vec<String>, Vec<String>) {
         self.panel
             .as_ref()
-            .map_or_else(Default::default, |panel| panel.diff.marked())
+            .map_or_else(Default::default, |panel| match &panel.plain {
+                Some(plain) => (Vec::new(), plain.marked()),
+                None => panel.diff.marked(),
+            })
     }
 
     /// Whether a History dialog is up.
@@ -589,6 +601,7 @@ fn open_list(s: &mut State, all_steps: bool, tx: Option<&mut Tx>) {
     panel.pinned = None;
     panel.selected = None;
     panel.second = None;
+    panel.against_backup = false;
     panel.revision = note.tree.revision;
     panel.now = note.edit.text.as_str().into();
     (panel.points, panel.shown) = local_moments(&panel.versions, &note.tree, now);
@@ -609,6 +622,7 @@ fn new_panel(s: &State, index: usize) -> Panel {
     };
     let mut panel = Panel {
         note: index,
+        typst: s.typst_display_math(index),
         revision: note.tree.revision,
         now,
         points: Vec::new(),
@@ -631,7 +645,10 @@ fn new_panel(s: &State, index: usize) -> Panel {
         second: None,
         pinned: None,
         shows: Shows::Nothing,
+        compared: false,
+        against_backup: false,
         diff: history_diff::Diff::default(),
+        plain: None,
         find: find::Find::default(),
         found_row: None,
         jumped: None,
@@ -755,6 +772,30 @@ pub fn show_note(s: &mut State, index: usize, tx: &mut Tx) {
     show_for(s, index, None, tx);
 }
 
+/// Opens History on what has changed in a file since its last backup.
+pub fn show_since_backup(s: &mut State, path: &str, tx: &mut Tx) {
+    show_entry(s, path, tx);
+    if let Some(panel) = &mut s.history.panel
+        && panel.git_job.is_some()
+    {
+        panel.against_backup = true;
+        refresh(s, Some(tx));
+    }
+}
+
+/// Selects the note now against the newest commit of it, once Git has listed them.
+fn open_against_backup(panel: &mut Panel) {
+    if !std::mem::take(&mut panel.against_backup) || panel.repo.is_none() {
+        return;
+    }
+    let last = timeline::Key::Moment(Target::Git(0));
+    if panel.timeline.restore(last).is_some() {
+        panel.selected = Some(last);
+        panel.pinned = Some(last);
+        panel.second = Some(timeline::Key::Now);
+    }
+}
+
 /// Opens Version History for a workspace file, opening its tab first if needed.
 pub fn show_entry(s: &mut State, path: &str, tx: &mut Tx) {
     if s.workspace.is_none() || s.is_folder(path) {
@@ -843,10 +884,15 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if changed {
             rebuild(panel, clock, wait, wake);
         }
+        if panel.against_backup && panel.git_job.is_none() {
+            open_against_backup(panel);
+            updated = true;
+            relisting = true;
+        }
         let followed = selection::take(panel, clock);
         updated |= followed;
         // The undo tree has nothing from Git in it.
-        relisting = (changed || followed) && !panel.all_steps;
+        relisting |= (changed || followed) && !panel.all_steps;
     }
     if relisting {
         relist(s);
@@ -891,6 +937,7 @@ pub(crate) fn pick(s: &mut State, key: timeline::Key<Target>, tx: Option<&mut Tx
     panel.selected = Some(key);
     panel.second = None;
     panel.pinned = Some(key);
+    panel.against_backup = false;
     refresh(s, tx);
 }
 
@@ -1042,7 +1089,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let next = match event.key {
-        Key::Down | Key::Up if event.mods == Mods::SHIFT && !panel.all_steps => {
+        Key::Down | Key::Up if event.mods == Mods::SHIFT => {
             let down = event.key == Key::Down;
             let next = at.map_or(0, |i| {
                 if down {
@@ -1062,6 +1109,7 @@ pub fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::End => Some(last),
         Key::PageDown | Key::PageUp => {
             let scroller = match controls::shown(s, panel) {
+                Show::Source if !panel.compared => history_source::SOURCE_SCROLL,
                 Show::Source => "history-diff/scroll",
                 Show::Rendered => history_view::PAGE,
             };
@@ -1199,7 +1247,11 @@ fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
         (Shows::Loading, _) => message("Loading revision…"),
         (Shows::Same(copy), Some(version)) if rendered => page(version, Some(copy.as_str())),
         (Shows::Message(copy) | Shows::Same(copy), _) => message(copy),
-        (Shows::Text, Some(version)) if rendered => page(version, None),
+        (Shows::Text | Shows::Plain, Some(version)) if rendered => page(version, None),
+        (Shows::Plain, _) => match &panel.plain {
+            Some(plain) => history_source::view(plain, theme, k),
+            None => message(""),
+        },
         (Shows::Text, _) => history_diff::view(
             &panel.diff,
             s.history.show_unmodified,
@@ -1209,7 +1261,7 @@ fn preview_pane(s: &State, panel: &Panel, theme: &Colors, k: &Kit) -> El {
             apply::apply,
             point_at,
         ),
-        (Shows::Nothing, _) => message("Choose a version to see what changed in it."),
+        (Shows::Nothing, _) => message("Choose a version to see it."),
     };
     col()
         .key(PREVIEW)
@@ -1405,10 +1457,7 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
         let rail = panel
             .selected
             .filter(|_| !panel.all_steps && !filtering)
-            .and_then(|key| {
-                let compare = s.history.compare;
-                panel.timeline.rail(&panel.rows, compare, key, panel.second)
-            });
+            .and_then(|key| panel.timeline.rail(&panel.rows, key, panel.second));
         let shown = list::Shown {
             selected: panel.selected,
             second: panel.second,
@@ -1482,6 +1531,20 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
                 .truncate()
                 .min_w(0.0)
         });
+        // Said until the person has compared once.
+        let untried = !s.ui.prefs.history_compared
+            && !panel.compared
+            && panel.items.len() > 1
+            && width >= CAPTION_WIDTH;
+        let how = untried.then(|| {
+            text(ui::case(lower, "⇧ click another to compare"))
+                .key("history-how")
+                .font(peek::small())
+                .color(muted.alpha(0.75))
+                .truncate()
+                .min_w(0.0)
+                .shrink_by(3.0)
+        });
         let counts = diff_counts(panel.stats, theme).filter(|_| width >= COUNTS_WIDTH);
         hint_bar(theme)
             .gap(if width < HINT_WIDTH {
@@ -1490,29 +1553,32 @@ pub fn overlay(s: &State, cx: &Cx<State>, theme: &Colors, k: &Kit, overlays: &mu
                 metrics::SPACE_4
             })
             .children(caption)
+            .children(how)
             .child(spacer())
-            .children((controls::shown(s, panel) == Show::Source).then(|| {
-                IconButton::new(&icons::CHEVRONS_UP_DOWN)
-                    .help(ui::case(
-                        lower,
-                        if s.history.show_unmodified {
-                            "Hide unmodified lines"
-                        } else {
-                            "Show unmodified lines"
-                        },
-                    ))
-                    .variant(IconButtonVariant::GhostMuted)
-                    .control_size(rune_kit::ControlSize::Regular)
-                    .pressed(s.history.show_unmodified)
-                    .on_press(|s: &mut State, _tx: &mut Tx| {
-                        s.history.show_unmodified = !s.history.show_unmodified;
-                    })
-                    .build(k)
-                    .key("history-unmodified")
-                    .press_on_return()
-            }))
+            .children(
+                (panel.compared && controls::shown(s, panel) == Show::Source).then(|| {
+                    IconButton::new(&icons::CHEVRONS_UP_DOWN)
+                        .help(ui::case(
+                            lower,
+                            if s.history.show_unmodified {
+                                "Hide unmodified lines"
+                            } else {
+                                "Show unmodified lines"
+                            },
+                        ))
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(rune_kit::ControlSize::Regular)
+                        .pressed(s.history.show_unmodified)
+                        .on_press(|s: &mut State, _tx: &mut Tx| {
+                            s.history.show_unmodified = !s.history.show_unmodified;
+                        })
+                        .build(k)
+                        .key("history-unmodified")
+                        .press_on_return()
+                }),
+            )
             .children(counts.map(|counts| counts.key("history-diff-counts")))
-            .child(controls::view(s, panel, k))
+            .children(controls::view(s, panel, k))
             .child(restore::button(s, panel, usable, width, k))
             .children((width >= HINT_WIDTH).then(close_hint))
     };

@@ -8,7 +8,9 @@ use rune::TextEdit;
 use super::compare::pick_second;
 use super::controls::{Choice, choose};
 use super::load::{keep_git, load_git, take_versions};
-use super::{GIT_LIMIT, TEXT_CAP, new_panel, open_list, relist, select, selection, timeline};
+use super::{
+    GIT_LIMIT, TEXT_CAP, Target, new_panel, open_list, relist, select, selection, timeline,
+};
 use crate::session::Origin;
 use crate::{State, undo_history};
 
@@ -44,27 +46,21 @@ pub fn steps_scene(s: &mut State) {
     select(s, 2, None);
 }
 
-/// [`git_scene`] showing what changed since the version.
-pub fn since_scene(s: &mut State) {
-    git_scene(s);
-    choose(s, Choice::Net, None);
-}
-
 /// [`git_scene`] formatted.
 pub fn rendered_scene(s: &mut State) {
     git_scene(s);
     choose(s, Choice::Rendered, None);
 }
 
-/// [`since_scene`] formatted.
-pub fn since_rendered_scene(s: &mut State) {
-    since_scene(s);
-    choose(s, Choice::Rendered, None);
+/// One version of [`git_scene`] as source.
+pub fn source_scene(s: &mut State) {
+    git_scene(s);
+    choose(s, Choice::Source, None);
 }
 
 /// [`git_scene`] with the unmodified lines showing.
 pub fn unfolded_scene(s: &mut State) {
-    git_scene(s);
+    compare_scene(s);
     s.history.show_unmodified = true;
 }
 
@@ -149,7 +145,7 @@ pub fn passage_scene(s: &mut State) {
 /// [`passage_scene`] formatted, against the note now.
 pub fn passage_rendered_scene(s: &mut State) {
     passage_scene(s);
-    choose(s, Choice::Net, None);
+    pick_second(s, timeline::Key::Now, None);
     choose(s, Choice::Rendered, None);
 }
 
@@ -253,6 +249,7 @@ pub fn marks_scene(s: &mut State) {
     ];
     repository_scene(s, &commits, &[], None);
     select(s, 1, None);
+    pick_second(s, timeline::Key::Moment(Target::Git(1)), None);
     choose(s, Choice::Rendered, None);
 }
 
@@ -269,8 +266,8 @@ pub fn search_scene(s: &mut State) {
 /// [`git_scene`] against the note now, with the keyboard on the button of its first change.
 pub fn put_back_scene(s: &mut State) {
     git_scene(s);
-    choose(s, Choice::Net, None);
     select(s, 3, None);
+    pick_second(s, timeline::Key::Now, None);
     if let Some(panel) = &mut s.history.panel {
         panel.scene_focus = Some("history-put-back-5-5");
     }

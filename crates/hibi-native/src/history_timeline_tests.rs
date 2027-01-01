@@ -81,8 +81,15 @@ fn ids(t: &T) -> Vec<u32> {
     t.moments().map(|m| m.id).collect()
 }
 
-fn span(base: Option<At<u32>>, shown: At<u32>) -> Option<Span<u32>> {
-    Some(Span { base, shown })
+fn alone(shown: At<u32>) -> Option<Span<u32>> {
+    Some(Span { older: None, shown })
+}
+
+fn pair(older: At<u32>, shown: At<u32>) -> Option<Span<u32>> {
+    Some(Span {
+        older: Some(older),
+        shown,
+    })
 }
 
 fn then(id: u32) -> At<u32> {
@@ -90,7 +97,6 @@ fn then(id: u32) -> At<u32> {
 }
 
 use Key::{Moment as One, Now, Run};
-use Mode::{SinceThen, ThisEdit};
 
 /// Now; 1; a day of 2, 3, 4; named 5; 6. Ids ascend going back.
 fn sample() -> T {
@@ -393,52 +399,34 @@ fn empty_and_only_now() {
     let t = build(Vec::new());
     assert_eq!(shown(&t, &Expanded::new()), ["Now|"]);
     assert_eq!(t.opening(), Now);
-    assert_eq!(t.span(ThisEdit, Now, None), span(None, At::Now));
-    assert_eq!(t.span(SinceThen, Now, None), None);
+    assert_eq!(t.span(Now, None), alone(At::Now));
+    assert_eq!(t.newest(), None);
     assert_eq!(t.restore(Now), None);
     let rows = t.rows(&Expanded::new());
-    assert_eq!(t.rail(&rows, ThisEdit, Now, None), Some(0..1));
-    assert_eq!(t.rail(&rows, SinceThen, Now, None), None);
+    assert_eq!(t.rail(&rows, Now, None), None);
     assert_eq!(
         t.caption(Span {
-            base: None,
+            older: None,
             shown: At::Now
         }),
-        "Nothing → Now · 2 words"
+        "Now · 2 words"
     );
 }
 
 #[test]
-fn the_span_table() {
+fn one_row_is_shown_alone() {
     let t = sample();
-    // A moment.
-    assert_eq!(t.span(ThisEdit, One(5), None), span(Some(then(6)), then(5)));
-    assert_eq!(
-        t.span(SinceThen, One(5), None),
-        span(Some(then(5)), At::Now)
-    );
-    // A child, in a day that needs no expanding to be asked about.
-    assert_eq!(t.span(ThisEdit, One(3), None), span(Some(then(4)), then(3)));
-    // A day row: before its first → its last, and its last → Now.
-    assert_eq!(t.span(ThisEdit, Run(4), None), span(Some(then(5)), then(2)));
-    assert_eq!(
-        t.span(SinceThen, Run(4), None),
-        span(Some(then(2)), At::Now)
-    );
+    assert_eq!(t.span(Now, None), alone(At::Now));
+    assert_eq!(t.span(One(5), None), alone(then(5)));
+    assert_eq!(t.span(One(3), None), alone(then(3)));
+    // A day row is its last moment.
+    assert_eq!(t.span(Run(4), None), alone(then(2)));
     assert_eq!(t.restore(Run(4)), Some(2));
-    // Now.
-    assert_eq!(t.span(ThisEdit, Now, None), span(Some(then(1)), At::Now));
-    assert_eq!(t.span(SinceThen, Now, None), None);
-    // The first moment ever.
-    assert_eq!(t.span(ThisEdit, One(6), None), span(None, then(6)));
-    assert_eq!(
-        t.span(SinceThen, One(6), None),
-        span(Some(then(6)), At::Now)
-    );
+    assert_eq!(t.newest(), Some(then(1)));
 }
 
 #[test]
-fn unreadable_moments_are_never_a_base() {
+fn unreadable_moments_are_passed_over_as_the_one_before() {
     let t = build(vec![
         m(1, oct(14, 9), "a"),
         lost(2, oct(13, 9)),
@@ -446,18 +434,11 @@ fn unreadable_moments_are_never_a_base() {
         m(4, oct(11, 9), "d"),
         lost(5, oct(10, 9)),
     ]);
-    assert_eq!(t.span(ThisEdit, One(1), None), span(Some(then(4)), then(1)));
     assert_eq!(t.before(1).map(|m| m.id), Some(4));
-    // Its own row is still shown, so the message can be.
-    assert_eq!(t.span(ThisEdit, One(2), None), span(Some(then(4)), then(2)));
-    assert_eq!(
-        t.span(SinceThen, One(2), None),
-        span(Some(then(4)), At::Now)
-    );
+    assert_eq!(t.before(4).map(|m| m.id), None);
     assert!(t.text(then(2)).is_none());
-    assert_eq!(t.span(ThisEdit, One(4), None), span(None, then(4)));
     let t = build(vec![lost(1, oct(14, 9)), m(2, oct(13, 9), "b")]);
-    assert_eq!(t.span(ThisEdit, Now, None), span(Some(then(2)), At::Now));
+    assert_eq!(t.newest(), Some(then(2)));
 }
 
 #[test]
@@ -470,7 +451,7 @@ fn the_extra_commit_is_only_a_base() {
     let t = Timeline::new(data, oct(14, 12), utc);
     assert_eq!(ids(&t), [1, 2, 10]);
     assert_eq!(t.rows(&Expanded::new()).len(), 4);
-    assert_eq!(t.span(ThisEdit, One(2), None), span(Some(then(3)), then(2)));
+    assert_eq!(t.before(2).map(|m| m.id), Some(3));
     assert_eq!(t.text(then(3)).map(|t| &**t), Some("b"));
     assert_eq!(t.restore(One(3)), None);
     // Its clock is held to Git's order too.
@@ -478,82 +459,32 @@ fn the_extra_commit_is_only_a_base() {
     data.older = Some(m(3, oct(13, 9), "c"));
     let t = Timeline::new(data, oct(14, 12), utc);
     assert_eq!(t.moment(3).map(|m| m.time), Some(oct(12, 9)));
-    assert_eq!(t.span(ThisEdit, One(1), None), span(Some(then(3)), then(1)));
+    assert_eq!(t.before(1).map(|m| m.id), Some(3));
 }
 
 #[test]
 fn comparing_two_rows() {
     let t = sample();
-    // Older → newer whichever was picked first, and whatever the mode.
-    for mode in [ThisEdit, SinceThen] {
-        assert_eq!(
-            t.span(mode, One(1), Some(One(5))),
-            span(Some(then(5)), then(1))
-        );
-        assert_eq!(
-            t.span(mode, One(5), Some(One(1))),
-            span(Some(then(5)), then(1))
-        );
-    }
+    // Older → newer whichever was picked first.
+    assert_eq!(t.span(One(1), Some(One(5))), pair(then(5), then(1)));
+    assert_eq!(t.span(One(5), Some(One(1))), pair(then(5), then(1)));
     // A day row stands for its last moment.
-    assert_eq!(
-        t.span(ThisEdit, Run(4), Some(One(6))),
-        span(Some(then(6)), then(2))
-    );
-    assert_eq!(
-        t.span(ThisEdit, Run(4), Some(Now)),
-        span(Some(then(2)), At::Now)
-    );
-    assert_eq!(
-        t.span(ThisEdit, One(5), Some(One(5))),
-        t.span(ThisEdit, One(5), None)
-    );
-    let t = build(vec![
-        m(1, oct(14, 9), "a"),
-        lost(2, oct(13, 9)),
-        m(3, oct(12, 9), "c"),
-    ]);
-    assert_eq!(
-        t.span(ThisEdit, One(2), Some(One(1))),
-        span(Some(then(3)), then(1))
-    );
+    assert_eq!(t.span(Run(4), Some(One(6))), pair(then(6), then(2)));
+    assert_eq!(t.span(Run(4), Some(Now)), pair(then(2), At::Now));
+    assert_eq!(t.span(One(5), Some(One(5))), alone(then(5)));
 }
 
 #[test]
-fn the_rail_covers_what_the_span_holds() {
+fn the_rail_joins_the_two_compared() {
     let t = sample();
     // Rows: Now, 1, day, 5, 6.
     let shut = t.rows(&Expanded::new());
-    assert_eq!(t.rail(&shut, ThisEdit, One(5), None), Some(3..4));
-    assert_eq!(t.rail(&shut, SinceThen, One(5), None), Some(0..3));
-    assert_eq!(t.rail(&shut, ThisEdit, Run(4), None), Some(2..3));
-    assert_eq!(t.rail(&shut, SinceThen, Run(4), None), Some(0..2));
-    assert_eq!(t.rail(&shut, ThisEdit, Now, None), Some(0..1));
-    assert_eq!(t.rail(&shut, ThisEdit, One(6), None), Some(4..5));
-    // A collapsed day partly covered, from a child inside it.
-    assert_eq!(t.rail(&shut, SinceThen, One(3), None), Some(0..3));
-    assert_eq!(t.rail(&shut, ThisEdit, One(3), None), Some(2..3));
+    assert_eq!(t.rail(&shut, One(5), None), None);
+    assert_eq!(t.rail(&shut, One(5), Some(One(5))), None);
+    assert_eq!(t.rail(&shut, Run(4), Some(Now)), Some(0..3));
     // Rows: Now, 1, day, 2, 3, 4, 5, 6.
     let rows = t.rows(&open(&t, Run(4)));
-    assert_eq!(t.rail(&rows, ThisEdit, Run(4), None), Some(2..6));
-    assert_eq!(t.rail(&rows, ThisEdit, One(2), None), Some(3..4));
-    assert_eq!(t.rail(&rows, ThisEdit, One(3), None), Some(4..5));
-    // The day row lies between covered rows.
-    assert_eq!(t.rail(&rows, SinceThen, One(3), None), Some(0..4));
-    // Comparing joins the two rows.
-    assert_eq!(t.rail(&rows, ThisEdit, One(6), Some(One(2))), Some(3..8));
-    assert_eq!(t.rail(&shut, ThisEdit, Run(4), Some(Now)), Some(0..3));
-}
-
-#[test]
-fn the_rail_takes_unreadable_rows_the_diff_spans() {
-    let t = build(vec![
-        m(1, oct(14, 9), "a"),
-        lost(2, oct(13, 9)),
-        m(3, oct(12, 9), "c"),
-    ]);
-    let rows = t.rows(&Expanded::new());
-    assert_eq!(t.rail(&rows, ThisEdit, One(1), None), Some(1..3));
+    assert_eq!(t.rail(&rows, One(6), Some(One(2))), Some(3..8));
 }
 
 #[test]
@@ -631,13 +562,14 @@ fn captions() {
         m(2, at(2026, 10, 12, 15, 32), "one"),
         lost(3, oct(11, 9)),
     ]);
-    let caption = |key| t.caption(t.span(ThisEdit, key, None).unwrap());
+    let caption = |key, second| t.caption(t.span(key, second).unwrap());
+    assert_eq!(caption(One(1), None), "Oct 13, 11:29 PM · 3 words");
+    assert_eq!(caption(One(2), None), "Oct 12, 3:32 PM · 1 word");
+    assert_eq!(caption(One(3), None), "Oct 11, 9:00 AM");
     assert_eq!(
-        caption(One(1)),
-        "Oct 12, 3:32 PM → Oct 13, 11:29 PM · 3 words"
+        caption(One(1), Some(One(2))),
+        "Oct 12, 3:32 PM → Oct 13, 11:29 PM"
     );
-    assert_eq!(caption(One(2)), "Nothing → Oct 12, 3:32 PM · 1 word");
-    assert_eq!(caption(One(3)), "Nothing → Oct 11, 9:00 AM");
 }
 
 #[test]

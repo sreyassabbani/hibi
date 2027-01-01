@@ -70,14 +70,15 @@ clicks). `history_find` folds each moment's text once, on the first search that
 needs it, and compares the phrase's count with the moment before; typing then
 costs a scan of those folded texts. `history_apply` works out whether a changed
 block of the diff can be put back once the pointer or keyboard asks, and does it
-as one edit. `history_preview` turns the selection into a diff, and `history_view`
-and `history_diff` draw it. `history_marks` turns the same line diff into byte
-ranges of the newer text, and `history_view` paints them on the formatted page:
-tints and carets, which move no text, then an overlay placed from their laid-out
-rectangles for tooltips, put-back buttons and edge bars. `history_controls` holds
-the footer's two segmented controls. `history_tips` draws the tooltips of the footer's
-four preview buttons on Rune's tooltip machine. The undo tree keeps its own
-list. `history_scenes` sets up the captures.
+as one edit. `history_preview` puts the selected version, or the two compared, in
+the preview. One version as source is drawn by `history_source`, line by line in a
+virtual list; a comparison by `history_diff`; and `history_view` draws the
+formatted page of either. `history_marks` turns the line diff into byte ranges of
+the newer text, and `history_view` paints them on that page: tints and carets,
+which move no text, then an overlay placed from their laid-out rectangles for
+tooltips, put-back buttons and edge bars. `history_controls` holds the footer's
+one segmented control, and `history_tips` its two tooltips, on Rune's tooltip
+machine. The undo tree keeps its own list. `history_scenes` sets up the captures.
 
 History of a selection is the same panel over a second timeline.
 `history_selection` turns the selection into a passage, follows it back through

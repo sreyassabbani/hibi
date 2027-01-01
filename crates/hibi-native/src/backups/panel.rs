@@ -654,7 +654,7 @@ fn list(rows: Vec<Item>, more: usize, lower: bool, theme: &Colors, k: &Kit) -> E
         .child(items)
 }
 
-/// A note opens on its Version History at Now, which is this change. Another file opens as it
+/// A note opens on what changed in it since its last backup, which is this change. Another file opens as it
 /// does in the tree.
 fn open(s: &mut State, path: &str, tx: &mut Tx) {
     let Some(ws) = &s.workspace else { return };
@@ -662,7 +662,7 @@ fn open(s: &mut State, path: &str, tx: &mut Tx) {
         return;
     }
     if hibi_workspace::is_document_name(path) {
-        crate::history::show_entry(s, path, tx);
+        crate::history::show_since_backup(s, path, tx);
     } else {
         s.open_workspace_file(path, tx);
     }

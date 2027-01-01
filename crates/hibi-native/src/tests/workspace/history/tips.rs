@@ -3,12 +3,7 @@
 use super::compare::{Repo, show, week};
 use super::*;
 
-const BUTTONS: [&str; 4] = [
-    "history-show-this-edit",
-    "history-show-since-then",
-    "history-show-rendered",
-    "history-show-source",
-];
+const BUTTONS: [&str; 2] = ["history-show-rendered", "history-show-source"];
 const TIP: &str = "history-tip-tooltip";
 
 /// Lets `seconds` of frames pass, a sixtieth at a time.
@@ -71,10 +66,7 @@ fn a_tooltip_opens_once_the_pointer_has_rested_and_moves_nothing() {
     wait(&mut rt, 0.2);
     assert_eq!(tip(&rt), None, "too soon");
     wait(&mut rt, 0.15);
-    assert_eq!(
-        tip(&rt).unwrap(),
-        ["Consecutive diff", "This version against the one before it"]
-    );
+    assert_eq!(tip(&rt).unwrap(), ["Rendered", "Formatted, as a page"]);
     assert_eq!(footer(&rt), before);
     assert_eq!(element(&rt, "history-query").focused, focused);
     // Above the button, centred on it.
@@ -99,9 +91,7 @@ fn a_tooltip_opens_once_the_pointer_has_rested_and_moves_nothing() {
 fn each_button_says_what_it_shows() {
     let (_repo, mut rt) = opened();
     let expected = [
-        ("Consecutive diff", "This version against the one before it"),
-        ("Net diff", "This version against the note now"),
-        ("Rendered", "Formatted, with the changes marked"),
+        ("Rendered", "Formatted, as a page"),
         ("Source", "Line by line, as plain Markdown"),
     ];
     for lower in [false, true] {
@@ -120,6 +110,7 @@ fn each_button_says_what_it_shows() {
             wait(&mut rt, 0.5);
         }
     }
+    against_now(&mut rt);
     assert!(
         element(&rt, "history-unmodified").help.is_some(),
         "others keep theirs"
@@ -127,37 +118,18 @@ fn each_button_says_what_it_shows() {
 }
 
 #[test]
-fn a_text_note_has_only_the_comparison_to_explain() {
-    let dir = fixture();
-    dir.file("workspace/Paper.typ", "= Paper\n");
-    let mut rt = open(&dir, false);
-    rt.state.use_history(dir.support().join("history"));
-    click(&mut rt, "Paper.typ");
-    type_text(&mut rt, "new ");
-    command(&mut rt, 's');
-    history(&mut rt);
-    wait_for(&mut rt, "the footer", |rt| rt.find(BUTTONS[1]).is_some());
-    assert!(rt.find(BUTTONS[3]).is_none());
-    point(&mut rt, BUTTONS[1]);
-    wait(&mut rt, 0.4);
-    assert_eq!(tip(&rt).unwrap()[1], "This version against the note now");
-}
-
-#[test]
 fn the_next_button_shows_its_tooltip_at_once() {
     let (_repo, mut rt) = opened();
     point(&mut rt, BUTTONS[0]);
     wait(&mut rt, 0.4);
-    for (button, title) in [(BUTTONS[1], "Net diff"), (BUTTONS[2], "Rendered")] {
-        point(&mut rt, button);
-        assert_eq!(name(&rt).as_deref(), Some(title));
-    }
+    point(&mut rt, BUTTONS[1]);
+    assert_eq!(name(&rt).as_deref(), Some("Source"));
     // Just after, too.
     leave(&mut rt);
     assert_eq!(tip(&rt), None);
     wait(&mut rt, 0.15);
-    point(&mut rt, BUTTONS[3]);
-    assert_eq!(name(&rt).as_deref(), Some("Source"));
+    point(&mut rt, BUTTONS[0]);
+    assert_eq!(name(&rt).as_deref(), Some("Rendered"));
     // Later it waits again.
     leave(&mut rt);
     wait(&mut rt, 0.6);
@@ -169,7 +141,7 @@ fn the_next_button_shows_its_tooltip_at_once() {
     wait(&mut rt, 0.2);
     assert_eq!(tip(&rt), None);
     wait(&mut rt, 0.15);
-    assert_eq!(name(&rt).as_deref(), Some("Net diff"));
+    assert_eq!(name(&rt).as_deref(), Some("Source"));
 }
 
 #[test]
@@ -261,15 +233,15 @@ fn the_keyboard_shows_a_tooltip_at_once_and_a_scroll_hides_it() {
     }
     let mut rt = repo.open();
     show(&mut rt);
-    tab_to(&mut rt, BUTTONS[0]);
-    assert_eq!(name(&rt).as_deref(), Some("Consecutive diff"));
+    tab_to(&mut rt, BUTTONS[1]);
+    assert_eq!(name(&rt).as_deref(), Some("Source"));
     rt.key(KeyEvent {
-        key: Key::Right,
+        key: Key::Left,
         mods: Mods::default(),
     });
     rt.frame(DT);
-    assert!(element(&rt, BUTTONS[1]).focused);
-    assert_eq!(name(&rt).as_deref(), Some("Net diff"));
+    assert!(element(&rt, BUTTONS[0]).focused);
+    assert_eq!(name(&rt).as_deref(), Some("Rendered"));
     let [x, y, w, h] = element(&rt, "history-entries").target;
     let before = rt.scroll_offset_f64("history-entries").unwrap().1;
     rt.wheel(x + w / 2.0, y + h / 2.0, -200.0);
@@ -304,24 +276,5 @@ fn tooltips_stay_inside_the_window() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn comparing_two_the_descriptions_say_what_the_buttons_would_show() {
-    let (_repo, mut rt) = opened();
-    super::two::shift_click(&mut rt, "history-git-4");
-    for (button, detail) in BUTTONS.iter().zip([
-        "The first selected version against the one before it",
-        "The first selected version against the note now",
-        "Formatted, with the changes marked",
-        "Line by line, as plain Markdown",
-    ]) {
-        leave(&mut rt);
-        wait(&mut rt, 0.5);
-        point(&mut rt, button);
-        wait(&mut rt, 0.4);
-        assert_eq!(tip(&rt).unwrap()[1], detail);
-        assert_eq!(element(&rt, button).description.as_deref(), Some(detail));
     }
 }

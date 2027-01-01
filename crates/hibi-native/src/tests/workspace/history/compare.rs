@@ -103,6 +103,30 @@ fn assert_change(rt: &Runtime<State>, older: &str, newer: &str) {
     assert_eq!(changes(rt), (expected(older), expected(newer)));
 }
 
+/// The lines of the version shown alone, as source.
+pub(super) fn source_lines(rt: &Runtime<State>) -> Vec<String> {
+    let mut lines: Vec<(f32, String)> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("history-source-text-"))
+        })
+        .map(|e| (e.rect[1], e.text.unwrap_or_default()))
+        .collect();
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines.into_iter().map(|(_, text)| text).collect()
+}
+
+/// `text` is shown alone, with nothing compared.
+#[track_caller]
+fn assert_alone(rt: &Runtime<State>, text: &str) {
+    assert!(rt.find("history-diff").is_none());
+    assert!(rt.find("history-rail").is_none());
+    assert_eq!(source_lines(rt), text.lines().collect::<Vec<_>>());
+}
+
 fn caption(rt: &Runtime<State>) -> String {
     element(rt, "history-caption").text.unwrap()
 }
@@ -134,61 +158,85 @@ pub(super) fn week() -> Repo {
 }
 
 #[test]
-fn each_row_compares_the_span_the_plan_gives_it_newer_in_green() {
+fn one_row_is_that_version_alone_and_now_is_a_row_like_any_other() {
     let repo = week();
     let mut rt = repo.open();
     show(&mut rt);
     open_days(&mut rt);
 
-    // The newest row below Now is selected: the commit with a message, under This edit.
+    // The newest row below Now is selected: nothing marked, and nothing to put back.
     assert!(label(&rt, "history-git-0").starts_with("Count to five"));
-    assert_change(&rt, "count four", "count five");
-    assert_eq!(
-        caption(&rt),
-        "Mar 2, 2025, 11:00 AM → Mar 3, 2025, 10:00 AM · 2 words"
-    );
+    assert_alone(&rt, "count five");
+    assert_eq!(label(&rt, "history-source-number-1"), "1");
+    assert_eq!(caption(&rt), "Mar 3, 2025, 10:00 AM · 2 words");
+    assert!(rt.find("history-diff-counts").is_none());
+    assert!(rt.find("history-unmodified").is_none());
     assert_eq!(element(&rt, "history-count").text.unwrap(), "5");
 
-    // A moment: the one before it → it, or it → Now.
     click(&mut rt, "history-git-2");
-    assert_change(&rt, "count two", "count three");
-    mode(&mut rt, '2');
+    assert_alone(&rt, "count three");
+    against_now(&mut rt);
     assert_change(&rt, "count three", "count now");
-    assert_eq!(caption(&rt), "Mar 2, 2025, 10:00 AM → Now · 2 words");
+    assert_eq!(caption(&rt), "Mar 2, 2025, 10:00 AM → Now");
+    assert!(rt.find("history-diff-counts").is_some());
+    assert!(rt.find("history-unmodified").is_some());
+    assert!(!restorable(&rt));
 
-    // A day: the moment before its first → its last, or its last → Now.
+    // A day stands for its last version.
     let day = day(&rt);
-    assert_eq!(
-        label(&rt, &day),
-        "Sun, Mar 2, 2025 · 3 edits".replace(" · ", "")
-    );
+    assert_eq!(label(&rt, &day), "Sun, Mar 2, 20253 edits");
     click(&mut rt, &day);
-    assert_change(&rt, "count four", "count now");
-    mode(&mut rt, '1');
-    assert_change(&rt, "count one", "count four");
+    assert_alone(&rt, "count four");
 
-    // Now: the newest moment → Now, and nothing since.
     click(&mut rt, "history-now");
-    assert_change(&rt, "count five", "count now");
-    assert!(!restorable(&rt));
-    click(&mut rt, "history-show-since-then");
-    assert_eq!(preview_text(&rt), "This is the note now.");
+    assert_alone(&rt, "count now");
     assert!(!restorable(&rt));
 
-    // The first moment ever: nothing → it, or it → Now.
-    click(&mut rt, "history-git-4");
-    assert_change(&rt, "count one", "count now");
-    click(&mut rt, "history-show-this-edit");
-    assert_change(&rt, "", "count one");
-    assert!(caption(&rt).starts_with("Nothing → Mar 1, 2025"));
-
-    // Restoring a day puts back its last text, whichever diff shows, as one edit.
+    // Restoring a day puts back its last text, as one edit.
     click(&mut rt, &day);
-    mode(&mut rt, '2');
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), "count four\n");
     command(&mut rt, 'z');
     assert_eq!(text(&rt), "count now\n");
+}
+
+#[test]
+fn the_footer_says_how_to_compare_until_someone_has() {
+    let repo = week();
+    let saved = repo.0.support().join("preferences.json");
+    let prefs = || crate::prefs::Prefs::load(Some(saved.clone()));
+    let mut rt = repo.open();
+    rt.state.ui.prefs = prefs();
+    show(&mut rt);
+    assert_eq!(
+        element(&rt, "history-how").text.unwrap(),
+        "⇧ click another to compare"
+    );
+    super::two::shift_click(&mut rt, "history-now");
+    assert!(rt.find("history-how").is_none());
+    click(&mut rt, "history-git-0");
+    assert!(rt.find("history-how").is_none());
+    // It is remembered as state, so another launch doesn't say it again.
+    press(&mut rt, Key::Escape);
+    drop(rt);
+    let mut rt = repo.open();
+    rt.state.ui.prefs = prefs();
+    show(&mut rt);
+    assert!(rt.find("history-how").is_none());
+}
+
+#[test]
+fn opened_from_backups_it_compares_the_last_backup_with_now() {
+    let repo = week();
+    let mut rt = repo.open();
+    rt.update(|s, tx| crate::history::show_since_backup(s, "Alpha.md", tx));
+    wait_for(&mut rt, "git commits", |rt| {
+        rt.find("history-diff").is_some()
+    });
+    settle(&mut rt);
+    assert_change(&rt, "count five", "count now");
+    assert_eq!(super::two::chosen(&rt), ["history-now", "history-git-0"]);
+    assert!(!restorable(&rt));
 }
 
 #[test]
@@ -227,7 +275,7 @@ fn filtering_lists_moments_flat_with_their_date_and_time() {
 
 /// Good, binary, invalid UTF-8, too large, good: newest first `history-git-0` to `-4`.
 #[test]
-fn a_row_that_cant_be_read_says_why_in_every_mode_and_its_neighbors_skip_it() {
+fn a_row_that_cant_be_read_says_why_either_way_it_is_shown() {
     let repo = Repo::new();
     repo.backup("2025-03-01T10:00:00", "old words\n");
     repo.backup("2025-03-02T10:00:00", vec![b'x'; 2 * 1024 * 1024 + 1]);
@@ -236,6 +284,7 @@ fn a_row_that_cant_be_read_says_why_in_every_mode_and_its_neighbors_skip_it() {
     repo.backup("2025-03-05T10:00:00", "new words\n");
     let mut rt = repo.open();
     show(&mut rt);
+    super::two::shift_click(&mut rt, "history-git-4");
     assert_change(&rt, "old words", "new words");
 
     for (row, why) in [
@@ -244,8 +293,8 @@ fn a_row_that_cant_be_read_says_why_in_every_mode_and_its_neighbors_skip_it() {
         ("history-git-3", "This copy is larger than 2 MiB."),
     ] {
         click(&mut rt, row);
-        for digit in ['1', '2', '3', '4'] {
-            command(&mut rt, digit);
+        for choice in ["rendered", "source"] {
+            show_as(&mut rt, choice);
             assert!(preview_text(&rt).ends_with(why), "{}", preview_text(&rt));
             assert!(!restorable(&rt));
         }
@@ -266,57 +315,49 @@ fn a_commit_that_deleted_the_note_says_so() {
     let mut rt = repo.open();
     show(&mut rt);
     click(&mut rt, "history-git-1");
-    mode(&mut rt, '2');
     assert_eq!(preview_text(&rt), "This file was deleted in this commit.");
     assert!(!restorable(&rt));
 }
 
 #[test]
-fn commits_past_the_text_cap_are_read_when_a_span_needs_them() {
+fn commits_past_the_text_cap_are_read_when_they_are_looked_at() {
     let repo = week();
     let mut rt = repo.open();
     // Room for the newest commit's text and no more.
     rt.state.history.text_cap = Some("count five\n".len() as u64);
     show(&mut rt);
     open_days(&mut rt);
-    // This edit needs the base, which wasn't read: it is, rather than passed over.
-    wait_for(&mut rt, "the base", |rt| {
-        rt.find("history-diff-line-added-1").is_some()
-    });
-    assert_change(&rt, "count four", "count five");
-    // A shown text and its base that weren't read either.
+    assert_alone(&rt, "count five");
     click(&mut rt, "history-git-3");
+    wait_for(&mut rt, "an older text", |rt| {
+        source_lines(rt) == ["count two"]
+    });
+    // Both sides of a comparison are read.
+    super::two::shift_click(&mut rt, "history-git-4");
     wait_for(&mut rt, "an older diff", |rt| {
         rt.find("history-diff-line-added-1").is_some()
     });
     assert_change(&rt, "count one", "count two");
-    // The first commit's text, under Since then, is read and restored.
-    mode(&mut rt, '2');
     click(&mut rt, "history-git-4");
     wait_for(&mut rt, "the oldest text", restorable);
-    assert_change(&rt, "count one", "count now");
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), "count one\n");
 }
 
 #[test]
-fn the_oldest_listed_commit_is_compared_with_the_one_past_the_limit() {
+fn the_oldest_listed_commit_is_searched_against_the_one_past_the_limit() {
     let repo = week();
     let mut rt = repo.open();
     rt.state.history.git_limit = Some(2);
     show(&mut rt);
     assert_eq!(entries(&rt), ["history-git-0", "history-git-1"]);
+    // "three" was taken out by the oldest listed commit, from one that isn't listed.
+    click(&mut rt, "history-query");
+    type_text(&mut rt, "three");
+    settle(&mut rt);
     click(&mut rt, "history-git-1");
     assert_change(&rt, "count three", "count four");
-    // It is a base only, also when it must be read on demand.
-    press(&mut rt, Key::Escape);
-    rt.state.history.text_cap = Some(1);
-    show(&mut rt);
-    click(&mut rt, "history-git-1");
-    wait_for(&mut rt, "the base", |rt| {
-        rt.find("history-diff-line-added-1").is_some()
-    });
-    assert_change(&rt, "count three", "count four");
+    assert!(!restorable(&rt));
 }
 
 /// A note with saved versions of its own, an old commit of its first text and, on top, a
@@ -350,7 +391,7 @@ fn the_selection_follows_git_only_until_something_is_picked() {
     show_arrival(&mut rt);
     assert_ne!(caption(&rt), local);
     assert!(
-        caption(&rt).contains("→ Jan 1, 2030, 10:00 AM"),
+        caption(&rt).starts_with("Jan 1, 2030, 10:00 AM · "),
         "{}",
         caption(&rt)
     );
@@ -361,7 +402,7 @@ fn the_selection_follows_git_only_until_something_is_picked() {
     open_before_git(&mut rt);
     press_now(&mut rt, Key::End);
     show_arrival(&mut rt);
-    assert_eq!(caption(&rt), "Nothing → Mar 1, 2025, 10:00 AM · 1 word");
+    assert_eq!(caption(&rt), "Mar 1, 2025, 10:00 AM · 1 word");
     assert!(preview_text(&rt).contains("committed"));
 }
 
@@ -410,16 +451,15 @@ fn a_text_note_has_no_rendered_view() {
     type_text(&mut rt, "new ");
     command(&mut rt, 's');
     history(&mut rt);
-    assert!(rt.find("history-show-this-edit").is_some());
     // Nothing to render, so no choice of how to show it: not even a disabled one.
     assert!(rt.find("history-show").is_none());
     assert!(rt.find("history-show-source").is_none());
     assert!(rt.find("history-show-rendered").is_none());
-    assert!(rt.find("history-diff").is_some());
+    assert!(rt.find("history-source-line-1").is_some());
 }
 
 #[test]
-fn the_undo_tree_compares_a_step_with_its_parent_or_with_now() {
+fn the_undo_tree_shows_a_step_alone_and_compares_any_two() {
     let dir = fixture();
     let mut rt = notes(&dir);
     type_text(&mut rt, "one ");
@@ -431,23 +471,21 @@ fn the_undo_tree_compares_a_step_with_its_parent_or_with_now() {
     click(&mut rt, "history-undo-tree");
 
     click(&mut rt, "history-step-0");
-    assert_change(&rt, "", "one ");
-    assert!(caption(&rt).contains(" → "), "{}", caption(&rt));
+    assert_alone(&rt, "# Alpha\none ");
     assert!(caption(&rt).ends_with("2 words"), "{}", caption(&rt));
-    mode(&mut rt, '2');
+    super::two::shift_click(&mut rt, "history-step-2");
     assert_change(&rt, "one ", "one two three");
-    assert!(caption(&rt).contains("→ Now"), "{}", caption(&rt));
-
-    mode(&mut rt, '1');
+    assert!(caption(&rt).contains(" → "), "{}", caption(&rt));
+    assert_eq!(
+        super::two::chosen(&rt),
+        ["history-step-0", "history-step-2"]
+    );
     click(&mut rt, "history-step--1");
-    assert!(caption(&rt).starts_with("Nothing → "), "{}", caption(&rt));
-    click(&mut rt, "history-step-2");
-    mode(&mut rt, '2');
-    assert_eq!(preview_text(&rt), "The text is the same as now.");
+    assert_alone(&rt, "# Alpha");
 }
 
 #[test]
-fn a_note_with_no_file_still_compares_its_undo_points() {
+fn a_note_with_no_file_still_shows_its_undo_points() {
     let mut state = State::load(None).unwrap();
     state.samples();
     let mut rt = runtime(state);
@@ -462,12 +500,14 @@ fn a_note_with_no_file_still_compares_its_undo_points() {
     assert_ne!(text(&rt), original);
     history(&mut rt);
     click(&mut rt, "history-now");
+    against_before(&mut rt);
     assert!(
         changes(&rt)
             .1
             .iter()
             .any(|line| line.contains("Added here"))
     );
+    click(&mut rt, "history-now");
     press(&mut rt, Key::Down);
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), original);

@@ -83,7 +83,8 @@ pub(super) fn button(s: &State, panel: &Panel, usable: bool, width: f32, k: &run
 }
 
 pub(super) fn usable(s: &State, panel: &Panel) -> bool {
-    if panel.second.is_some() {
+    // A comparison is on screen, not one version to bring back.
+    if panel.second.is_some() || panel.compared {
         return false;
     }
     match destination(panel) {

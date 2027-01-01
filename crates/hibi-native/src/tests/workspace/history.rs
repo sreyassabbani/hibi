@@ -42,18 +42,23 @@ fn history(rt: &mut Runtime<State>) {
     settle(rt);
 }
 
-/// Sets the preview's two choices: 1 and 2 are the line diff comparing with the one before or
-/// with now; 3 and 4 only choose between the formatted page and the source.
-fn mode(rt: &mut Runtime<State>, nth: char) {
-    let names: &[&str] = match nth {
-        '1' => &["this-edit", "source"],
-        '2' => &["since-then", "source"],
-        '3' => &["rendered"],
-        _ => &["source"],
-    };
-    for name in names {
-        click(rt, &format!("history-show-{name}"));
-    }
+/// Chooses how the preview shows what is selected.
+fn show_as(rt: &mut Runtime<State>, name: &str) {
+    click(rt, &format!("history-show-{name}"));
+}
+
+/// Compares what is selected with the note now.
+fn against_now(rt: &mut Runtime<State>) {
+    two::shift_click(rt, "history-now");
+}
+
+/// Compares what is selected with the row below it, the one before.
+fn against_before(rt: &mut Runtime<State>) {
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods::SHIFT,
+    });
+    settle(rt);
 }
 
 /// Whether the radio button `key` is the chosen one of its group.
@@ -176,10 +181,10 @@ fn an_abandoned_branch_is_listed_returned_to_and_kept_across_a_restart() {
     find_entry(&rt, "Pause");
     // Returning to a point is one new edit, which undo takes back.
     click(&mut rt, &stopped);
-    mode(&mut rt, '2');
+    against_now(&mut rt);
     let preview = preview_text(&rt);
     assert!(preview.contains("first thought") && preview.contains("different direction"));
-    mode(&mut rt, '1');
+    click(&mut rt, &stopped);
     click(&mut rt, "history-restore");
     assert_eq!(text(&rt), abandoned);
     assert!(!rt.state.history.open());
@@ -632,13 +637,14 @@ fn cmd_k_version_history_loads_git_commits_filters_and_restores_across_renames()
     assert_eq!(entries(&rt).len(), 4);
     assert!(label(&rt, "history-git-0").contains("revise second thought"));
     assert!(label(&rt, "history-git-3").contains("initial draft"));
-    // Since then, the latest commit matches the unmodified buffer.
-    mode(&mut rt, '2');
-    assert_eq!(preview_text(&rt), "The text is the same as now.");
+    // The latest commit matches the unmodified buffer, alone or compared with it.
+    against_now(&mut rt);
+    assert_eq!(preview_text(&rt), "Both have the same text.");
     assert!(element(&rt, "history-restore").disabled);
 
     // Selecting the oldest commit (before the rename) previews scattered hunks in DiffView.
     click(&mut rt, "history-git-3");
+    against_now(&mut rt);
     wait_for(&mut rt, "oldest git diff", |rt| {
         preview_text(rt).contains("Old first thought")
     });
@@ -726,7 +732,7 @@ fn pressing_a_fold_row_in_the_diff_shows_the_lines_it_hides() {
         rt.find("history-git-0").is_some()
     });
     click(&mut rt, "history-git-0");
-    mode(&mut rt, '2');
+    against_now(&mut rt);
     wait_for(&mut rt, "the diff", |rt| {
         rt.find("history-diff-gap-0").is_some()
     });
@@ -744,6 +750,7 @@ fn pressing_a_fold_row_in_the_diff_shows_the_lines_it_hides() {
         rt.find("history-git-0").is_some()
     });
     click(&mut rt, "history-git-0");
+    against_now(&mut rt);
     wait_for(&mut rt, "the folded diff", |rt| {
         rt.find("history-diff-gap-0").is_some()
     });
@@ -757,6 +764,7 @@ fn pressing_a_fold_row_in_the_diff_shows_the_lines_it_hides() {
         rt.find("history-git-0").is_some()
     });
     click(&mut rt, "history-git-0");
+    against_now(&mut rt);
     wait_for(&mut rt, "the unfolded diff", |rt| {
         rt.find("history-diff-line-context-1").is_some()
     });
@@ -817,7 +825,7 @@ fn the_preview_switches_between_changes_the_rendered_version_and_its_source() {
         rt.find("history-git-0").is_some()
     });
     click(&mut rt, "history-git-0");
-    mode(&mut rt, '2');
+    against_now(&mut rt);
     wait_for(&mut rt, "the diff", |rt| {
         rt.find("history-diff-line-removed-1").is_some()
     });
@@ -825,17 +833,15 @@ fn the_preview_switches_between_changes_the_rendered_version_and_its_source() {
     click(&mut rt, "history-show-rendered");
     assert!(rt.find("history-diff-line-removed-1").is_none());
     assert!(rt.find("history-unmodified").is_none());
-    // Net diff shows the newer text, the note now, and marks what the version had.
+    // The comparison shows the newer text, the note now, and marks what the version had.
     let field = element(&rt, "history-version-text");
     assert!(field.text.unwrap().contains("New title"));
 
-    mode(&mut rt, '4');
-    assert!(rt.find("history-diff").is_some());
-    mode(&mut rt, '2');
+    show_as(&mut rt, "source");
     assert!(rt.find("history-diff-line-removed-1").is_some());
 
     // The choice is kept, and Return still restores what is shown.
-    mode(&mut rt, '3');
+    show_as(&mut rt, "rendered");
     press(&mut rt, Key::Escape);
     command(&mut rt, 'g');
     wait_for(&mut rt, "git history again", |rt| {
@@ -877,11 +883,9 @@ fn the_preview_buttons_have_no_chords_and_are_pressed_by_keyboard_focus() {
         assert_eq!(shown(&rt), before, "{digit}");
     }
     let note = text(&rt);
-    // Tab reaches the chosen one of each group, and an arrow chooses the other.
-    for (from, to, key) in [
-        ("source", "rendered", Key::Left),
-        ("this-edit", "since-then", Key::Right),
-    ] {
+    // Tab reaches the chosen one of the two, and an arrow chooses the other.
+    {
+        let (from, to, key) = ("source", "rendered", Key::Left);
         let button = format!("history-show-{from}");
         for _ in 0..40 {
             if element(&rt, &button).focused {

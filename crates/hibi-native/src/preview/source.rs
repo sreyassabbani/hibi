@@ -27,6 +27,17 @@ impl Preview {
         )
     }
 
+    /// The source of a text that is no open note's.
+    pub fn source_text(
+        text: &str,
+        nodes: &[Node],
+        typst: bool,
+        theme: &hibi_theme::Colors,
+    ) -> Self {
+        let tree = Tree::new(nodes);
+        Self::source_nodes(text, nodes, &tree, typst, Window::everything(), theme)
+    }
+
     fn source_nodes(
         text: &str,
         nodes: &[Node],

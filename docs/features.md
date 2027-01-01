@@ -369,7 +369,7 @@ is only typed. `hibi-backup --help` lists the exit codes, and
 **File → History** (⌘G, or **Version history…** from a file, tab, or page title's
 right-click menu; in a workspace with backups, ⌘G with the left sidebar open
 shows the Backups view instead, and pressed again goes back) opens **Versions** and the **Undo tree** in a large panel, with
-a filter field and a red/green diff preview. **Versions** is one timeline, newest
+a filter field and a preview. **Versions** is one timeline, newest
 first: **Now** (the note as it is, unsaved edits included), then Git commits,
 saved versions and undo checkpoints together, one line each. A commit with a
 message of its own is listed by that message. Automatic `vault backup: <date>`
@@ -384,44 +384,42 @@ The filter also finds lost text. From three characters on it lists the versions
 where that phrase **appeared or vanished**, marked `added` or `removed`, and Now
 if unsaved edits did either. Case and line breaks don't matter. A version that
 only moved the phrase isn't listed. Choosing a match scrolls the diff to the
-phrase and rings it, opening unmodified lines if it is inside them. Versions
+phrase and rings it, opening unmodified lines if it is inside them. Where the
+phrase was removed, the version no longer holds it, so choosing it compares it
+with the version before. Versions
 whose text isn't loaded aren't searched, and the list says how many.
 
-To bring back one change without restoring a whole version, point at it in the
-diff, or Tab to it, and press its **Put this back** button: the note then holds
+To bring back one change without restoring a whole version, compare, point at a
+change, or Tab to it, and press its **Put this back** button: the note then holds
 the older side of that change. It's one edit you can undo, and History stays
 open. Where that part of the note changed again since, the button is off and
 says so.
 
+Selecting one row shows that version exactly as it was, with nothing marked.
 **Shift**-click a second row, or press `⇧↑` / `⇧↓`, to compare any two: the
-preview shows their two texts, older to newer, and the footer names both.
-A row's tooltip says so too. Restore is off while comparing, and a plain click,
-a plain arrow, or the δ or Δ button ends it. In the filter field `⇧←`,
-`⇧→`, `⇧Home` and `⇧End` still select text.
+preview shows what changed from the older to the newer, a bar at the list's left
+edge joins the rows, and the footer names both. **Now** is a row like any other,
+so Shift-clicking it compares a version with the note as it is. A day stands for
+its last version. A plain click or a plain arrow goes back to one. In the filter
+field `⇧←`, `⇧→`, `⇧Home` and `⇧End` still select text.
 
-Two choices in the footer shape the preview, each a pair of icon buttons with
-tooltips, and each kept across versions and reopening. Changing one leaves the
-other. **Compare with**: **Consecutive diff** (δ, the default) shows what the
-selected version changed from the one before it; **Net diff** (Δ) shows what has
-changed between it and now. A day stands for all of its edits, and a bar at the
-list's left edge marks the rows whose edits are compared. **Show as**:
-**Source** (the default) is the line-by-line diff, green for the newer text and
-red for the older, with a button that keeps unmodified lines showing.
-**Rendered** shows the newer text formatted, with the same changes marked: new
-words are tinted green, and a small red mark stands where text was taken out,
-saying what it was when you point at it. A change only in Markdown syntax tints
-what it formats. A changed table, image or formula is marked beside it. The
-**Put this back** button works here too. Plain-text notes have no Rendered view,
-and very long versions are shown only as source. Tab reaches each pair and `←`
-and `→` choose within it.
+A pair of icon buttons in the footer chooses how to show it, and the choice is
+kept. **Source** (the default) shows one version as Markdown, colored as in the
+editor, with line numbers; two are shown as a line-by-line diff, green for the
+newer text and red for the older, with a button that keeps unmodified lines
+showing. **Rendered** shows one version as a formatted page; for two it shows
+the newer text formatted, with the changes marked: new words are tinted green,
+and a small red mark stands where text was taken out, saying what it was when
+you point at it. A change only in Markdown syntax tints what it formats. A
+changed table, image or formula is marked beside it. Plain-text notes have no
+Rendered view, and very long versions are shown only as source.
 
-**Restore** puts back the selected version (for a day, its last), whichever is
-showing. So with Net diff the page shows the note as it is now, while Restore
-brings back the selected version. A version that can't be read says why instead.
-Returning to a version is itself an edit you can undo. Saved files keep their
-undo tree across restarts unless you turn it off in **Settings → Editor → Undo
-history**. Unsaved edits are copied to crash recovery files and offered on the
-next launch, and never overwrite a file that changed on disk.
+**Restore** puts back the version on screen (for a day, its last). It is off
+while two are compared. A version that can't be read says why instead. Returning
+to a version is itself an edit you can undo. Saved files keep their undo tree
+across restarts unless you turn it off in **Settings → Editor → Undo history**.
+Unsaved edits are copied to crash recovery files and offered on the next launch,
+and never overwrite a file that changed on disk.
 
 The button names that version by its date, as in `Restore Oct 13`, and adds the
 time for one of several in a day: `Restore Oct 12, 5:39 PM`. Where it is off, or
@@ -439,9 +437,8 @@ History.
 
 History then lists only the versions that changed the passage, down to the one
 where it first appears, and shows the passage alone, with its line numbers in
-the note. Both diffs, Source and Rendered, comparing two rows, the filter and
-**Put this back** all work on the passage. Its oldest version has nothing on the
-older side and no **Put this back**. **Restore passage** replaces only the
+the note. Source and Rendered, comparing two rows, the filter and **Put this
+back** all work on the passage. **Restore passage** replaces only the
 passage, as one edit you can undo, and leaves it selected; this button keeps
 its date even in a narrow window. The **Selection** chip
 beside the filter closes to the whole note on the same version. The **Undo tree**

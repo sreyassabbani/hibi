@@ -20,7 +20,7 @@ pub const DIFF: &str = "history-diff";
 const DIFF_SCROLL: &str = "history-diff/scroll";
 const PREVIEW: &str = "history-preview";
 
-const LINE_H: f32 = 18.0;
+pub(crate) const LINE_H: f32 = 18.0;
 const GAP_H: f32 = 21.0;
 const BAR_W: f32 = 3.0;
 const CODE_SIZE: f32 = 12.0;
@@ -226,10 +226,8 @@ impl Diff {
     }
 
     /// Takes the texts of the diff just set, `base` and `shown`, and the note's text `now`.
-    /// `older` says there was a text before `shown`: without one there is nothing to put back.
-    pub fn compare(&mut self, base: &str, shown: &str, now: Arc<str>, older: bool) {
-        let file = self.file.as_ref().filter(|_| older);
-        let blocks = file.map(blocks).unwrap_or_default();
+    pub fn compare(&mut self, base: &str, shown: &str, now: Arc<str>) {
+        let blocks = self.file.as_ref().map(blocks).unwrap_or_default();
         self.changes = blocks
             .into_iter()
             .map(|block| Change { block, edit: None })
@@ -632,23 +630,23 @@ fn word_tint(theme: &Colors, status: Rgba8, dark: bool) -> Color {
     }
 }
 
-struct Palette {
-    ink: Color,
+pub(crate) struct Palette {
+    pub(crate) ink: Color,
     muted: Color,
-    faint: Color,
+    pub(crate) faint: Color,
     added_word: Color,
     added_bar: Color,
     removed_word: Color,
     removed_bar: Color,
     gap: Color,
-    find: FindHighlightColors,
-    code: TextStyle,
+    pub(crate) find: FindHighlightColors,
+    pub(crate) code: TextStyle,
     number: TextStyle,
     small: TextStyle,
 }
 
 impl Palette {
-    fn new(theme: &Colors, k: &Kit) -> Self {
+    pub(crate) fn new(theme: &Colors, k: &Kit) -> Self {
         let dark = k.dark;
         let bg = color(theme.background);
         let added = color(theme.status_success);
@@ -884,7 +882,7 @@ fn put_button(
     }
 }
 
-fn number_cell(
+pub(crate) fn number_cell(
     key: String,
     number: Option<u32>,
     width: f32,

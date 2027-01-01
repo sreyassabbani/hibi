@@ -23,6 +23,7 @@ mod history_diff;
 mod history_list;
 mod history_marks;
 mod history_points;
+mod history_source;
 mod history_text;
 mod history_timeline;
 mod history_view;
@@ -478,13 +479,12 @@ fn app(mut state: State) -> App<State> {
             ("history-git", history::git_scene),
             ("history-day", history::day_scene),
             ("history-timeline", history::timeline_scene),
-            ("history-since", history::since_scene),
+            ("history-source", history::source_scene),
             ("history-compare", history::compare_scene),
             ("history-search", history::search_scene),
             ("history-put-back", history::put_back_scene),
             ("history-unfolded", history::unfolded_scene),
             ("history-rendered", history::rendered_scene),
-            ("history-since-rendered", history::since_rendered_scene),
             ("history-compare-rendered", history::compare_rendered_scene),
             ("history-marks", history::marks_scene),
             ("history-passage", history::passage_scene),

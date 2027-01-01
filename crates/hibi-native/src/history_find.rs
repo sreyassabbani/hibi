@@ -10,7 +10,7 @@ use rune_kit::diff::FileDiff;
 use super::Target;
 use crate::history_diff;
 use crate::history_text::{self, Folded, Needle};
-use crate::history_timeline::{At, Key, Mode, Timeline};
+use crate::history_timeline::{At, Timeline};
 
 /// Shorter queries only filter what the rows say.
 const LEAST: usize = 3;
@@ -88,9 +88,7 @@ impl Find {
                 Some(n)
             };
             // Now is compared with the newest text below it.
-            let newest = timeline
-                .span(Mode::ThisEdit, Key::Now, None)
-                .and_then(|span| span.base);
+            let newest = timeline.newest();
             let mut compare =
                 |find: &mut Self, at: At<Target>, before: Option<At<Target>>, found: &mut Found| {
                     let was = match before {
@@ -119,6 +117,12 @@ impl Find {
             }
         }
         self.found = found;
+    }
+
+    /// Where the phrase is in the text `at`, as byte ranges.
+    pub(super) fn ranges(&mut self, at: At<Target>, text: &Arc<str>) -> Vec<Range<usize>> {
+        let needle = self.found.needle.clone();
+        self.folded(at, text).ranges(&needle).collect()
     }
 
     /// Where to mark the phrase in the diff of `base` to `shown`, as byte ranges of each: on

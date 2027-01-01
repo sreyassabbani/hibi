@@ -1,5 +1,5 @@
 //! The Lucide icons Electron uses, drawn at its 1.5 stroke. Lucide is under the ISC License;
-//! see <https://lucide.dev/license>. `SMALL_DELTA` is Hibi's own, since Lucide has no δ.
+//! see <https://lucide.dev/license>.
 
 use rune::Icon;
 use rune_kit::Glyphs;
@@ -44,8 +44,6 @@ lucide! {
     ELLIPSIS = "ellipsis" r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#
     GRIP_VERTICAL = "grip-vertical" r#"<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>"#
     ARROW_LEFT = "arrow-left" r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#
-    SMALL_DELTA = "small-delta" r#"<circle cx="12" cy="15" r="6"/><path d="M17 4c-2.5-1.5-8-1.5-8 1.5 0 2 4 3.4 6.5 4.7"/>"#
-    TRIANGLE = "triangle" r#"<path d="M13.73 4a2 2 0 0 0-3.46 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/>"#
     CALENDAR = "calendar" r#"<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>"#
     CODE = "code-xml" r#"<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>"#
     FILE = "file" r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>"#

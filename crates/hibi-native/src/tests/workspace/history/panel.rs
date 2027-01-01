@@ -156,6 +156,7 @@ fn the_footer_fits_every_width() {
     ] {
         rt.set_viewport((width, 500.0), 2.0);
         show(&mut rt);
+        super::two::shift_click(&mut rt, "history-now");
         assert_eq!(rt.find("history-caption").is_some(), caption, "{width}");
         assert_eq!(rt.find("history-diff-counts").is_some(), counts, "{width}");
         let footer = element(&rt, "palette-footer");
@@ -204,8 +205,6 @@ fn the_footer_buttons_switch_the_preview_and_keep_focus() {
     let mut rt = repo.open();
     show(&mut rt);
     let buttons = [
-        ("history-show-this-edit", "Consecutive diff"),
-        ("history-show-since-then", "Net diff"),
         ("history-show-rendered", "Rendered"),
         ("history-show-source", "Source"),
     ];
@@ -214,12 +213,9 @@ fn the_footer_buttons_switch_the_preview_and_keep_focus() {
         let button = element(&rt, key);
         assert_eq!(button.help, None);
         assert_eq!(button.label.as_deref(), Some(*name));
-        // Two groups, a gap between them.
-        let gap = button.target[0] - left;
-        if i == 1 || i == 3 {
-            assert_eq!(gap, 0.0, "{name}");
-        } else if i == 2 {
-            assert!(gap > 8.0, "{name}: {gap}");
+        // One group.
+        if i == 1 {
+            assert_eq!(button.target[0] - left, 0.0, "{name}");
         }
         left = button.target[0] + button.target[2];
     }
@@ -230,28 +226,25 @@ fn the_footer_buttons_switch_the_preview_and_keep_focus() {
             .map(|(key, _)| *key)
             .collect()
     };
-    assert_eq!(
-        pressed(&rt),
-        ["history-show-this-edit", "history-show-source"]
-    );
+    assert_eq!(pressed(&rt), ["history-show-source"]);
     for (key, _) in buttons {
         click(&mut rt, key);
         assert!(pressed(&rt).contains(&key), "{key}");
-        assert_eq!(pressed(&rt).len(), 2, "one in each group");
+        assert_eq!(pressed(&rt).len(), 1, "one of them");
         type_text(&mut rt, "x");
         assert_eq!(element(&rt, "history-query").text.as_deref(), Some("x"));
         press(&mut rt, Key::Backspace);
     }
-    // The unmodified lines are a setting of the diffs, not a fifth mode.
-    mode(&mut rt, '1');
+    // The unmodified lines are a setting of source comparisons, not a third way to show.
+    assert!(rt.find("history-unmodified").is_none());
+    against_now(&mut rt);
     let unmodified = element(&rt, "history-unmodified").target;
     assert!(element(&rt, buttons[0].0).target[0] - (unmodified[0] + unmodified[2]) >= 8.0);
+    show_as(&mut rt, "rendered");
+    assert!(rt.find("history-unmodified").is_none());
     rt.update(|s, _| s.ui.prefs.lowercase_ui = true);
     settle(&mut rt);
-    assert_eq!(
-        element(&rt, buttons[1].0).label.as_deref(),
-        Some("net diff")
-    );
+    assert_eq!(element(&rt, buttons[1].0).label.as_deref(), Some("source"));
 }
 
 #[test]
@@ -285,9 +278,17 @@ fn nothing_in_the_preview_paints_over_the_divider_beside_the_list() {
     show(&mut rt);
     for lower in [false, true] {
         rt.update(|s, _| s.ui.prefs.lowercase_ui = lower);
-        for nth in ['1', '2', '4', '3'] {
+        for (compared, name) in [
+            (false, "source"),
+            (true, "source"),
+            (true, "rendered"),
+            (false, "rendered"),
+        ] {
             click(&mut rt, "history-git-1");
-            mode(&mut rt, nth);
+            if compared {
+                against_now(&mut rt);
+            }
+            show_as(&mut rt, name);
             let line = element(&rt, "history-divider").rect;
             let list = element(&rt, "history-entries").rect;
             let pane = element(&rt, "history-preview-pane").rect;
@@ -300,11 +301,13 @@ fn nothing_in_the_preview_paints_over_the_divider_beside_the_list() {
                 .into_iter()
                 .filter(|e| {
                     e.key.as_deref().is_some_and(|k| {
-                        k.starts_with("history-diff-gap-") || k.starts_with("history-diff-line-")
+                        k.starts_with("history-diff-gap-")
+                            || k.starts_with("history-diff-line-")
+                            || k.starts_with("history-source-line-")
                     })
                 })
                 .collect();
-            assert_eq!(rows.is_empty(), nth == '3', "{nth}");
+            assert_eq!(rows.is_empty(), name == "rendered", "{compared} {name}");
             for row in rows {
                 assert!(row.rect[0] >= line[0] + line[2], "{:?} {line:?}", row.key);
             }

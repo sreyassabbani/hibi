@@ -39,9 +39,9 @@ pub(super) fn chosen(rt: &Runtime<State>) -> Vec<String> {
     found.into_iter().map(|(_, key)| key).collect()
 }
 
-/// Which of the four preview buttons are chosen.
+/// Which way of showing is chosen.
 fn pressed(rt: &Runtime<State>) -> Vec<&'static str> {
-    ["this-edit", "since-then", "rendered", "source"]
+    ["rendered", "source"]
         .into_iter()
         .filter(|name| checked(rt, &format!("history-show-{name}")))
         .collect()
@@ -84,13 +84,9 @@ fn shift_click_compares_two_rows_older_to_newer_in_either_order() {
     shift_click(&mut rt, "history-git-3");
     assert_eq!(chosen(&rt), ["history-git-1", "history-git-3"]);
     assert!(shows_diff(&rt, "count two", "count four"));
-    assert_eq!(
-        caption(&rt),
-        "Mar 2, 2025, 9:00 AM → Mar 2, 2025, 11:00 AM · 2 words"
-    );
+    assert_eq!(caption(&rt), "Mar 2, 2025, 9:00 AM → Mar 2, 2025, 11:00 AM");
     assert!(rt.find("history-selection-second").is_some());
     assert_rail(&rt, "history-git-1", "history-git-3");
-    // Neither comparison, while two rows are compared.
     assert_eq!(pressed(&rt), ["source"]);
     assert!(disabled(&rt));
     press(&mut rt, Key::Enter);
@@ -109,7 +105,7 @@ fn shift_click_compares_two_rows_older_to_newer_in_either_order() {
     // Shift-clicking the first row again leaves only it.
     shift_click(&mut rt, "history-git-3");
     assert_eq!(chosen(&rt), ["history-git-3"]);
-    assert_eq!(pressed(&rt), ["this-edit", "source"]);
+    assert_eq!(pressed(&rt), ["source"]);
     assert!(!disabled(&rt));
     assert!(rt.find("history-selection-second").is_none());
 }
@@ -119,8 +115,8 @@ fn rendered_and_source_show_the_newer_of_two_and_keep_comparing() {
     let (_repo, mut rt) = opened();
     click(&mut rt, "history-git-3");
     shift_click(&mut rt, "history-git-1");
-    for (digit, name) in [('3', "rendered"), ('4', "source")] {
-        mode(&mut rt, digit);
+    for name in ["rendered", "source"] {
+        show_as(&mut rt, name);
         assert_eq!(pressed(&rt), [name]);
         assert_eq!(chosen(&rt), ["history-git-1", "history-git-3"]);
         assert!(preview_text(&rt).contains("count four"), "{name}");
@@ -158,7 +154,7 @@ fn day_rows_stand_for_their_last_text_and_shift_arrows_move_the_far_end() {
     shift_press(&mut rt, Key::Up);
     shift_press(&mut rt, Key::Up);
     assert_eq!(chosen(&rt), ["history-git-2"]);
-    assert_eq!(pressed(&rt), ["this-edit", "source"]);
+    assert_eq!(pressed(&rt), ["source"]);
     shift_press(&mut rt, Key::Up);
     assert_eq!(chosen(&rt), ["history-git-1", "history-git-2"]);
     assert!(shows_diff(&rt, "count three", "count four"));
@@ -170,7 +166,7 @@ fn day_rows_stand_for_their_last_text_and_shift_arrows_move_the_far_end() {
 }
 
 #[test]
-fn any_plain_click_arrow_or_change_button_ends_a_comparison() {
+fn any_plain_click_or_arrow_ends_a_comparison() {
     let (_repo, mut rt) = opened();
     let compare = |rt: &mut Runtime<State>| {
         click(rt, "history-git-1");
@@ -179,7 +175,7 @@ fn any_plain_click_arrow_or_change_button_ends_a_comparison() {
     compare(&mut rt);
     click(&mut rt, "history-git-3");
     assert_eq!(chosen(&rt), ["history-git-3"]);
-    assert_eq!(pressed(&rt), ["this-edit", "source"]);
+    assert_eq!(pressed(&rt), ["source"]);
     // Arrows go on from the far end.
     compare(&mut rt);
     press(&mut rt, Key::Down);
@@ -195,18 +191,10 @@ fn any_plain_click_arrow_or_change_button_ends_a_comparison() {
     press(&mut rt, Key::Left);
     assert_eq!(chosen(&rt).len(), 1);
     assert!(chosen(&rt)[0].starts_with("history-day-"));
-
-    for (end, shown) in [('1', "this-edit"), ('2', "since-then")] {
-        compare(&mut rt);
-        mode(&mut rt, end);
-        assert_eq!(chosen(&rt), ["history-git-1"]);
-        assert_eq!(pressed(&rt), [shown, "source"]);
-        assert!(!disabled(&rt));
-    }
+    // Choosing how to show it keeps both.
     compare(&mut rt);
-    // The mode in use before is pressed again.
-    click(&mut rt, "history-show-since-then");
-    assert_eq!(chosen(&rt), ["history-git-1"]);
+    show_as(&mut rt, "rendered");
+    assert_eq!(chosen(&rt), ["history-git-1", "history-git-3"]);
 }
 
 #[test]
@@ -271,20 +259,7 @@ fn a_filter_that_drops_one_of_two_rows_leaves_the_other() {
 }
 
 #[test]
-fn git_arriving_keeps_a_comparison_and_the_undo_tree_has_none() {
-    let dir = fixture();
-    let mut rt = notes(&dir);
-    type_text(&mut rt, "one ");
-    pause(&mut rt, 10);
-    type_text(&mut rt, "two ");
-    history(&mut rt);
-    click(&mut rt, "history-undo-tree");
-    click(&mut rt, "history-step-0");
-    shift_click(&mut rt, "history-step--1");
-    assert_eq!(entries(&rt).len(), 3);
-    assert!(rt.find("history-selection-second").is_none());
-    assert_eq!(chosen(&rt), ["history-step--1"]);
-
+fn git_arriving_keeps_a_comparison() {
     let repo = week();
     let mut rt = repo.open();
     rt.state.use_history(repo.0.support().join("history"));

@@ -39,6 +39,11 @@ fn reopen(dice: &mut Dice, rt: &mut Runtime<State>) {
             history(rt);
         }
     }
+    // Changes are put back from a comparison, restores made from a version alone. A passage
+    // is left alone, to be restored.
+    if rt.find("history-scope").is_none() && dice.roll(3) != 0 && rt.find("history-now").is_some() {
+        super::two::shift_click(rt, "history-now");
+    }
 }
 
 /// Whether a press can reach `key`: it is inside the preview, not scrolled out of it.
@@ -98,7 +103,7 @@ fn any_order_of_history_writes_is_one_undo_each_and_never_over_an_outside_change
 /// The walks of every `step`th seed from `first`: how often each thing happened.
 fn history_walks(first: u64, step: usize) -> [usize; 4] {
     let (mut puts, mut restores, mut stale, mut passages) = (0, 0, 0, 0);
-    for seed in (first + 1..=60).step_by(step) {
+    for seed in (first + 1..=96).step_by(step) {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let dir = Dir::new();
         dir.file(
@@ -122,10 +127,13 @@ fn history_walks(first: u64, step: usize) -> [usize; 4] {
             }
             match dice.roll(10) {
                 0 => {
-                    let name = ["this-edit", "since-then", "rendered", "source"][dice.roll(4)];
-                    let key = format!("history-show-{name}");
-                    if rt.find(&key).is_some() {
-                        click(&mut rt, &key);
+                    let name = ["rendered", "source", "now", "now"][dice.roll(4)];
+                    if name == "now" {
+                        if rt.find("history-now").is_some() {
+                            super::two::shift_click(&mut rt, "history-now");
+                        }
+                    } else if rt.find(&format!("history-show-{name}")).is_some() {
+                        click(&mut rt, &format!("history-show-{name}"));
                     }
                 }
                 1 | 2 => press(
@@ -174,6 +182,12 @@ fn history_walks(first: u64, step: usize) -> [usize; 4] {
                     assert_eq!(text(&rt), after, "{context}: one redo");
                 }
                 7 => {
+                    // Restore is of one version, so a comparison is left first.
+                    if rt.find("history-selection-second").is_some() {
+                        for _ in 0..1 + dice.roll(4) {
+                            press(&mut rt, Key::Down);
+                        }
+                    }
                     let before = text(&rt);
                     if rt.find("history-restore").is_none()
                         || element(&rt, "history-restore").disabled
