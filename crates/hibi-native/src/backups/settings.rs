@@ -286,6 +286,6 @@ fn remote(s: &State, path: &Path, theme: &Colors, k: &Kit) -> Option<El> {
         "ws-setting-remote",
         &ui::case(low, "Remote"),
         Some(detail.key("ws-remote")),
-        control.unwrap_or_else(|| row()),
+        control.unwrap_or_else(row),
     ))
 }

@@ -1113,7 +1113,7 @@ impl Composer<'_> {
             copied = here;
             if let Some(taken) = taken.filter(|r| !r.is_empty()) {
                 if cut.is_none() {
-                    self.space(&self.old[taken.clone()].to_owned());
+                    self.space(&self.old[taken.clone()]);
                 }
                 let source = &self.old[taken.clone()];
                 removed.push_str(source);
@@ -1414,7 +1414,7 @@ pub fn compose(old: Side, new: Side) -> Composite {
             let part = &out.text[range.clone()];
             let start = range.start + (part.len() - part.trim_start().len());
             *range = start..start + part.trim().len();
-            !range.is_empty()
+            range.start < range.end
         });
     }
     out

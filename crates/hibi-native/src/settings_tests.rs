@@ -604,7 +604,7 @@ fn a_recipe_is_found_by_name_or_asked_for_where_you_are() {
             .find(|c| c.id == id)
             .unwrap()
             .run;
-        rt.update(|s, tx| command(s, tx));
+        rt.update(command);
         rt.frame(DT);
     };
     // Nothing is called "export", so the palette asks and keeps the answer.

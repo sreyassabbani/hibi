@@ -96,7 +96,9 @@ pub(super) fn control(s: &State, k: &Kit, place: Place, control: El) -> El {
             let back = ui::tool(&key, &label, &icons::UNDO_2, false, k)
                 .help(tip.clone())
                 .description(tip)
-                .on_press(move |s: &mut State, tx: &mut Tx| go_back(s, &[place.clone()], tx));
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    go_back(s, std::slice::from_ref(&place), tx)
+                });
             holder().child(back).child(control)
         }
         _ => control,
@@ -283,7 +285,7 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
                 .child(
                     Button::new(ui::case(low, "Go back"))
                         .on_press(move |s: &mut State, tx: &mut Tx| {
-                            go_back(s, &[target.clone()], tx);
+                            go_back(s, std::slice::from_ref(&target), tx);
                         })
                         .build(k)
                         .key(format!("difference-{i}-back")),
