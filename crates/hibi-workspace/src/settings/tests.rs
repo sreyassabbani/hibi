@@ -662,3 +662,124 @@ fn reading_for_a_backup_writes_nothing() {
     );
     assert!(!mac.notes().join(".hibi").exists());
 }
+
+/// `patch` written over `onto`, as a person pastes it into their own file.
+fn paste(onto: &mut Value, patch: &Value) {
+    match (onto, patch) {
+        (Value::Object(onto), Value::Object(patch)) => {
+            for (name, value) in patch {
+                paste(onto.entry(name.clone()).or_insert(Value::Null), value);
+            }
+        }
+        (onto, patch) => *onto = patch.clone(),
+    }
+}
+
+#[test]
+fn copying_the_differences_into_the_config_file_ends_them() {
+    let mac = Mac::new();
+    let notes = mac.notes().to_string_lossy().into_owned();
+    let mut file = json!({
+        "colorscheme": {"dark": "nord"},
+        "editor": {"padding": 12, "spellCheck": false},
+        "window": {"lowercaseUi": false},
+        "tools": {"typst": "/opt/typst"},
+        "backups": {"committer": "Config <c@example.com>"},
+        "hotkeys": {"quick-open": "super+j", "save": "super+s"},
+        "workspaces": {notes.clone(): {
+            "backups": true, "backupMinutes": 45, "buildRecipe": "build", "dailyNotes": true
+        }},
+    });
+    let mut settings = mac.load(mac.config(file.clone()));
+    settings.dark = "catppuccin-mocha".into();
+    settings.editor.spell_check = true;
+    settings.lowercase_ui = true;
+    settings.typst = None;
+    settings.committer = None;
+    settings
+        .hotkeys
+        .insert("quick-open".into(), "super+k".into());
+    settings.hotkeys.remove("save");
+    settings.save().unwrap();
+    settings.edit_workspace(&mac.notes(), |it| {
+        it.backup_minutes = None;
+        it.build_recipe = Some("say \"hi\"".into());
+        it.daily_notes = false;
+    });
+    settings.save().unwrap();
+    let chosen = (*settings).clone();
+    let here = settings.workspace_prefs(&mac.notes());
+    assert_eq!(settings.differences().len(), 10);
+
+    let copied = settings.export(Wanted::Differences, None);
+    let text: Value = serde_json::from_str(&export_json(&copied)).unwrap();
+    assert_eq!(text["editor"], json!({"spellCheck": true}));
+    assert_eq!(text["tools"]["typst"], Value::Null);
+    // The folder is written as the file writes it.
+    assert!(text["workspaces"][&notes].is_object(), "{text}");
+    paste(&mut file, &text);
+    settings.set_config(mac.config(file));
+    settings.read_workspace(&mac.notes()).unwrap();
+    assert_eq!(settings.differences(), []);
+    assert_eq!(settings.config().problems, Vec::<String>::new());
+    assert_eq!(*settings, chosen);
+    assert_eq!(settings.workspace_prefs(&mac.notes()), here);
+}
+
+/// What Settings copies, kept in `nix/` for `nix flake check` to evaluate: the module must write
+/// from the Nix what the JSON says. Rewrite it as the schema is rewritten, with
+/// `HIBI_WRITE_SCHEMA=1`.
+#[test]
+fn what_is_copied_as_nix_says_what_is_copied_as_json() {
+    let mac = Mac::new();
+    let home = mac.dir.path().canonicalize().unwrap();
+    // A folder and texts that a careless quoting would break or run.
+    let notes = home.join("notes \"q\" ${x}");
+    fs::create_dir_all(&notes).unwrap();
+    let mut settings = Settings::load(Some(mac.prefs()), Config::default());
+    settings.dark = "nord".into();
+    settings.lowercase_ui = true;
+    settings.editor.spell_check = false;
+    settings.editor.indent = Indent::Tab;
+    settings.committer = Some(r#"A "b" ${c} $${d} \ <a@example.com>"#.into());
+    settings.typst = Some(home.join("bin/typst"));
+    settings
+        .hotkeys
+        .insert("format.bold".into(), "super+alt+b".into());
+    settings.hotkeys.insert("save".into(), String::new());
+    // State isn't anyone's to state.
+    settings.sidebar_width = Some(300);
+    settings.save().unwrap();
+    settings.edit_workspace(&notes, |it| {
+        it.backups = true;
+        it.backups_when_closed = true;
+        it.backup_minutes = Some(15);
+        // Kept in the folder, which takes it with it.
+        it.daily_notes = true;
+    });
+    settings.save().unwrap();
+
+    let copied = settings.export(Wanted::Changed, Some(&home));
+    let nix = export_nix(&copied, Some(&home));
+    assert!(
+        !nix.contains("sidebar") && !nix.contains("dailyNotes"),
+        "{nix}"
+    );
+    assert!(
+        nix.contains(r#"workspaces."~/notes \"q\" \${x}" = {"#),
+        "{nix}"
+    );
+    assert!(nix.contains(r#"tools.typst = "~/bin/typst";"#), "{nix}");
+    let indented: String = nix.lines().map(|line| format!("  {line}\n")).collect();
+    let module = format!("# Written by `HIBI_WRITE_SCHEMA=1 cargo test`.\n{{\n{indented}}}\n");
+    let json = export_json(&copied).replace(&*home.to_string_lossy(), "/Users/me");
+    let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nix");
+    for (name, now) in [("copied.nix", module), ("copied.json", json)] {
+        let file = at.join(name);
+        if std::env::var_os("HIBI_WRITE_SCHEMA").is_some() {
+            fs::write(&file, &now).unwrap();
+        }
+        let kept = fs::read_to_string(&file).unwrap_or_default();
+        assert_eq!(kept, now, "nix/{name} is out of date");
+    }
+}

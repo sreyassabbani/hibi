@@ -11,6 +11,7 @@
 //! `hibi-backup` resolves settings the same way the app does.
 
 mod config;
+mod export;
 mod folder;
 mod over;
 mod store;
@@ -24,6 +25,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 pub use config::Config;
+pub use export::{Wanted, json as export_json, nix as export_nix};
 pub use over::{Difference, Place};
 pub use store::{BEFORE_SPLIT, Settings, Source};
 pub use table::{GENERAL, Kind, Setting, Travel, WORKSPACE, WorkspacePrefs, general, workspace};

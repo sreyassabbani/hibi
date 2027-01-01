@@ -21,6 +21,8 @@ pub struct Config {
     pub hotkeys: BTreeMap<String, String>,
     /// By canonical workspace path.
     pub(super) workspaces: BTreeMap<String, Map<String, Value>>,
+    /// How the file names each folder, by canonical path.
+    pub(super) spelled: BTreeMap<String, String>,
     /// Entries that were ignored, one by one, and why.
     pub problems: Vec<String>,
     /// Why the whole file couldn't be read. The values are then the last good ones.
@@ -111,6 +113,8 @@ impl Config {
             let key = format!("{prefix}{name}");
             match table::general(&key).filter(|row| !row.setting.state) {
                 None => self.problems.push(format!("{key} isn’t a setting.")),
+                // `null` states nothing.
+                Some(_) if value.is_null() => {}
                 Some(row) if !row.setting.kind.accepts(value) => {
                     self.problems
                         .push(format!("{key} can’t be {}.", brief(value)));
@@ -127,7 +131,7 @@ impl Config {
             self.problems.push("hotkeys should be an object.".into());
             return;
         };
-        for (id, value) in entries {
+        for (id, value) in entries.iter().filter(|(_, value)| !value.is_null()) {
             match value.as_str().filter(|keys| keys.len() <= 60) {
                 Some(keys) => {
                     self.hotkeys.insert(id.clone(), keys.into());
@@ -160,6 +164,7 @@ impl Config {
                     None => self
                         .problems
                         .push(format!("workspaces.{folder}.{name} isn’t a setting.")),
+                    Some(_) if value.is_null() => {}
                     Some(setting) if !setting.kind.accepts(value) => self.problems.push(format!(
                         "workspaces.{folder}.{name} can’t be {}.",
                         brief(value)
@@ -170,6 +175,7 @@ impl Config {
                 }
             }
             if !set.is_empty() {
+                self.spelled.insert(workspace_key(&path), folder.clone());
                 self.workspaces
                     .entry(workspace_key(&path))
                     .or_default()

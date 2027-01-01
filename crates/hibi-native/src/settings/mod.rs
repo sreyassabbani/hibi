@@ -9,6 +9,7 @@
 mod about;
 mod appearance;
 mod committer;
+mod copy;
 mod dependencies;
 mod from_config;
 mod general;
@@ -171,6 +172,8 @@ pub struct Ui {
     pub differences_open: bool,
     /// The pointer is on the line that opens that list.
     differences_hovered: bool,
+    /// The copy button that was just pressed.
+    copied: copy::Copied,
     /// The committer as it is being typed.
     pub committer: TextEdit,
     pub committer_error: Option<&'static str>,
@@ -244,6 +247,7 @@ impl Ui {
             confirm_hotkey_reset: false,
             differences_open: false,
             differences_hovered: false,
+            copied: Default::default(),
             committer_error: None,
             search: TextEdit::new(""),
             picked: None,
@@ -318,7 +322,8 @@ impl Ui {
 
 /// Keeps the window frame and the native menu in step with the settings. Runs on the first frame
 /// and after every handler.
-pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let quieted = copy::poll(s, now, tx);
     // However a page was reached, it shows what the folders' files say now.
     let shown = s.ui.open.then(|| {
         s.ui.selected_workspace
@@ -342,7 +347,7 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     if std::mem::replace(&mut s.ui.listed_all, s.ui.prefs.all_files) != s.ui.prefs.all_files {
         return s.rescan() || arrived;
     }
-    arrived && shown.is_some()
+    (arrived && shown.is_some()) || quieted
 }
 
 pub fn toggle(s: &mut State, tx: &mut Tx) {

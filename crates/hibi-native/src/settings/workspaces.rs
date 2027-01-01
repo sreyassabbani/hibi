@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 
 use hibi_theme::{Colors, metrics, type_scale};
 use hibi_workspace::daily::Layout;
-use hibi_workspace::settings::Place;
+use hibi_workspace::settings::{Place, Wanted};
 use rune::{El, FileDialogOptions, Icon, TextStyle, Tx, col, el, row, spacer, text};
 use rune_kit::shell::SidebarRow;
-use rune_kit::{Button, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch};
+use rune_kit::{
+    Button, ButtonVariant, Kit, SegmentedControl, Select, SelectAppearance, SelectOption, Switch,
+};
 
 use super::nest::{child, nested};
 use super::{
@@ -209,6 +211,24 @@ pub(super) fn general(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>
         .child(group(theme, "workspace-group", rows))
         .child(super::general::saving(s, theme, k, overlays))
         .child(super::committer::section(s, theme, k))
+        .child(copy_out(s, theme, k))
+}
+
+/// Everything that isn't a default, for a config file.
+fn copy_out(s: &State, theme: &Colors, k: &Kit) -> El {
+    let low = s.ui.prefs.lowercase_ui;
+    let buttons = super::copy::buttons(s, k, Wanted::Changed, ButtonVariant::Neutral);
+    let rows = vec![setting(
+        theme,
+        "setting-copy-settings",
+        &ui::case(low, "Settings that aren’t defaults"),
+        String::new(),
+        row().gap(metrics::SPACE_2).children(buttons),
+    )];
+    col()
+        .w_full()
+        .child(super::subheading(theme, &ui::case(low, "Config file")))
+        .child(group(theme, "copy-group", rows))
 }
 
 /// Under a setting of the app: the folders that answer it differently, each a link to its page.

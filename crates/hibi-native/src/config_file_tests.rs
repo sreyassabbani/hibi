@@ -398,3 +398,80 @@ fn the_committer_is_typed_on_the_general_page_over_the_file() {
     click(&mut rt, "go-back-backups.committer");
     assert_eq!(rt.state.ui.committer.text, "Nix <n@local.invalid>");
 }
+
+fn copied(rt: &mut Runtime<State>) -> Option<String> {
+    rt.take_copy_request()
+        .map(|write| write.content().text().to_owned())
+}
+
+fn label(rt: &Runtime<State>, key: &str) -> String {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.label.or(e.text))
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_differences_are_copied_and_end_once_they_are_in_the_file() {
+    let home = Home::new();
+    home.write(
+        "config.json",
+        &json!({"window": {"statusBar": false, "hideMdIcons": false}}),
+    );
+    let mut rt = home.launch("config.json");
+    command(&mut rt, ',');
+    click(&mut rt, "status-bar");
+    click(&mut rt, "config-differences");
+    click(&mut rt, "copy-differences-nix");
+    assert_eq!(
+        copied(&mut rt).as_deref(),
+        Some("programs.hibi = {\n  settings.window.statusBar = true;\n};\n")
+    );
+    assert_eq!(label(&rt, "copy-differences-nix"), "Copied");
+    assert_eq!(label(&rt, "copy-differences-json"), "Copy as JSON");
+    // It says so only briefly.
+    rt.frame(1.0);
+    rt.frame(4.0);
+    assert_eq!(label(&rt, "copy-differences-nix"), "Copy as Nix");
+
+    click(&mut rt, "copy-differences-json");
+    let text = copied(&mut rt).unwrap();
+    let pasted: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(pasted, json!({"window": {"statusBar": true}}));
+    // Pasted into the file, as after a rebuild, the list empties by itself.
+    home.write(
+        "config.json",
+        &json!({"window": {"statusBar": true, "hideMdIcons": false}}),
+    );
+    until(&mut rt, "the file to be read", |rt| {
+        !has(rt, "config-differences")
+    });
+    assert!(rt.state.ui.prefs.differences().is_empty());
+    assert!(has(&rt, "from-config-window.statusBar"));
+    assert!(home.kept().get("overConfig").is_none());
+}
+
+#[test]
+fn everything_chosen_is_copied_from_the_general_page() {
+    let home = Home::new();
+    let mut rt = home.launch("config.json");
+    command(&mut rt, ',');
+    rt.click("settings-workspace");
+    rt.frame(DT);
+    click(&mut rt, "copy-changed-nix");
+    assert_eq!(copied(&mut rt), None);
+    assert_eq!(label(&rt, "copy-changed-nix"), "Nothing to copy");
+
+    click(&mut rt, "show-all-files");
+    click(&mut rt, "copy-changed-nix");
+    assert_eq!(
+        copied(&mut rt).as_deref(),
+        Some("programs.hibi = {\n  settings.workspace.showAllFiles = false;\n};\n")
+    );
+    click(&mut rt, "copy-changed-json");
+    assert_eq!(
+        copied(&mut rt).as_deref(),
+        Some("{\n  \"workspace\": {\n    \"showAllFiles\": false\n  }\n}\n")
+    );
+}

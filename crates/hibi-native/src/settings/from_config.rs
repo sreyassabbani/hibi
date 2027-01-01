@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use hibi_theme::{Colors, metrics, type_scale};
-use hibi_workspace::settings::{Difference, Kind, Place, Source, general, workspace};
+use hibi_workspace::settings::{Difference, Kind, Place, Source, Wanted, general, workspace};
 use rune::{El, TextStyle, Tx, col, row, spacer, text};
-use rune_kit::{Button, Dialog, Kit};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 use serde_json::Value;
 
 use super::{Section, change};
@@ -296,7 +296,17 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
         .w_full()
         .padding(metrics::SPACE_4)
         .gap(metrics::SPACE_2)
-        // What copies these differences out for the file goes before the spacer.
+        .child(
+            row()
+                // A ghost button's label lines up with the list above it.
+                .ml(-metrics::SPACE_3)
+                .children(super::copy::buttons(
+                    s,
+                    k,
+                    Wanted::Differences,
+                    ButtonVariant::Ghost,
+                )),
+        )
         .child(spacer())
         .child(
             Button::new(ui::case(low, "Go back for all"))
@@ -319,7 +329,7 @@ pub(super) fn dialog(s: &State, theme: &Colors, k: &Kit, overlays: &mut Vec<El>)
         ui::case(low, "Changed from your config file"),
     )
     .open(true)
-    .width(520.0)
+    .width(580.0)
     .fit()
     .close_button(false)
     .on_close_tx(close)

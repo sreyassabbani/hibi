@@ -55,6 +55,12 @@ fn index() -> Vec<Entry> {
             "git author name email commit",
         ),
         entry(
+            Section::Workspace,
+            "setting-copy-settings",
+            "Copy settings",
+            "nix json config file dotfiles home manager export",
+        ),
+        entry(
             Section::Dependencies,
             "setting-typst",
             "Typst",
